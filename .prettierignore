@@ -5,3 +5,5 @@ target
 build
 apps/desktop/src-tauri/gen
 LICENSE
+.vscode
+.idea
