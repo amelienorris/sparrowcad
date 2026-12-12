@@ -93,6 +93,8 @@ jobs:
           # and runners have no FUSE for the linuxdeploy AppImage itself.
           NO_STRIP: 'true'
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          # linuxdeploy ignores $ORIGIN when it scans the bundled engine's libraries.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/apps/desktop/src-tauri/native
         run: >
           pnpm --filter @sparrowcad/desktop tauri build --verbose
           --config src-tauri/tauri.native.conf.json --bundles ${{ matrix.bundles }}
