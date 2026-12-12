@@ -1,0 +1,22 @@
+{
+  "name": "@sparrowcad/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "SparrowCAD document model, command bus, rebuild engine and .spcad file format.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sparrowcad/protocol": "workspace:*",
+    "fflate": "^0.8.2"
+  },
+  "devDependencies": {
+    "@sparrowcad/geometry-wasm": "workspace:*"
+  }
+}

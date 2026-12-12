@@ -1,0 +1,261 @@
+import {
+  GeometryServiceError,
+  type GeometryClient,
+  type MeasureResult,
+  type MeshData,
+  type Profile,
+  type ShapeId,
+  type Vec2,
+} from '@sparrowcad/protocol';
+import {
+  activeFeatures,
+  type Feature,
+  type Id,
+  type SketchFeature,
+  type SparrowDocument,
+} from './model.js';
+
+export type FeatureStatus =
+  | { state: 'ok' }
+  | { state: 'suppressed' }
+  | { state: 'rolledBack' }
+  | { state: 'error'; message: string; hint?: string; fix?: FeatureFix }
+  | { state: 'skipped'; message: string };
+
+/** A one-click repair the UI can offer next to an error. */
+export interface FeatureFix {
+  label: string;
+  params: Record<string, unknown>;
+}
+
+export interface RebuildResult {
+  doc: SparrowDocument;
+  status: Map<Id, FeatureStatus>;
+  /** The last good body, or null when there is none yet. */
+  body: { shape: ShapeId; mesh: MeshData; measure: MeasureResult } | null;
+  /** The first feature that failed, if any. */
+  failed: Id | null;
+  ms: number;
+}
+
+interface Body {
+  shape: ShapeId;
+  key: string;
+}
+
+/**
+ * Rebuilds a document's geometry through the geometry service.
+ *
+ * Each feature's output is cached under a key built from its parameters and
+ * the key of everything upstream, so undo, redo, suppress and rollback reuse
+ * shapes instead of recomputing them. A failed feature stops the chain; the
+ * last good body stays visible and later features report what blocked them.
+ */
+export class Rebuilder {
+  private shapeCache = new Map<string, ShapeId>();
+  private meshCache = new Map<string, { mesh: MeshData; measure: MeasureResult }>();
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly geometry: GeometryClient,
+    private readonly cacheSize = 64,
+  ) {}
+
+  /** Rebuilds are serialised so two never interleave on the service. */
+  rebuild(doc: SparrowDocument): Promise<RebuildResult> {
+    const run = this.queue.then(() => this.run(doc));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The body shape of the last rebuild, for exports. */
+  async export(shape: ShapeId, format: 'step' | 'stl') {
+    return this.geometry.request({ op: 'export', shape, format });
+  }
+
+  private async run(doc: SparrowDocument): Promise<RebuildResult> {
+    const t0 = performance.now();
+    const status = new Map<Id, FeatureStatus>();
+    const active = new Set(activeFeatures(doc.part).map((f) => f.id));
+    let body: Body | null = null;
+    let failed: Feature | null = null;
+
+    for (const f of doc.part.features) {
+      if (!active.has(f.id)) {
+        status.set(f.id, { state: 'rolledBack' });
+        continue;
+      }
+      if (f.suppressed) {
+        status.set(f.id, { state: 'suppressed' });
+        continue;
+      }
+      if (failed) {
+        status.set(f.id, { state: 'skipped', message: `Fix ${failed.name} first.` });
+        continue;
+      }
+      try {
+        body = await this.feature(doc, f, body, status);
+        status.set(f.id, { state: 'ok' });
+      } catch (e) {
+        failed = f;
+        status.set(f.id, await this.explain(f, e, body));
+      }
+    }
+
+    let out: RebuildResult['body'] = null;
+    if (body) {
+      let cached = this.meshCache.get(body.key);
+      if (!cached) {
+        const [mesh, measure] = await Promise.all([
+          this.geometry.request({ op: 'tessellate', shape: body.shape }),
+          this.geometry.request({ op: 'measure', shape: body.shape }),
+        ]);
+        cached = { mesh, measure };
+        this.meshCache.set(body.key, cached);
+      }
+      out = { shape: body.shape, ...cached };
+    }
+    await this.trim();
+    return { doc, status, body: out, failed: failed?.id ?? null, ms: performance.now() - t0 };
+  }
+
+  private async feature(
+    doc: SparrowDocument,
+    f: Feature,
+    body: Body | null,
+    status: Map<Id, FeatureStatus>,
+  ): Promise<Body | null> {
+    switch (f.type) {
+      case 'sketch':
+        return body;
+      case 'extrude': {
+        const sketch = doc.part.features.find((s) => s.id === f.sketch);
+        const st = sketch && status.get(sketch.id);
+        if (!sketch || sketch.type !== 'sketch')
+          throw new FriendlyError('Its sketch is missing.', 'Pick a sketch to extrude.');
+        if (!st || st.state !== 'ok')
+          throw new FriendlyError(
+            `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
+            st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
+          );
+        const profile = sketchProfile(sketch);
+        const key = `extrude:${JSON.stringify([profile, f.depth, f.direction])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({ op: 'extrude', profile, depth: f.depth, direction: f.direction }),
+        );
+        if (!body) return { shape: solid, key };
+        const fusedKey = `fuse:${body.key}|${key}`;
+        const fused = await this.cached(fusedKey, () =>
+          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
+        );
+        return { shape: fused, key: fusedKey };
+      }
+      case 'fillet': {
+        if (!body)
+          throw new FriendlyError('There is no solid to round yet.', 'Add an extrude above it.');
+        const key = `fillet:${body.key}|${f.radius}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'fillet',
+            shape: body.shape,
+            radius: f.radius,
+            edges: f.edges,
+          }),
+        );
+        return { shape, key };
+      }
+    }
+  }
+
+  private async cached(key: string, make: () => Promise<{ shape: ShapeId }>): Promise<ShapeId> {
+    const hit = this.shapeCache.get(key);
+    if (hit) {
+      // Refresh recency.
+      this.shapeCache.delete(key);
+      this.shapeCache.set(key, hit);
+      return hit;
+    }
+    const { shape } = await make();
+    this.shapeCache.set(key, shape);
+    return shape;
+  }
+
+  /** Releases the least recently used shapes beyond the cache size. */
+  private async trim() {
+    const extra = this.shapeCache.size - this.cacheSize;
+    if (extra <= 0) return;
+    const drop: ShapeId[] = [];
+    for (const [key, shape] of this.shapeCache) {
+      if (drop.length >= extra) break;
+      drop.push(shape);
+      this.shapeCache.delete(key);
+      this.meshCache.delete(key);
+    }
+    await this.geometry.request({ op: 'release', shapes: drop });
+  }
+
+  /** Turns kernel failures into messages a beginner can act on. */
+  private async explain(f: Feature, e: unknown, body: Body | null): Promise<FeatureStatus> {
+    if (e instanceof FriendlyError) return { state: 'error', message: e.message, hint: e.hint };
+    if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'fillet' && body) {
+        const m = await this.geometry
+          .request({ op: 'measure', shape: body.shape })
+          .catch(() => null);
+        const safe = m ? suggestFillet(m) : undefined;
+        if (safe === undefined || safe >= f.radius)
+          return {
+            state: 'error',
+            message: 'These edges could not be rounded.',
+            hint: 'Try a smaller radius.',
+          };
+        return {
+          state: 'error',
+          message: 'The radius is too large for these edges.',
+          hint: `Try ${safe} mm or less.`,
+          fix: { label: `Use ${safe} mm`, params: { radius: safe } },
+        };
+      }
+      if (f.type === 'extrude')
+        return {
+          state: 'error',
+          message: 'This shape could not be extruded.',
+          hint: 'Check that the sketch is a closed outline.',
+        };
+    }
+    return {
+      state: 'error',
+      message: 'This feature could not be built.',
+      hint: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+class FriendlyError extends Error {
+  constructor(
+    message: string,
+    readonly hint?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** A safe fillet size: a bit under half the thinnest dimension of the body. */
+export function suggestFillet(m: MeasureResult): number {
+  const dims = [0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!);
+  const thinnest = Math.min(...dims);
+  return Math.max(0.1, Math.floor(thinnest * 0.45 * 10) / 10);
+}
+
+/** The closed outline a sketch contributes to an extrude. */
+export function sketchProfile(s: SketchFeature): Profile {
+  const r = s.entities[0];
+  if (!r) throw new FriendlyError(`${s.name} is empty.`, 'Draw a closed shape in it.');
+  const points: Vec2[] = [
+    [r.x, r.y],
+    [r.x + r.width, r.y],
+    [r.x + r.width, r.y + r.height],
+    [r.x, r.y + r.height],
+  ];
+  return { kind: 'polygon', plane: s.plane, points };
+}

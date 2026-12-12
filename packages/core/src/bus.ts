@@ -1,0 +1,170 @@
+import { applyCommand, type Command } from './commands.js';
+import type { SparrowDocument } from './model.js';
+
+/** Who issued a change. Agent edits are tagged so people can review them. */
+export type Source = 'user' | 'agent' | 'script';
+
+/** One undoable step: one or more commands applied together. */
+export interface Transaction {
+  label: string;
+  source: Source;
+  at: string;
+  commands: Command[];
+  inverse: Command[];
+}
+
+/** A line of the command log (history.jsonl in a .spcad file). */
+export interface HistoryEntry {
+  kind: 'do' | 'undo' | 'redo';
+  label: string;
+  source: Source;
+  at: string;
+  commands: Command[];
+}
+
+export interface ExecuteOptions {
+  label?: string;
+  source?: Source;
+}
+
+type Listener = (doc: SparrowDocument) => void;
+
+/**
+ * The command bus. All edits go through execute(), so undo, redo, the
+ * command log and change notifications work the same for people and agents.
+ * A batch of commands is all-or-nothing: if any command fails, nothing changes.
+ */
+export class CommandBus {
+  private undoStack: Transaction[] = [];
+  private redoStack: Transaction[] = [];
+  private listeners = new Set<Listener>();
+  readonly history: HistoryEntry[] = [];
+
+  constructor(private current: SparrowDocument) {}
+
+  get doc(): SparrowDocument {
+    return this.current;
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  get undoLabel(): string | undefined {
+    return this.undoStack.at(-1)?.label;
+  }
+
+  get redoLabel(): string | undefined {
+    return this.redoStack.at(-1)?.label;
+  }
+
+  /** Applies commands as one undoable step. Throws CommandError and changes nothing on failure. */
+  execute(commands: Command | Command[], opts: ExecuteOptions = {}): SparrowDocument {
+    const list = Array.isArray(commands) ? commands : [commands];
+    if (list.length === 0) return this.current;
+    const { doc, inverse } = this.applyAll(this.current, list);
+    const tx: Transaction = {
+      label: opts.label ?? describe(list),
+      source: opts.source ?? 'user',
+      at: new Date().toISOString(),
+      commands: list,
+      inverse,
+    };
+    this.undoStack.push(tx);
+    this.redoStack = [];
+    this.log('do', tx);
+    return this.commit(doc);
+  }
+
+  /**
+   * Applies commands to a copy without committing. Agents use this to
+   * preview a batch before a person approves it.
+   */
+  preview(commands: Command[]): SparrowDocument {
+    return this.applyAll(this.current, commands).doc;
+  }
+
+  undo(): boolean {
+    const tx = this.undoStack.pop();
+    if (!tx) return false;
+    const { doc } = this.applyAll(this.current, tx.inverse);
+    this.redoStack.push(tx);
+    this.log('undo', tx);
+    this.commit(doc);
+    return true;
+  }
+
+  redo(): boolean {
+    const tx = this.redoStack.pop();
+    if (!tx) return false;
+    const { doc } = this.applyAll(this.current, tx.commands);
+    this.undoStack.push(tx);
+    this.log('redo', tx);
+    this.commit(doc);
+    return true;
+  }
+
+  /** Replaces the document, for example after opening a file. Clears undo. */
+  reset(doc: SparrowDocument): void {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.history.length = 0;
+    this.commit(doc);
+  }
+
+  subscribe(fn: Listener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private applyAll(start: SparrowDocument, commands: Command[]) {
+    let doc = start;
+    const inverse: Command[] = [];
+    for (const cmd of commands) {
+      const r = applyCommand(doc, cmd);
+      doc = r.doc;
+      inverse.unshift(r.inverse);
+    }
+    return { doc, inverse };
+  }
+
+  private commit(doc: SparrowDocument): SparrowDocument {
+    this.current = doc;
+    for (const fn of this.listeners) fn(doc);
+    return doc;
+  }
+
+  private log(kind: HistoryEntry['kind'], tx: Transaction) {
+    this.history.push({
+      kind,
+      label: tx.label,
+      source: tx.source,
+      at: new Date().toISOString(),
+      commands: tx.commands,
+    });
+  }
+}
+
+function describe(list: Command[]): string {
+  const first = list[0]!;
+  switch (first.type) {
+    case 'feature.add':
+      return `Add ${first.feature.name}`;
+    case 'feature.remove':
+      return 'Delete feature';
+    case 'feature.update':
+      return 'Edit feature';
+    case 'feature.rename':
+      return `Rename to ${first.name}`;
+    case 'feature.suppress':
+      return first.suppressed ? 'Suppress feature' : 'Unsuppress feature';
+    case 'part.rollback':
+      return 'Move rollback bar';
+    case 'document.rename':
+      return `Rename to ${first.name}`;
+  }
+}
