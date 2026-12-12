@@ -1,13 +1,26 @@
 //! SparrowCAD desktop shell.
 //!
-//! Today the UI runs the geometry service as WebAssembly in a Web Worker,
-//! exactly as in the browser. The next step is to start the native C++
-//! geometry service (geometry-service/) as a sidecar process here and bridge
-//! its stdio to the UI over the same protocol.
+//! The UI is the same as the browser build. On desktop it first tries the
+//! native geometry service (geometry-service/), started here as a child
+//! process; its stdio is bridged to the UI with two commands. If the binary is
+//! missing or cannot start, the UI falls back to the WebAssembly service.
+
+mod geometry;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("error while running SparrowCAD");
+        .manage(geometry::Geometry::default())
+        .invoke_handler(tauri::generate_handler![
+            geometry::geometry_start,
+            geometry::geometry_send
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building SparrowCAD")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                app.state::<geometry::Geometry>().stop();
+            }
+        });
 }

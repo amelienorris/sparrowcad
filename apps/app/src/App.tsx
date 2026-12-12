@@ -3,9 +3,7 @@ import { usePrefs } from './prefs';
 import { startGeometry } from './geometry';
 import { Welcome } from './components/Welcome';
 import { Workspace } from './components/Workspace';
-import type { GeometryClient } from '@sparrowcad/protocol';
-
-let geometry: GeometryClient | undefined;
+let geometry: ReturnType<typeof startGeometry> | undefined;
 const getGeometry = () => (geometry ??= startGeometry((m) => console.error('[geometry]', m)));
 
 export function App() {
@@ -16,7 +14,8 @@ export function App() {
     <div className={`app ${prefs.theme === 'dark' ? 'dk' : 'lt'}`} style={{ position: 'relative' }}>
       {prefs.experience !== null && (
         <Workspace
-          geometry={getGeometry()}
+          geometry={getGeometry().client}
+          engine={getGeometry().engine}
           prefs={prefs}
           onPrefs={setPrefs}
           onReopenWelcome={() => setWelcome(true)}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  decodeBinary,
   GeometryClient,
   GeometryServiceError,
   PROTOCOL_VERSION,
@@ -144,5 +145,21 @@ describe('planes', () => {
     expect(planeToWorld('XY', [2, 3])).toEqual([2, 3, 0]);
     expect(planeToWorld('XZ', [2, 3])).toEqual([2, 0, 3]);
     expect(planeToWorld('YZ', [2, 3])).toEqual([0, 2, 3]);
+  });
+});
+
+describe('decodeBinary', () => {
+  it('turns base64 fields back into typed arrays', () => {
+    const f = new Float32Array([1.5, -2, 3]);
+    const b64 = btoa(String.fromCharCode(...new Uint8Array(f.buffer)));
+    const out = decodeBinary({ a: { $bytes: b64, type: 'f32' }, n: ['x'], k: 1 }) as {
+      a: Float32Array;
+      n: string[];
+      k: number;
+    };
+    expect(out.a).toBeInstanceOf(Float32Array);
+    expect([...out.a]).toEqual([1.5, -2, 3]);
+    expect(out.n).toEqual(['x']);
+    expect(out.k).toBe(1);
   });
 });

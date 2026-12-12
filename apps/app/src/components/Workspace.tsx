@@ -13,6 +13,7 @@ import {
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
+import type { Engine } from '../geometry';
 import { SketchEditor } from './SketchEditor';
 import { arcAngles } from './sketchMath';
 import { useDocument } from '../useDocument';
@@ -28,11 +29,13 @@ const PLA_DENSITY = 1.24; // g/cm³
 
 export function Workspace({
   geometry,
+  engine,
   prefs,
   onPrefs,
   onReopenWelcome,
 }: {
   geometry: GeometryClient;
+  engine: Promise<Engine>;
   prefs: Prefs;
   onPrefs: (p: Partial<Prefs>) => void;
   onReopenWelcome: () => void;
@@ -45,6 +48,10 @@ export function Workspace({
   const [exportOpen, setExportOpen] = useState(false);
   const [editing, setEditing] = useState<Id | null>(null);
   const [solver, setSolver] = useState<SketchSolver | null>(null);
+  const [engineName, setEngineName] = useState<Engine | null>(null);
+  useEffect(() => {
+    void engine.then(setEngineName);
+  }, [engine]);
   /** Edge picking for a fillet: shows the body it starts from. */
   const [picking, setPicking] = useState<{
     id: Id;
@@ -561,7 +568,13 @@ export function Workspace({
             {(volume / 1000).toFixed(2)} cm³ · {((volume / 1000) * PLA_DENSITY).toFixed(1)} g PLA
           </span>
         )}
-        <span style={{ marginLeft: 'auto' }}>Open CASCADE · WebAssembly</span>
+        <span data-ui-id="status.engine" style={{ marginLeft: 'auto' }}>
+          {engineName === 'native'
+            ? 'Open CASCADE · native'
+            : engineName === 'wasm'
+              ? 'Open CASCADE · WebAssembly'
+              : 'Open CASCADE'}
+        </span>
       </footer>
     </>
   );
