@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: TypeScript (format, types, tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - name: Build native service for the cross-runtime test
+        run: |
+          cmake -S geometry-service -B geometry-service/build -DSPARROW_BUILD_TESTS=OFF
+          cmake --build geometry-service/build
+      - run: pnpm test
+        env:
+          SPARROW_NATIVE_GEOMETRY: ${{ github.workspace }}/geometry-service/build/sparrow-geometry
+      - run: pnpm build
+
+  native:
+    name: Native geometry service (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then SAN=ON; else SAN=OFF; fi
+          cmake -S geometry-service -B geometry-service/build -DSPARROW_SANITIZE=$SAN -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build geometry-service/build --config Debug
+      - run: ctest --test-dir geometry-service/build -C Debug --output-on-failure
+
+  desktop:
+    name: Desktop shell (cargo check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: cargo check --locked
+        working-directory: apps/desktop/src-tauri

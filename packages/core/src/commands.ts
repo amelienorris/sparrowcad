@@ -1,0 +1,163 @@
+import {
+  activeFeatures,
+  findFeature,
+  type Feature,
+  type Id,
+  type SparrowDocument,
+} from './model.js';
+
+/**
+ * Every change to a document is a Command: a plain, serialisable object.
+ * The UI, scripts, plugins and agents (through MCP) all go through the same
+ * commands, and every command can produce its own inverse, which powers undo.
+ */
+export type Command =
+  | { type: 'feature.add'; feature: Feature; index?: number }
+  | { type: 'feature.remove'; id: Id }
+  | { type: 'feature.update'; id: Id; params: Record<string, unknown> }
+  | { type: 'feature.rename'; id: Id; name: string }
+  | { type: 'feature.suppress'; id: Id; suppressed: boolean }
+  | { type: 'part.rollback'; position: number | null }
+  | { type: 'document.rename'; name: string };
+
+export type CommandType = Command['type'];
+
+/** A command that cannot run, with a message fit to show a person. */
+export class CommandError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CommandError';
+  }
+}
+
+export interface Applied {
+  doc: SparrowDocument;
+  inverse: Command;
+}
+
+/** Applies one command to a copy of the document and returns the copy plus the inverse. */
+export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
+  const next = structuredClone(doc);
+  const part = next.part;
+  switch (cmd.type) {
+    case 'feature.add': {
+      if (part.features.some((f) => f.id === cmd.feature.id))
+        throw new CommandError(`A feature with id ${cmd.feature.id} already exists.`);
+      checkFeature(next, cmd.feature);
+      const end = activeFeatures(part).length;
+      const index = cmd.index ?? end;
+      if (index < 0 || index > part.features.length)
+        throw new CommandError('That position is outside the feature tree.');
+      part.features.splice(index, 0, structuredClone(cmd.feature));
+      // Adding in front of the rollback bar moves the bar down by one.
+      if (part.rollback !== null && index <= part.rollback) part.rollback++;
+      return { doc: next, inverse: { type: 'feature.remove', id: cmd.feature.id } };
+    }
+    case 'feature.remove': {
+      const index = part.features.findIndex((f) => f.id === cmd.id);
+      if (index < 0) throw new CommandError('That feature no longer exists.');
+      const dependents = part.features.filter((f) => f.type === 'extrude' && f.sketch === cmd.id);
+      if (dependents.length)
+        throw new CommandError(
+          `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
+        );
+      const [removed] = part.features.splice(index, 1);
+      if (part.rollback !== null && index < part.rollback) part.rollback--;
+      return { doc: next, inverse: { type: 'feature.add', feature: removed!, index } };
+    }
+    case 'feature.update': {
+      const f = findFeature(next, cmd.id);
+      if (!f) throw new CommandError('That feature no longer exists.');
+      const old = updateParams(f, cmd.params);
+      checkFeature(next, f);
+      return { doc: next, inverse: { type: 'feature.update', id: cmd.id, params: old } };
+    }
+    case 'feature.rename': {
+      const f = findFeature(next, cmd.id);
+      if (!f) throw new CommandError('That feature no longer exists.');
+      const name = cmd.name.trim();
+      if (!name) throw new CommandError('Names cannot be empty.');
+      const old = f.name;
+      f.name = name;
+      return { doc: next, inverse: { type: 'feature.rename', id: cmd.id, name: old } };
+    }
+    case 'feature.suppress': {
+      const f = findFeature(next, cmd.id);
+      if (!f) throw new CommandError('That feature no longer exists.');
+      const old = !!f.suppressed;
+      if (cmd.suppressed) f.suppressed = true;
+      else delete f.suppressed;
+      return { doc: next, inverse: { type: 'feature.suppress', id: cmd.id, suppressed: old } };
+    }
+    case 'part.rollback': {
+      const p = cmd.position;
+      if (p !== null && (!Number.isInteger(p) || p < 0 || p > part.features.length))
+        throw new CommandError('The rollback bar must sit between features.');
+      const old = part.rollback;
+      part.rollback = p === part.features.length ? null : p;
+      return { doc: next, inverse: { type: 'part.rollback', position: old } };
+    }
+    case 'document.rename': {
+      const name = cmd.name.trim();
+      if (!name) throw new CommandError('Names cannot be empty.');
+      const old = next.name;
+      next.name = name;
+      return { doc: next, inverse: { type: 'document.rename', name: old } };
+    }
+  }
+}
+
+const EDITABLE: Record<Feature['type'], string[]> = {
+  sketch: ['plane', 'x', 'y', 'width', 'height'],
+  extrude: ['depth', 'direction'],
+  fillet: ['radius'],
+};
+
+/** Writes params into a feature; returns the previous values for the inverse. */
+function updateParams(f: Feature, params: Record<string, unknown>): Record<string, unknown> {
+  const allowed = EDITABLE[f.type];
+  const old: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (!allowed.includes(key)) throw new CommandError(`${f.name} has no setting called ${key}.`);
+    if (f.type === 'sketch' && key !== 'plane') {
+      const rect = f.entities[0];
+      if (!rect) throw new CommandError(`${f.name} has nothing to size.`);
+      old[key] = rect[key as 'x' | 'y' | 'width' | 'height'];
+      rect[key as 'x' | 'y' | 'width' | 'height'] = value as number;
+    } else {
+      old[key] = (f as unknown as Record<string, unknown>)[key];
+      (f as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
+  return old;
+}
+
+const positive = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+
+/** Rejects values no rebuild could use, with a message a beginner can act on. */
+function checkFeature(doc: SparrowDocument, f: Feature): void {
+  switch (f.type) {
+    case 'sketch':
+      if (!['XY', 'XZ', 'YZ'].includes(f.plane))
+        throw new CommandError('Pick Top, Front or Right.');
+      for (const e of f.entities) {
+        if (!positive(e.width) || !positive(e.height))
+          throw new CommandError('Width and height must be more than 0 mm.');
+        if (!finite(e.x) || !finite(e.y)) throw new CommandError('Position must be a number.');
+      }
+      return;
+    case 'extrude': {
+      if (!positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
+      if (!['one', 'symmetric', 'reverse'].includes(f.direction))
+        throw new CommandError('Direction must be one way, both ways, or reversed.');
+      const sketch = findFeature(doc, f.sketch);
+      if (!sketch || sketch.type !== 'sketch')
+        throw new CommandError('Extrude needs a sketch to work from.');
+      return;
+    }
+    case 'fillet':
+      if (!positive(f.radius)) throw new CommandError('Radius must be more than 0 mm.');
+      return;
+  }
+}

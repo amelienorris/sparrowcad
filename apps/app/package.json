@@ -1,0 +1,30 @@
+{
+  "name": "@sparrowcad/app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "SparrowCAD user interface. Runs in the browser and inside the desktop shell.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@sparrowcad/core": "workspace:*",
+    "@sparrowcad/geometry-wasm": "workspace:*",
+    "@sparrowcad/protocol": "workspace:*",
+    "occt-wasm": "5.27.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.2"
+  }
+}
