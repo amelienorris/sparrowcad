@@ -57,6 +57,5 @@
 
 ## What comes next
 
-1. Ship the native service and its Open CASCADE libraries inside the desktop installers.
-2. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
-3. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
+1. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
+2. Command palette, context bar on selection, explain-on-hover, first walkthroughs.

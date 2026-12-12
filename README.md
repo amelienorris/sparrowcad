@@ -30,6 +30,14 @@ On desktop the app uses the native geometry service when it finds a built
 build it in `geometry-service/build`). Otherwise it uses WebAssembly, as in the
 browser. The status bar says which engine is running.
 
+Installers (`.github/workflows/installers.yml`, run by hand or on a `v*` tag)
+ship the native service with its Open CASCADE libraries inside:
+
+```sh
+cmake --install geometry-service/build --prefix apps/desktop/src-tauri/native
+pnpm --filter @sparrowcad/desktop tauri build --config src-tauri/tauri.native.conf.json
+```
+
 ## Layout
 
 | Path                     | What it is                                                                                                     |
