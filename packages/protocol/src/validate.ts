@@ -8,6 +8,8 @@ const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isStr = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
+/** Tags and names end up inside generated names, which use | and # as separators. */
+const isOptName = (x: unknown) => x === undefined || (isStr(x) && !/[|#&]/.test(x));
 const isVec2 = (x: unknown) => Array.isArray(x) && x.length === 2 && x.every(isNum);
 
 /**
@@ -40,6 +42,7 @@ export function validateRequest(req: unknown): string | null {
       if (!isNum(r.depth) || r.depth <= 0) return 'extrude.depth must be a positive number';
       if (!DIRECTIONS.has(r.direction as string))
         return 'extrude.direction must be one, symmetric or reverse';
+      if (!isOptName(r.name)) return 'extrude.name must be a name without |, # or &';
       return null;
     }
     case 'fuse':
@@ -49,7 +52,12 @@ export function validateRequest(req: unknown): string | null {
     case 'fillet':
       if (!isStr(r.shape)) return 'fillet.shape must be a shape id';
       if (!isNum(r.radius) || r.radius <= 0) return 'fillet.radius must be a positive number';
-      if (!isObj(r.edges) || r.edges.kind !== 'all') return 'fillet.edges must be { kind: "all" }';
+      if (!isObj(r.edges)) return 'fillet.edges must be an edge selector';
+      if (r.edges.kind === 'names') {
+        if (!Array.isArray(r.edges.names) || !r.edges.names.length || !r.edges.names.every(isStr))
+          return 'fillet.edges.names must list at least one edge name';
+      } else if (r.edges.kind !== 'all') return 'fillet.edges.kind must be all or names';
+      if (!isOptName(r.name)) return 'fillet.name must be a name without |, # or &';
       return null;
     case 'tessellate':
       if (!isStr(r.shape)) return 'tessellate.shape must be a shape id';
@@ -73,6 +81,7 @@ export function validateRequest(req: unknown): string | null {
 function checkLoop(loop: unknown, where: string): string | null {
   const at = `extrude.profile.${where}`;
   if (!isObj(loop)) return `${at} must be a loop`;
+  if (!isOptName(loop.tag)) return `${at}.tag must be a name without |, # or &`;
   if (loop.kind === 'circle')
     return isVec2(loop.center) && isNum(loop.radius) && loop.radius > 0
       ? null
@@ -83,6 +92,7 @@ function checkLoop(loop: unknown, where: string): string | null {
     if (!isObj(seg) || !isVec2(seg.from) || !isVec2(seg.to)) return `${at} has a bad segment`;
     if (seg.kind === 'arc' && !isVec2(seg.mid)) return `${at} arc needs a mid point`;
     if (seg.kind !== 'line' && seg.kind !== 'arc') return `${at} segments must be lines or arcs`;
+    if (!isOptName(seg.tag)) return `${at} segment tag must be a name without |, # or &`;
   }
   return null;
 }
