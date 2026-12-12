@@ -5,9 +5,10 @@ project(sparrowcad_geometry VERSION 0.0.0 LANGUAGES CXX)
 # service (packages/protocol/src/messages.ts), as newline-delimited JSON on
 # stdin/stdout. The desktop app will run it as a sidecar process.
 #
-# Open CASCADE, planegcs and Manifold get linked here as each op moves over.
-# Until then every modeling op answers UNSUPPORTED, and the app keeps using
-# the WebAssembly service.
+# Modeling ops need Open CASCADE (LGPL-2.1 with exception, linked
+# dynamically). Without it the service still builds, answers hello, and reports
+# every modeling op as UNSUPPORTED, so the app keeps using the WebAssembly
+# service.
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +17,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(SPARROW_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 option(SPARROW_BUILD_TESTS "Build tests" ON)
+set(SPARROW_WITH_OCCT "AUTO" CACHE STRING "Use Open CASCADE: ON, OFF or AUTO (when found)")
 
 include(FetchContent)
 FetchContent_Declare(
@@ -26,9 +28,38 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(json)
 
-add_library(sparrow_geometry_core src/service.cpp)
+add_library(sparrow_geometry_core src/service.cpp src/validate.cpp)
 target_include_directories(sparrow_geometry_core PUBLIC src)
 target_link_libraries(sparrow_geometry_core PUBLIC nlohmann_json::nlohmann_json)
+
+if(NOT SPARROW_WITH_OCCT STREQUAL "OFF")
+  if(SPARROW_WITH_OCCT STREQUAL "ON")
+    find_package(OpenCASCADE CONFIG REQUIRED)
+  else()
+    find_package(OpenCASCADE CONFIG QUIET)
+  endif()
+endif()
+if(OpenCASCADE_FOUND)
+  message(STATUS "Open CASCADE ${OpenCASCADE_VERSION}: modeling ops enabled")
+  # Toolkit names changed in 7.8 (TKSTEP -> TKDESTEP, TKSTL -> TKDESTL).
+  set(_occt_libs TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo TKPrim
+      TKBO TKBool TKFillet TKShHealing TKMesh TKXSBase)
+  foreach(_pair "TKDESTEP;TKSTEP" "TKDESTL;TKSTL")
+    list(GET _pair 0 _new)
+    list(GET _pair 1 _old)
+    if(TARGET ${_new})
+      list(APPEND _occt_libs ${_new})
+    else()
+      list(APPEND _occt_libs ${_old})
+    endif()
+  endforeach()
+  target_sources(sparrow_geometry_core PRIVATE src/kernel.cpp src/naming.cpp)
+  target_include_directories(sparrow_geometry_core SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+  target_link_libraries(sparrow_geometry_core PRIVATE ${_occt_libs})
+  target_compile_definitions(sparrow_geometry_core PUBLIC SPARROW_HAS_OCCT)
+else()
+  message(STATUS "Open CASCADE not found: modeling ops answer UNSUPPORTED")
+endif()
 
 if(MSVC)
   target_compile_options(sparrow_geometry_core PRIVATE /W4)

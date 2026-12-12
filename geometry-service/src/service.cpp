@@ -1,17 +1,20 @@
 #include "service.hpp"
 
-#include <array>
 #include <exception>
 #include <string>
 #include <string_view>
+
+#include "validate.hpp"
+#ifdef SPARROW_HAS_OCCT
+#include <Standard_Failure.hxx>
+
+#include "kernel.hpp"
+#endif
 
 namespace sparrow {
 namespace {
 
 using nlohmann::json;
-
-constexpr std::array<std::string_view, 8> kKnownOps = {
-    "hello", "extrude", "fuse", "fillet", "tessellate", "measure", "export", "release"};
 
 json ok(const json& id, json result) {
   return {{"v", kProtocolVersion}, {"id", id}, {"ok", true}, {"result", std::move(result)}};
@@ -24,16 +27,27 @@ json fail(const json& id, std::string_view code, std::string_view message) {
           {"error", {{"code", code}, {"message", message}}}};
 }
 
-bool known(std::string_view op) {
-  for (auto k : kKnownOps)
-    if (k == op) return true;
-  return false;
-}
-
 }  // namespace
 
-json handle(const json& envelope) {
-  const json id = envelope.contains("id") ? envelope["id"] : json(nullptr);
+struct Service::Impl {
+#ifdef SPARROW_HAS_OCCT
+  Kernel kernel;
+#endif
+};
+
+Service::Service() : impl_(std::make_unique<Impl>()) {}
+Service::~Service() = default;
+
+bool Service::hasKernel() {
+#ifdef SPARROW_HAS_OCCT
+  return true;
+#else
+  return false;
+#endif
+}
+
+json Service::handle(const json& envelope) {
+  const json id = envelope.is_object() && envelope.contains("id") ? envelope["id"] : json(nullptr);
   try {
     if (!envelope.is_object() || !envelope.contains("v") || !envelope.contains("req") ||
         !envelope["req"].is_object())
@@ -43,19 +57,40 @@ json handle(const json& envelope) {
                   "service speaks protocol " + std::to_string(kProtocolVersion));
 
     const json& req = envelope["req"];
-    if (!req.contains("op") || !req["op"].is_string())
-      return fail(id, "BAD_REQUEST", "request must be an object with an op");
+    if (auto problem = validateRequest(req)) return fail(id, "BAD_REQUEST", *problem);
     const auto op = req["op"].get<std::string>();
 
     if (op == "hello") {
+#ifdef SPARROW_HAS_OCCT
+      return ok(id, {{"protocolVersion", kProtocolVersion},
+                     {"service", "sparrowcad-geometry-native"},
+                     {"kernel", "occt " + Kernel::version()},
+                     {"ops", {"hello", "extrude", "fuse", "fillet", "tessellate", "measure",
+                              "export", "release"}}});
+#else
       return ok(id, {{"protocolVersion", kProtocolVersion},
                      {"service", "sparrowcad-geometry-native"},
                      {"kernel", "none"},
                      {"ops", json::array({"hello"})}});
+#endif
     }
-    if (known(op))
-      return fail(id, "UNSUPPORTED", op + " is not in the native service yet");
-    return fail(id, "BAD_REQUEST", "unknown op \"" + op + "\"");
+#ifdef SPARROW_HAS_OCCT
+    try {
+      auto& k = impl_->kernel;
+      if (op == "extrude") return ok(id, k.extrude(req));
+      if (op == "fuse") return ok(id, k.fuse(req));
+      if (op == "fillet") return ok(id, k.fillet(req));
+      if (op == "tessellate") return ok(id, k.tessellate(req));
+      if (op == "measure") return ok(id, k.measure(req));
+      if (op == "export") return ok(id, k.exportShape(req));
+      if (op == "release") return ok(id, k.release(req));
+    } catch (const ServiceError& e) {
+      return fail(id, e.code, e.what());
+    } catch (const Standard_Failure& e) {
+      return fail(id, "CONSTRUCTION_FAILED", e.GetMessageString());
+    }
+#endif
+    return fail(id, "UNSUPPORTED", op + " needs a native service built with Open CASCADE");
   } catch (const std::exception& e) {
     return fail(id, "INTERNAL", e.what());
   }
