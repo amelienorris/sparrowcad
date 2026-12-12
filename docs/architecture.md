@@ -55,7 +55,16 @@
   ignored. All edits go through one `sketch.set` command, so each solved edit
   is one undo step.
 
+- **Assistants.** `packages/mcp` is a stdio MCP server bound to one `.spcad`
+  file. `add_feature` and `set_parameter` check each change against the
+  document and stage it; `preview_changes` rebuilds the staged copy
+  (`CommandBus.preview`); `apply_changes` runs the batch as one undo step with
+  source `agent` and saves atomically. Edges are picked by generated name, as
+  everywhere else. The server rereads the file when it changes on disk, so
+  edits saved in the app are never overwritten. Exports land only next to the
+  file.
+
 ## What comes next
 
-1. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
-2. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
+1. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
+2. Live link between the MCP server and a running app, so assistant previews show in the viewport for a person to accept.

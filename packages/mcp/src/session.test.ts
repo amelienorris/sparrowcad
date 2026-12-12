@@ -1,0 +1,169 @@
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createNodeGeometryClient } from '@sparrowcad/geometry-wasm';
+import type { GeometryClient } from '@sparrowcad/protocol';
+import { CommandBus, readSpcad, writeSpcad } from '@sparrowcad/core';
+import { AgentSession } from './session.js';
+
+let client: GeometryClient;
+beforeAll(async () => {
+  ({ client } = await createNodeGeometryClient());
+});
+
+let dir: string;
+let file: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'sparrow-mcp-'));
+  file = join(dir, 'bracket.spcad');
+});
+
+const open = () => AgentSession.open(file, client);
+const onDisk = async () => readSpcad(new Uint8Array(await readFile(file)));
+
+async function box(s: AgentSession) {
+  await s.addFeature({ type: 'sketch', shapes: [{ kind: 'rectangle', width: 40, height: 20 }] });
+  await s.addFeature({ type: 'extrude', sketch: 'Sketch 1', depth: 10 });
+}
+
+describe('AgentSession', () => {
+  it('starts a new document named after the file', async () => {
+    const tree = await (await open()).getTree();
+    expect(tree.name).toBe('bracket');
+    expect(tree.features).toEqual([]);
+    expect(tree.body).toBeNull();
+  });
+
+  it('stages changes without saving, previews them, then applies them as one undo step', async () => {
+    const s = await open();
+    await box(s);
+    expect(s.doc.part.features).toHaveLength(0);
+    await expect(readFile(file)).rejects.toThrow();
+
+    const preview = await s.previewChanges();
+    expect(preview.pending).toEqual(['Add Sketch 1', 'Add Extrude 1']);
+    expect(preview.before).toBeNull();
+    expect(preview.after.body!.volume).toBeCloseTo(8000, 1);
+    expect(preview.after.features.map((f) => f.status.state)).toEqual(['ok', 'ok']);
+
+    const done = await s.applyChanges('Make a box');
+    expect(done.tree.pending).toEqual([]);
+    expect(done.tree.body!.volume).toBeCloseTo(8000, 1);
+
+    const { doc, history } = await onDisk();
+    expect(doc.part.features.map((f) => f.name)).toEqual(['Sketch 1', 'Extrude 1']);
+    expect(history).toEqual([
+      expect.objectContaining({ kind: 'do', source: 'agent', label: 'Make a box' }),
+    ]);
+    // The logged commands replay to the same document, and their inverse empties it.
+    const bus = new CommandBus({ ...doc, part: { ...doc.part, features: [] } });
+    bus.execute(history[0]!.commands);
+    expect(bus.doc.part.features).toEqual(doc.part.features);
+    bus.undo();
+    expect(bus.doc.part.features).toEqual([]);
+  });
+
+  it('undoes an applied step and saves', async () => {
+    const s = await open();
+    await box(s);
+    await s.applyChanges();
+    await s.setParameter('Extrude 1', 'depth', 5);
+    await s.applyChanges();
+    expect((await s.getTree()).body!.volume).toBeCloseTo(4000, 1);
+    const undone = await s.undo();
+    expect(undone.undone).toBe('Set Extrude 1 depth to 5');
+    expect(undone.tree.body!.volume).toBeCloseTo(8000, 1);
+    const { doc, history } = await onDisk();
+    expect(doc.part.features[1]).toMatchObject({ depth: 10 });
+    expect(history.map((h) => h.kind)).toEqual(['do', 'do', 'undo']);
+  });
+
+  it('rejects bad input and leaves the queue as it was', async () => {
+    const s = await open();
+    await box(s);
+    await expect(s.setParameter('Extrude 9', 'depth', 5)).rejects.toThrow(
+      'No feature called Extrude 9. Features: Sketch 1, Extrude 1.',
+    );
+    await expect(s.setParameter('Extrude 1', 'depth', -1)).rejects.toThrow('more than 0 mm');
+    await expect(s.setParameter('Extrude 1', 'radius', 1)).rejects.toThrow(
+      'no setting called radius',
+    );
+    await expect(s.addFeature({ type: 'extrude', sketch: 'Extrude 1', depth: 3 })).rejects.toThrow(
+      'Extrude 1 is not a sketch.',
+    );
+    await expect(
+      s.addFeature({ type: 'sketch', name: 'sketch 1', shapes: [{ kind: 'circle', radius: 2 }] }),
+    ).rejects.toThrow('already exists');
+    await expect(s.applyChanges()).resolves.toBeTruthy();
+    await expect(s.applyChanges()).rejects.toThrow('Nothing to apply');
+  });
+
+  it('discards pending changes', async () => {
+    const s = await open();
+    await box(s);
+    expect(s.discardChanges().discarded).toHaveLength(2);
+    expect((await s.previewChanges()).after.features).toEqual([]);
+  });
+
+  it('fillets edges by the names get_tree lists, with holes from circles', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      shapes: [
+        { kind: 'rectangle', width: 40, height: 20 },
+        { kind: 'circle', radius: 3, center: [10, 0] },
+      ],
+    });
+    await s.addFeature({ type: 'extrude', sketch: 'Sketch 1', depth: 10 });
+    const tree = (await s.applyChanges()).tree;
+    const hole = Math.PI * 9 * 10;
+    expect(tree.body!.volume).toBeCloseTo(8000 - hole, 0);
+    const vertical = tree.body!.edges.filter((e) => /side:.*\|.*side:/.test(e));
+    expect(vertical).toHaveLength(4);
+    await s.addFeature({ type: 'fillet', radius: 2, edges: vertical });
+    const after = (await s.previewChanges()).after;
+    expect(after.features[2]!.status.state).toBe('ok');
+    const cut = 4 * 10 * (1 - Math.PI / 4) * 4;
+    expect(after.body!.volume).toBeCloseTo(8000 - hole - cut, 0);
+  });
+
+  it('reports a failing feature in the preview without saving it', async () => {
+    const s = await open();
+    await box(s);
+    await s.applyChanges();
+    await s.addFeature({ type: 'fillet', radius: 50 });
+    const after = (await s.previewChanges()).after;
+    expect(after.features[2]!.status.state).toBe('error');
+    expect(after.body!.volume).toBeCloseTo(8000, 1);
+    expect((await onDisk()).doc.part.features).toHaveLength(2);
+  });
+
+  it('picks up changes made to the file in the app', async () => {
+    const s = await open();
+    await box(s);
+    await s.applyChanges();
+    const { doc, history } = await onDisk();
+    (doc.part.features[1] as { depth: number }).depth = 20;
+    await new Promise((r) => setTimeout(r, 20));
+    await writeFile(file, writeSpcad(doc, history));
+    expect((await s.getTree()).body!.volume).toBeCloseTo(16000, 1);
+  });
+
+  it('exports STEP and STL next to the file only', async () => {
+    const s = await open();
+    await expect(s.export('step')).rejects.toThrow('no solid');
+    await box(s);
+    await s.applyChanges();
+    const step = await s.export('step');
+    expect(step.file).toBe(join(dir, 'bracket.step'));
+    expect((await readFile(step.file, 'utf8')).startsWith('ISO-10303-21')).toBe(true);
+    const stl = await s.export('stl', '../../elsewhere/part');
+    expect(stl.file).toBe(join(dir, 'part.stl'));
+    expect(stl.bytes).toBeGreaterThan(0);
+  });
+
+  it('refuses files that are not .spcad', async () => {
+    await expect(AgentSession.open(join(dir, 'x.txt'), client)).rejects.toThrow('.spcad');
+  });
+});

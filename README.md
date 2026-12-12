@@ -38,6 +38,25 @@ cmake --install geometry-service/build --prefix apps/desktop/src-tauri/native
 pnpm --filter @sparrowcad/desktop tauri build --config src-tauri/tauri.native.conf.json
 ```
 
+## AI assistants (MCP)
+
+`packages/mcp` is an MCP server that lets an assistant such as Claude read and
+edit one `.spcad` file through the same command bus the app uses. It runs on
+your machine and talks over stdio; nothing is sent anywhere.
+
+```sh
+pnpm --filter @sparrowcad/mcp build
+node packages/mcp/dist/sparrowcad-mcp.mjs path/to/part.spcad
+```
+
+To add it to Claude Code: `claude mcp add sparrowcad -- node $PWD/packages/mcp/dist/sparrowcad-mcp.mjs $PWD/part.spcad`.
+For Claude Desktop or another client, use the same `node … file.spcad` command.
+
+Tools: `get_tree`, `add_feature`, `set_parameter`, `preview_changes`,
+`apply_changes`, `discard_changes`, `undo`, `export`. Edits are staged until
+`apply_changes`, which saves them as one undo step marked as an assistant edit.
+Reopen the file in the app to see them.
+
 ## Layout
 
 | Path                     | What it is                                                                                                     |
@@ -45,6 +64,7 @@ pnpm --filter @sparrowcad/desktop tauri build --config src-tauri/tauri.native.co
 | `packages/protocol`      | The geometry service protocol: message types, validation, client. The contract between the app and any kernel. |
 | `packages/core`          | Document model, command bus (undo/redo, batches, history log), rebuild engine, `.spcad` files.                 |
 | `packages/geometry-wasm` | Geometry service on Open CASCADE compiled to WebAssembly. Runs in a Web Worker or Node.                        |
+| `packages/mcp`           | MCP server so AI assistants can read and edit a `.spcad` file through the command bus.                         |
 | `apps/app`               | The UI (React + three.js). Same code in the browser and the desktop shell.                                     |
 | `apps/desktop`           | Tauri desktop shell.                                                                                           |
 | `geometry-service`       | Native C++ geometry service on Open CASCADE. Same protocol and names over stdio.                               |
