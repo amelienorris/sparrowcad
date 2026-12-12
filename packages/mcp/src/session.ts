@@ -1,0 +1,453 @@
+import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, join } from 'node:path';
+import {
+  CommandBus,
+  CommandError,
+  Rebuilder,
+  addCircle,
+  addConstraint,
+  addPoint,
+  addRectangle,
+  createDocument,
+  emptySketch,
+  findFeature,
+  newId,
+  nextName,
+  readSpcad,
+  writeSpcad,
+  type Command,
+  type Feature,
+  type FeatureStatus,
+  type HistoryEntry,
+  type RebuildResult,
+  type Sketch,
+  type SparrowDocument,
+} from '@sparrowcad/core';
+import type {
+  EdgeSelector,
+  ExportFormat,
+  ExtrudeDirection,
+  GeometryClient,
+  PlaneId,
+} from '@sparrowcad/protocol';
+
+/**
+ * One AI assistant working on one .spcad file.
+ *
+ * Edits are staged, never written straight away: add_feature and
+ * set_parameter check each change against the document and queue it,
+ * preview_changes rebuilds the result without touching the file, and
+ * apply_changes runs the whole queue through the command bus as one undo
+ * step tagged `agent`, then saves. Nothing leaves this machine.
+ */
+
+export type PlaneName = 'top' | 'front' | 'right';
+
+export type SketchShape =
+  | { kind: 'rectangle'; width: number; height: number; center?: [number, number] }
+  | { kind: 'circle'; radius: number; center?: [number, number] };
+
+export type FeatureSpec =
+  | { type: 'sketch'; name?: string; plane?: PlaneName; shapes: SketchShape[] }
+  | {
+      type: 'extrude';
+      name?: string;
+      sketch: string;
+      depth: number;
+      direction?: ExtrudeDirection;
+    }
+  | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] };
+
+/** A change waiting for apply_changes. */
+export interface PendingChange {
+  summary: string;
+  commands: Command[];
+}
+
+export interface FeatureView {
+  id: string;
+  name: string;
+  type: Feature['type'];
+  params: Record<string, unknown>;
+  status: FeatureStatus;
+}
+
+export interface BodyView {
+  volume: number;
+  bbox: { min: readonly number[]; max: readonly number[] };
+  edges: string[];
+}
+
+export interface TreeView {
+  file: string;
+  name: string;
+  units: 'mm';
+  rollback: number | null;
+  features: FeatureView[];
+  body: BodyView | null;
+  pending: string[];
+}
+
+const PLANES: Record<PlaneName, PlaneId> = { top: 'XY', front: 'XZ', right: 'YZ' };
+const PLANE_NAMES: Record<PlaneId, PlaneName> = { XY: 'top', XZ: 'front', YZ: 'right' };
+
+export class AgentSession {
+  private bus: CommandBus;
+  private rebuilder: Rebuilder;
+  private fileHistory: HistoryEntry[] = [];
+  private mtime = 0;
+  private queue: PendingChange[] = [];
+
+  private constructor(
+    readonly path: string,
+    geometry: GeometryClient,
+    doc: SparrowDocument,
+  ) {
+    this.bus = new CommandBus(doc);
+    this.rebuilder = new Rebuilder(geometry);
+  }
+
+  /** Opens a .spcad file, or starts a new document that is saved there on the first apply. */
+  static async open(path: string, geometry: GeometryClient): Promise<AgentSession> {
+    if (extname(path).toLowerCase() !== '.spcad')
+      throw new Error('Point the server at a .spcad file.');
+    const name = basename(path, extname(path));
+    const session = new AgentSession(path, geometry, createDocument(name));
+    await session.reloadIfChanged();
+    return session;
+  }
+
+  get doc(): SparrowDocument {
+    return this.bus.doc;
+  }
+
+  get pending(): readonly PendingChange[] {
+    return this.queue;
+  }
+
+  /** The document with every pending change applied. */
+  private staged(extra: Command[] = []): SparrowDocument {
+    return this.bus.preview([...this.queue.flatMap((c) => c.commands), ...extra]);
+  }
+
+  /** Checks commands against the staged document, then queues them. */
+  private stage(summary: string, commands: Command[]): PendingChange {
+    this.staged(commands); // throws CommandError, and nothing is queued
+    const change = { summary, commands };
+    this.queue.push(change);
+    return change;
+  }
+
+  async getTree(): Promise<TreeView> {
+    await this.reloadIfChanged();
+    return this.view(this.doc, await this.rebuilder.rebuild(this.doc));
+  }
+
+  async addFeature(spec: FeatureSpec): Promise<{ id: string; name: string; pending: string[] }> {
+    await this.reloadIfChanged();
+    const doc = this.staged();
+    const feature = buildFeature(doc, spec);
+    this.stage(`Add ${feature.name}`, [{ type: 'feature.add', feature }]);
+    return { id: feature.id, name: feature.name, pending: this.summaries() };
+  }
+
+  async setParameter(
+    ref: string,
+    parameter: string,
+    value: unknown,
+  ): Promise<{ feature: string; pending: string[] }> {
+    await this.reloadIfChanged();
+    const doc = this.staged();
+    const f = resolveFeature(doc, ref);
+    const cmd = parameterCommand(doc, f, parameter, value);
+    this.stage(`Set ${f.name} ${parameter} to ${JSON.stringify(value)}`, [cmd]);
+    return { feature: f.name, pending: this.summaries() };
+  }
+
+  /** Rebuilds the staged document. The file and the undo history do not change. */
+  async previewChanges(): Promise<{
+    pending: string[];
+    before: BodyView | null;
+    after: TreeView;
+  }> {
+    await this.reloadIfChanged();
+    const current = await this.rebuilder.rebuild(this.doc);
+    const staged = this.staged();
+    const after = this.view(staged, await this.rebuilder.rebuild(staged));
+    return { pending: this.summaries(), before: bodyView(current), after };
+  }
+
+  /** Runs every pending change as one undo step and saves the file. */
+  async applyChanges(
+    label?: string,
+  ): Promise<{ applied: string[]; saved: string; tree: TreeView }> {
+    await this.reloadIfChanged();
+    if (!this.queue.length)
+      throw new CommandError('Nothing to apply. Add or change a feature first.');
+    const applied = this.summaries();
+    this.bus.execute(
+      this.queue.flatMap((c) => c.commands),
+      { source: 'agent', label: label?.trim() || applied.join('; ') },
+    );
+    this.queue = [];
+    await this.save();
+    return { applied, saved: this.path, tree: await this.getTree() };
+  }
+
+  discardChanges(): { discarded: string[] } {
+    const discarded = this.summaries();
+    this.queue = [];
+    return { discarded };
+  }
+
+  /** Undoes the last applied step and saves. Only undoes this server's own steps. */
+  async undo(): Promise<{ undone: string; tree: TreeView }> {
+    const label = this.bus.undoLabel;
+    if (!label || !this.bus.undo())
+      throw new CommandError('Nothing to undo since the file was opened or changed in the app.');
+    await this.save();
+    return { undone: label, tree: await this.getTree() };
+  }
+
+  /**
+   * Exports the applied document (not pending changes) next to the .spcad file.
+   * Only a file name is taken, so exports cannot land anywhere else.
+   */
+  async export(format: ExportFormat, fileName?: string): Promise<{ file: string; bytes: number }> {
+    await this.reloadIfChanged();
+    const result = await this.rebuilder.rebuild(this.doc);
+    if (!result.body)
+      throw new CommandError('There is no solid to export yet. Add an extrude first.');
+    if (result.failed) {
+      const f = findFeature(this.doc, result.failed);
+      throw new CommandError(`${f?.name ?? 'A feature'} fails to build. Fix it before exporting.`);
+    }
+    const ext = `.${format}`;
+    let name = basename(fileName?.trim() || basename(this.path, extname(this.path)));
+    if (extname(name).toLowerCase() !== ext) name += ext;
+    const file = join(dirname(this.path), name);
+    const out = await this.rebuilder.export(result.body.shape, format);
+    await writeFile(file, out.data);
+    return { file, bytes: out.data.byteLength };
+  }
+
+  private summaries() {
+    return this.queue.map((c) => c.summary);
+  }
+
+  private view(doc: SparrowDocument, r: RebuildResult): TreeView {
+    return {
+      file: this.path,
+      name: doc.name,
+      units: doc.units,
+      rollback: doc.part.rollback,
+      features: doc.part.features.map((f) => ({
+        id: f.id,
+        name: f.name,
+        type: f.type,
+        params: describeParams(doc, f),
+        status: r.status.get(f.id) ?? { state: 'ok' },
+      })),
+      body: bodyView(r),
+      pending: this.summaries(),
+    };
+  }
+
+  /** Picks up edits made in the app since the last read, so the two never overwrite each other. */
+  private async reloadIfChanged() {
+    let info;
+    try {
+      info = await stat(this.path);
+    } catch {
+      return; // not saved yet
+    }
+    if (info.mtimeMs === this.mtime) return;
+    const { doc, history } = readSpcad(new Uint8Array(await readFile(this.path)));
+    this.fileHistory = history;
+    this.bus.reset(doc);
+    this.mtime = info.mtimeMs;
+  }
+
+  /** Writes to a temporary file first so a crash never leaves a half-written document. */
+  private async save() {
+    const bytes = writeSpcad(
+      this.doc,
+      [...this.fileHistory, ...this.bus.history],
+      'sparrowcad-mcp',
+    );
+    const tmp = `${this.path}.${process.pid}.tmp`;
+    await writeFile(tmp, bytes);
+    await rename(tmp, this.path);
+    this.mtime = (await stat(this.path)).mtimeMs;
+  }
+}
+
+function bodyView(r: RebuildResult): BodyView | null {
+  if (!r.body) return null;
+  const { volume, bbox } = r.body.measure;
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return {
+    volume: round(volume),
+    bbox: { min: bbox.min.map(round), max: bbox.max.map(round) },
+    edges: r.body.mesh.edgeNames,
+  };
+}
+
+/** Finds a feature by id or by name (case does not matter). */
+export function resolveFeature(doc: SparrowDocument, ref: string): Feature {
+  const byId = findFeature(doc, ref);
+  if (byId) return byId;
+  const key = ref.trim().toLowerCase();
+  const byName = doc.part.features.find((f) => f.name.toLowerCase() === key);
+  if (byName) return byName;
+  const names = doc.part.features.map((f) => f.name);
+  throw new CommandError(
+    names.length
+      ? `No feature called ${ref}. Features: ${names.join(', ')}.`
+      : `No feature called ${ref}. The document is empty.`,
+  );
+}
+
+function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
+  const name = spec.name?.trim() || nextName(doc, spec.type);
+  if (doc.part.features.some((f) => f.name.toLowerCase() === name.toLowerCase()))
+    throw new CommandError(`${name} already exists. Pick another name.`);
+  switch (spec.type) {
+    case 'sketch': {
+      if (!spec.shapes.length) throw new CommandError('A sketch needs at least one shape.');
+      return {
+        id: newId(),
+        type: 'sketch',
+        name,
+        plane: PLANES[spec.plane ?? 'top'],
+        sketch: buildSketch(spec.shapes),
+      };
+    }
+    case 'extrude': {
+      const sketch = resolveFeature(doc, spec.sketch);
+      if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
+      return {
+        id: newId(),
+        type: 'extrude',
+        name,
+        sketch: sketch.id,
+        depth: spec.depth,
+        direction: spec.direction ?? 'one',
+      };
+    }
+    case 'fillet':
+      return {
+        id: newId(),
+        type: 'fillet',
+        name,
+        radius: spec.radius,
+        edges: edgeSelector(spec.edges ?? 'all'),
+      };
+  }
+}
+
+/** Dimensioned shapes, so they stay editable in the sketcher. */
+function buildSketch(shapes: SketchShape[]): Sketch {
+  let s = emptySketch();
+  for (const shape of shapes) {
+    const [cx, cy] = shape.center ?? [0, 0];
+    if (shape.kind === 'rectangle') {
+      if (!(shape.width > 0 && shape.height > 0))
+        throw new CommandError('Rectangles need a width and height above 0 mm.');
+      const { width: w, height: h } = shape;
+      const r = addRectangle(s, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
+      s = addConstraint(r.sketch, { kind: 'length', line: r.ids[4]!, value: w }).sketch;
+      s = addConstraint(s, { kind: 'length', line: r.ids[5]!, value: h }).sketch;
+    } else {
+      if (!(shape.radius > 0)) throw new CommandError('Circles need a radius above 0 mm.');
+      const p = addPoint(s, cx, cy);
+      const c = addCircle(p.sketch, p.ids[0]!, shape.radius);
+      s = addConstraint(c.sketch, { kind: 'radius', curve: c.ids[0]!, value: shape.radius }).sketch;
+    }
+  }
+  return s;
+}
+
+function edgeSelector(edges: 'all' | string[]): EdgeSelector {
+  if (edges === 'all') return { kind: 'all' };
+  if (!edges.length) throw new CommandError('Pick at least one edge, or use "all".');
+  return { kind: 'names', names: edges };
+}
+
+/** Parameters an assistant can set, per feature type. */
+export const PARAMETERS: Record<Feature['type'], string[]> = {
+  sketch: ['name', 'suppressed', 'plane'],
+  extrude: ['name', 'suppressed', 'depth', 'direction'],
+  fillet: ['name', 'suppressed', 'radius', 'edges'],
+};
+
+function parameterCommand(
+  doc: SparrowDocument,
+  f: Feature,
+  parameter: string,
+  value: unknown,
+): Command {
+  if (!PARAMETERS[f.type].includes(parameter))
+    throw new CommandError(
+      `${f.name} has no setting called ${parameter}. Try ${PARAMETERS[f.type].join(', ')}.`,
+    );
+  switch (parameter) {
+    case 'name':
+      if (typeof value !== 'string') throw new CommandError('Names are text.');
+      if (
+        doc.part.features.some(
+          (o) => o.id !== f.id && o.name.toLowerCase() === value.trim().toLowerCase(),
+        )
+      )
+        throw new CommandError(`${value} already exists. Pick another name.`);
+      return { type: 'feature.rename', id: f.id, name: value };
+    case 'suppressed':
+      if (typeof value !== 'boolean') throw new CommandError('suppressed is true or false.');
+      return { type: 'feature.suppress', id: f.id, suppressed: value };
+    case 'plane': {
+      const plane = PLANES[value as PlaneName];
+      if (!plane) throw new CommandError('Plane is top, front or right.');
+      return { type: 'feature.update', id: f.id, params: { plane } };
+    }
+    case 'edges':
+      if (value !== 'all' && !(Array.isArray(value) && value.every((v) => typeof v === 'string')))
+        throw new CommandError('edges is "all" or a list of edge names from get_tree.');
+      return {
+        type: 'feature.update',
+        id: f.id,
+        params: { edges: edgeSelector(value as 'all' | string[]) },
+      };
+    default:
+      return { type: 'feature.update', id: f.id, params: { [parameter]: value } };
+  }
+}
+
+function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknown> {
+  const common = f.suppressed ? { suppressed: true } : {};
+  switch (f.type) {
+    case 'sketch': {
+      const curves = f.sketch.geometry.filter((g) => g.kind !== 'point' && !g.construction);
+      const count = (kind: string) => curves.filter((g) => g.kind === kind).length;
+      return {
+        ...common,
+        plane: PLANE_NAMES[f.plane],
+        lines: count('line'),
+        circles: count('circle'),
+        arcs: count('arc'),
+      };
+    }
+    case 'extrude':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        depth: f.depth,
+        direction: f.direction,
+      };
+    case 'fillet':
+      return {
+        ...common,
+        radius: f.radius,
+        edges: f.edges.kind === 'all' ? 'all' : f.edges.names,
+      };
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@sparrowcad/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "MCP server that lets AI assistants read and edit a .spcad file through the command bus.",
+  "bin": {
+    "sparrowcad-mcp": "./dist/sparrowcad-mcp.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --external:occt-wasm --external:@salusoft89/planegcs --outfile=dist/sparrowcad-mcp.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@salusoft89/planegcs": "1.3.0",
+    "@sparrowcad/core": "workspace:*",
+    "@sparrowcad/geometry-wasm": "workspace:*",
+    "@sparrowcad/protocol": "workspace:*",
+    "occt-wasm": "5.27.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

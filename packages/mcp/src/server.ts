@@ -1,0 +1,182 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { CommandError } from '@sparrowcad/core';
+import { z } from 'zod';
+import type { AgentSession, FeatureSpec } from './session.js';
+
+export const SERVER_NAME = 'sparrowcad';
+
+const point = z.tuple([z.number(), z.number()]).describe('[x, y] in mm on the sketch plane');
+const shape = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('rectangle'),
+    width: z.number(),
+    height: z.number(),
+    center: point.optional(),
+  }),
+  z.object({ kind: z.literal('circle'), radius: z.number(), center: point.optional() }),
+]);
+const plane = z.enum(['top', 'front', 'right']);
+const direction = z.enum(['one', 'symmetric', 'reverse']);
+
+/** Wraps a session call: results as JSON text, user-facing errors as tool errors. */
+async function run(fn: () => unknown): Promise<CallToolResult> {
+  try {
+    const result = await fn();
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  } catch (e) {
+    if (e instanceof CommandError || (e instanceof Error && e.name === 'GeometryServiceError'))
+      return { isError: true, content: [{ type: 'text', text: e.message }] };
+    throw e;
+  }
+}
+
+/** The MCP server. Every edit goes through the session's command bus. */
+export function createServer(session: AgentSession, version = '0.0.0'): McpServer {
+  const server = new McpServer(
+    { name: SERVER_NAME, version },
+    {
+      instructions:
+        'Edits a SparrowCAD part (mm). Call get_tree first. add_feature and set_parameter only ' +
+        'stage changes; call preview_changes to check them, then apply_changes to save them as ' +
+        'one undo step. Fillets pick edges by the names get_tree lists.',
+    },
+  );
+
+  server.registerTool(
+    'get_tree',
+    {
+      title: 'Get feature tree',
+      description:
+        'The saved feature history with each feature’s settings and build status, the solid’s volume, bounding box and edge names, and any pending changes.',
+      annotations: { readOnlyHint: true },
+    },
+    () => run(() => session.getTree()),
+  );
+
+  server.registerTool(
+    'add_feature',
+    {
+      title: 'Add feature',
+      description:
+        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes need a sketch (name or id). Fillets take "all" edges or edge names from get_tree.',
+      inputSchema: {
+        type: z.enum(['sketch', 'extrude', 'fillet']),
+        name: z.string().optional().describe('Defaults to the next free name, such as Sketch 2'),
+        plane: plane.optional().describe('sketch only, default top'),
+        shapes: z.array(shape).optional().describe('sketch only'),
+        sketch: z.string().optional().describe('extrude only: the sketch to extrude'),
+        depth: z.number().optional().describe('extrude only, mm'),
+        direction: direction.optional().describe('extrude only, default one'),
+        radius: z.number().optional().describe('fillet only, mm'),
+        edges: z
+          .union([z.literal('all'), z.array(z.string())])
+          .optional()
+          .describe('fillet only, default all'),
+      },
+    },
+    (args) =>
+      run(() => {
+        const need = <T>(v: T | undefined, what: string): T => {
+          if (v === undefined)
+            throw new CommandError(
+              `${args.type === 'extrude' ? 'An' : 'A'} ${args.type} needs ${what}.`,
+            );
+          return v;
+        };
+        let spec: FeatureSpec;
+        if (args.type === 'sketch')
+          spec = {
+            type: 'sketch',
+            name: args.name,
+            plane: args.plane,
+            shapes: need(args.shapes, 'shapes'),
+          };
+        else if (args.type === 'extrude')
+          spec = {
+            type: 'extrude',
+            name: args.name,
+            sketch: need(args.sketch, 'a sketch'),
+            depth: need(args.depth, 'a depth'),
+            direction: args.direction,
+          };
+        else
+          spec = {
+            type: 'fillet',
+            name: args.name,
+            radius: need(args.radius, 'a radius'),
+            edges: args.edges,
+          };
+        return session.addFeature(spec);
+      }),
+  );
+
+  server.registerTool(
+    'set_parameter',
+    {
+      title: 'Set parameter',
+      description:
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges.',
+      inputSchema: {
+        feature: z.string().describe('Feature name or id'),
+        parameter: z.string(),
+        value: z.union([z.number(), z.string(), z.boolean(), z.array(z.string())]),
+      },
+    },
+    ({ feature, parameter, value }) => run(() => session.setParameter(feature, parameter, value)),
+  );
+
+  server.registerTool(
+    'preview_changes',
+    {
+      title: 'Preview changes',
+      description:
+        'Rebuilds the part with the pending changes without saving. Shows the solid before and after, and any feature that fails with the reason.',
+      annotations: { readOnlyHint: true },
+    },
+    () => run(() => session.previewChanges()),
+  );
+
+  server.registerTool(
+    'apply_changes',
+    {
+      title: 'Apply changes',
+      description:
+        'Applies every pending change as one undo step, marked as an assistant edit, and saves the file.',
+      inputSchema: { label: z.string().optional().describe('Shown in the undo history') },
+    },
+    ({ label }) => run(() => session.applyChanges(label)),
+  );
+
+  server.registerTool(
+    'discard_changes',
+    { title: 'Discard changes', description: 'Drops every pending change.' },
+    () => run(() => session.discardChanges()),
+  );
+
+  server.registerTool(
+    'undo',
+    {
+      title: 'Undo',
+      description: 'Undoes the last applied step and saves the file.',
+      annotations: { destructiveHint: true },
+    },
+    () => run(() => session.undo()),
+  );
+
+  server.registerTool(
+    'export',
+    {
+      title: 'Export',
+      description:
+        'Writes the saved part as STEP or STL next to the .spcad file. Pending changes are not included.',
+      inputSchema: {
+        format: z.enum(['step', 'stl']),
+        file: z.string().optional().describe('File name only; defaults to the document name'),
+      },
+    },
+    ({ format, file }) => run(() => session.export(format, file)),
+  );
+
+  return server;
+}
