@@ -1,0 +1,20 @@
+{
+  "name": "@sparrowcad/geometry-wasm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Geometry service on Open CASCADE compiled to WebAssembly (occt-wasm). Runs in a Web Worker or Node.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./worker": "./src/worker.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sparrowcad/protocol": "workspace:*",
+    "occt-wasm": "5.27.0"
+  }
+}
