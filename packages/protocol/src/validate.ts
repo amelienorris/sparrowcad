@@ -22,10 +22,21 @@ export function validateRequest(req: unknown): string | null {
       return isNum(r.clientVersion) ? null : 'hello.clientVersion must be a number';
     case 'extrude': {
       const p = r.profile;
-      if (!isObj(p) || p.kind !== 'polygon') return 'extrude.profile must be a polygon';
+      if (!isObj(p) || (p.kind !== 'polygon' && p.kind !== 'region'))
+        return 'extrude.profile must be a polygon or a region';
       if (!PLANES.has(p.plane as string)) return 'extrude.profile.plane must be XY, XZ or YZ';
-      if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
-        return 'extrude.profile.points must hold at least 3 [u, v] pairs';
+      if (p.kind === 'polygon') {
+        if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
+          return 'extrude.profile.points must hold at least 3 [u, v] pairs';
+      } else {
+        const bad = checkLoop(p.outer, 'outer');
+        if (bad) return bad;
+        if (!Array.isArray(p.holes)) return 'extrude.profile.holes must be a list';
+        for (const h of p.holes) {
+          const badHole = checkLoop(h, 'holes[]');
+          if (badHole) return badHole;
+        }
+      }
       if (!isNum(r.depth) || r.depth <= 0) return 'extrude.depth must be a positive number';
       if (!DIRECTIONS.has(r.direction as string))
         return 'extrude.direction must be one, symmetric or reverse';
@@ -57,6 +68,23 @@ export function validateRequest(req: unknown): string | null {
     default:
       return `unknown op "${String(r.op)}"`;
   }
+}
+
+function checkLoop(loop: unknown, where: string): string | null {
+  const at = `extrude.profile.${where}`;
+  if (!isObj(loop)) return `${at} must be a loop`;
+  if (loop.kind === 'circle')
+    return isVec2(loop.center) && isNum(loop.radius) && loop.radius > 0
+      ? null
+      : `${at} circle needs a center and a positive radius`;
+  if (loop.kind !== 'segments' || !Array.isArray(loop.segments) || loop.segments.length < 1)
+    return `${at} must be a circle or a list of segments`;
+  for (const seg of loop.segments) {
+    if (!isObj(seg) || !isVec2(seg.from) || !isVec2(seg.to)) return `${at} has a bad segment`;
+    if (seg.kind === 'arc' && !isVec2(seg.mid)) return `${at} arc needs a mid point`;
+    if (seg.kind !== 'line' && seg.kind !== 'arc') return `${at} segments must be lines or arcs`;
+  }
+  return null;
 }
 
 export function isRequestEnvelope(x: unknown): x is RequestEnvelope {

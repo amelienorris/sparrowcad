@@ -35,7 +35,26 @@ export interface PolygonProfile {
   points: readonly Vec2[];
 }
 
-export type Profile = PolygonProfile;
+/** One piece of a closed outline, in plane (u, v) coordinates. */
+export type ProfileSegment =
+  | { kind: 'line'; from: Vec2; to: Vec2 }
+  /** A circular arc through three points. */
+  | { kind: 'arc'; from: Vec2; mid: Vec2; to: Vec2 };
+
+/** A closed outline: segments joined head to tail, or a full circle. */
+export type ProfileLoop =
+  | { kind: 'segments'; segments: readonly ProfileSegment[] }
+  | { kind: 'circle'; center: Vec2; radius: number };
+
+/** A face on a plane: one outer outline with optional holes. */
+export interface RegionProfile {
+  kind: 'region';
+  plane: PlaneId;
+  outer: ProfileLoop;
+  holes: readonly ProfileLoop[];
+}
+
+export type Profile = PolygonProfile | RegionProfile;
 
 export type ExtrudeDirection = 'one' | 'symmetric' | 'reverse';
 

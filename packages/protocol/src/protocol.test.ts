@@ -30,6 +30,42 @@ describe('validateRequest', () => {
     ).toBeNull();
   });
 
+  it('accepts a region with arcs and a circular hole', () => {
+    expect(
+      validateRequest({
+        op: 'extrude',
+        profile: {
+          kind: 'region',
+          plane: 'XZ',
+          outer: {
+            kind: 'segments',
+            segments: [
+              { kind: 'line', from: [0, 0], to: [10, 0] },
+              { kind: 'arc', from: [10, 0], mid: [15, 5], to: [10, 10] },
+              { kind: 'line', from: [10, 10], to: [0, 0] },
+            ],
+          },
+          holes: [{ kind: 'circle', center: [5, 4], radius: 1 }],
+        },
+        depth: 2,
+        direction: 'one',
+      }),
+    ).toBeNull();
+    expect(
+      validateRequest({
+        op: 'extrude',
+        profile: {
+          kind: 'region',
+          plane: 'XY',
+          outer: { kind: 'circle', center: [0, 0], radius: 0 },
+          holes: [],
+        },
+        depth: 2,
+        direction: 'one',
+      }),
+    ).toMatch(/positive radius/);
+  });
+
   it('rejects bad input with a readable message', () => {
     expect(validateRequest({ op: 'extrude', profile: {}, depth: 5 })).toMatch(/polygon/);
     expect(
