@@ -1,0 +1,538 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { GeometryClient } from '@sparrowcad/protocol';
+import {
+  extrude as makeExtrude,
+  fillet as makeFillet,
+  rectangleSketch,
+  sketchProfile,
+  type ExtrudeFeature,
+  type Feature,
+  type Id,
+  type SketchFeature,
+} from '@sparrowcad/core';
+import { useDocument } from '../useDocument';
+import { download, pickDocument, safeName, saveDocument } from '../files';
+import { isLearner, type Prefs } from '../prefs';
+import { FeatureTree } from './FeatureTree';
+import { Icon, type IconName } from './Icon';
+import { Properties } from './Properties';
+import { Logo, ThemeToggle } from './ThemeToggle';
+import { Viewport } from './Viewport';
+
+const PLA_DENSITY = 1.24; // g/cm³
+
+export function Workspace({
+  geometry,
+  prefs,
+  onPrefs,
+  onReopenWelcome,
+}: {
+  geometry: GeometryClient;
+  prefs: Prefs;
+  onPrefs: (p: Partial<Prefs>) => void;
+  onReopenWelcome: () => void;
+}) {
+  const { bus, doc, result, service, error, setError, run, open } = useDocument(geometry);
+  const [selected, setSelected] = useState<Id | null>(null);
+  const [fitKey, setFitKey] = useState(0);
+  const [savedDoc, setSavedDoc] = useState(doc);
+  const [exportOpen, setExportOpen] = useState(false);
+  const part = doc.part;
+  const feature = part.features.find((f) => f.id === selected) ?? null;
+  const status = result?.doc === doc ? result.status : undefined;
+  const building = service === 'ready' && result?.doc !== doc;
+
+  // Context tools: only what makes sense right now.
+  const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
+  const used = new Set(
+    active.filter((f): f is ExtrudeFeature => f.type === 'extrude').map((f) => f.sketch),
+  );
+  const freeSketch =
+    (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
+    [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
+  const hasBody = !!result?.body;
+
+  const add = (f: Feature) => {
+    if (run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) setSelected(f.id);
+  };
+  const tools: { id: string; icon: IconName; label: string; enabled: boolean; act: () => void }[] =
+    [
+      {
+        id: 'sketch',
+        icon: 'sketch',
+        label: 'Sketch',
+        enabled: true,
+        act: () => add(rectangleSketch(doc, 'XY')),
+      },
+      {
+        id: 'extrude',
+        icon: 'extrude',
+        label: 'Extrude',
+        enabled: !!freeSketch,
+        act: () => freeSketch && add(makeExtrude(doc, freeSketch)),
+      },
+      {
+        id: 'fillet',
+        icon: 'fillet',
+        label: 'Fillet',
+        enabled: hasBody,
+        act: () => add(makeFillet(doc)),
+      },
+    ];
+
+  // Sketch outlines to show: the selected sketch, and sketches nothing uses yet.
+  const profiles = useMemo(
+    () =>
+      active
+        .filter(
+          (f): f is SketchFeature =>
+            f.type === 'sketch' && !f.suppressed && (f.id === selected || !used.has(f.id)),
+        )
+        .map(sketchProfile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc, selected],
+  );
+
+  const save = () => {
+    saveDocument(doc, bus.history);
+    setSavedDoc(doc);
+  };
+  const openFile = async () => {
+    try {
+      const file = await pickDocument();
+      if (!file) return;
+      open(file.doc);
+      setSavedDoc(file.doc);
+      setSelected(null);
+      setFitKey((k) => k + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const exportAs = async (format: 'step' | 'stl') => {
+    setExportOpen(false);
+    if (!result?.body) return;
+    const r = await geometry.request({ op: 'export', shape: result.body.shape, format });
+    download(r.data, `${safeName(doc.name)}.${format === 'step' ? 'step' : 'stl'}`, r.mimeType);
+  };
+
+  const keys = useRef({ save, openFile });
+  keys.current = { save, openFile };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z' && !typing) {
+        e.preventDefault();
+        if (e.shiftKey) bus.redo();
+        else bus.undo();
+      } else if (mod && e.key.toLowerCase() === 'y' && !typing) {
+        e.preventDefault();
+        bus.redo();
+      } else if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        keys.current.save();
+      } else if (mod && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void keys.current.openFile();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [bus]);
+
+  // Drop a selection whose feature was removed, for example by undo.
+  useEffect(() => {
+    if (selected && !part.features.some((f) => f.id === selected)) setSelected(null);
+  }, [part, selected]);
+
+  const volume = result?.body?.measure.volume;
+  const failedCount = status ? [...status.values()].filter((s) => s.state === 'error').length : 0;
+
+  return (
+    <>
+      <header
+        style={{
+          height: 52,
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          padding: '0 16px',
+          background: 'var(--surface)',
+          borderBottom: '1px solid var(--line)',
+        }}
+      >
+        <Logo theme={prefs.theme} />
+        <span
+          style={{
+            fontFamily: 'var(--font-display)',
+            fontWeight: 600,
+            fontSize: 17,
+            letterSpacing: '-.01em',
+          }}
+        >
+          SparrowCAD
+        </span>
+        <div style={{ width: 1, height: 24, background: 'var(--line)' }} />
+        <DocName
+          name={doc.name}
+          onRename={(name) => run({ type: 'document.rename', name })}
+          saved={savedDoc === doc}
+        />
+        <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
+          <button
+            className="btn ghost icon"
+            data-ui-id="header.undo"
+            aria-label={bus.undoLabel ? `Undo ${bus.undoLabel}` : 'Undo'}
+            title={bus.undoLabel ? `Undo ${bus.undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
+            disabled={!bus.canUndo}
+            onClick={() => bus.undo()}
+          >
+            <Icon name="undo" />
+          </button>
+          <button
+            className="btn ghost icon"
+            data-ui-id="header.redo"
+            aria-label={bus.redoLabel ? `Redo ${bus.redoLabel}` : 'Redo'}
+            title="Redo (Ctrl+Shift+Z)"
+            disabled={!bus.canRedo}
+            onClick={() => bus.redo()}
+          >
+            <Icon name="redo" />
+          </button>
+        </div>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            className="btn ghost"
+            data-ui-id="header.open"
+            onClick={openFile}
+            title="Open (Ctrl+O)"
+          >
+            <Icon name="open" /> Open
+          </button>
+          <button
+            className="btn ghost"
+            data-ui-id="header.save"
+            onClick={save}
+            title="Save (Ctrl+S)"
+          >
+            <Icon name="save" /> Save
+          </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              className="btn cta"
+              data-ui-id="header.export"
+              disabled={!hasBody}
+              aria-expanded={exportOpen}
+              onClick={() => setExportOpen((o) => !o)}
+            >
+              <Icon name="download" /> Export
+            </button>
+            {exportOpen && (
+              <div
+                role="menu"
+                className="pop"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 42,
+                  zIndex: 10,
+                  width: 180,
+                  padding: 6,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--line)',
+                  borderRadius: 12,
+                  boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+                }}
+              >
+                <MenuItem
+                  uiId="export.step"
+                  onClick={() => exportAs('step')}
+                  label="STEP"
+                  sub="For other CAD apps"
+                />
+                <MenuItem
+                  uiId="export.stl"
+                  onClick={() => exportAs('stl')}
+                  label="STL"
+                  sub="For 3D printing"
+                />
+              </div>
+            )}
+          </div>
+          <button
+            className="btn ghost icon"
+            data-ui-id="header.settings"
+            aria-label="Experience settings"
+            title="Experience settings"
+            onClick={onReopenWelcome}
+          >
+            <Icon name="settings" />
+          </button>
+          <ThemeToggle theme={prefs.theme} onChange={(theme) => onPrefs({ theme })} />
+        </div>
+      </header>
+
+      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        <FeatureTree
+          part={part}
+          status={status}
+          selected={selected}
+          onSelect={setSelected}
+          onRollback={(position) => run({ type: 'part.rollback', position })}
+          onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
+          onDelete={(id) => run({ type: 'feature.remove', id })}
+        />
+        <main
+          style={{
+            flex: 1,
+            position: 'relative',
+            minWidth: 0,
+            background: 'radial-gradient(circle at 50% 40%, var(--vp1) 0, var(--vp2) 100%)',
+          }}
+        >
+          <Viewport
+            mesh={result?.body?.mesh ?? null}
+            profiles={profiles}
+            theme={prefs.theme}
+            mouse={prefs.mouse}
+            fitKey={fitKey}
+          />
+          <div
+            role="toolbar"
+            aria-label="Tools"
+            data-ui-id="toolbar"
+            style={{
+              position: 'absolute',
+              top: 16,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              display: 'flex',
+              gap: 2,
+              padding: 4,
+              background: 'var(--surface)',
+              border: '1px solid var(--line)',
+              borderRadius: 12,
+              boxShadow: '0 6px 20px rgba(22,33,58,.08)',
+            }}
+          >
+            {tools.map((t) => (
+              <button
+                key={t.id}
+                className="btn ghost"
+                data-ui-id={`toolbar.${t.id}`}
+                disabled={!t.enabled}
+                onClick={t.act}
+                aria-label={t.label}
+                title={t.label}
+              >
+                <Icon name={t.icon} />
+                {prefs.experience !== 'expert' && t.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ position: 'absolute', right: 16, top: 16 }}>
+            <button
+              className="btn icon"
+              data-ui-id="viewport.fit"
+              aria-label="Zoom to fit"
+              title="Zoom to fit"
+              onClick={() => setFitKey((k) => k + 1)}
+            >
+              <Icon name="fit" />
+            </button>
+          </div>
+          {part.features.length === 0 && isLearner(prefs.experience) && (
+            <div
+              className="pop"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                transform: 'translate(-50%,-50%)',
+                textAlign: 'center',
+                pointerEvents: 'none',
+              }}
+            >
+              <p
+                style={{
+                  margin: 0,
+                  fontFamily: 'var(--font-display)',
+                  fontSize: 22,
+                  fontWeight: 600,
+                }}
+              >
+                Start with a sketch
+              </p>
+              <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--muted)' }}>
+                Then extrude it into a solid.
+              </p>
+            </div>
+          )}
+          {(error || service === 'failed') && (
+            <div
+              role="alert"
+              className="pop"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: 20,
+                transform: 'translateX(-50%)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '10px 14px',
+                borderRadius: 12,
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+                boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+                fontSize: 13,
+              }}
+            >
+              <span style={{ color: 'var(--red)', display: 'flex' }}>
+                <Icon name="alert" />
+              </span>
+              {service === 'failed'
+                ? 'The geometry engine could not start in this browser.'
+                : error}
+              {error && (
+                <button className="btn ghost" style={{ height: 28 }} onClick={() => setError(null)}>
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+        </main>
+        <Properties
+          feature={feature}
+          status={feature ? status?.get(feature.id) : undefined}
+          onChange={(params) =>
+            feature &&
+            run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+          }
+          onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
+        />
+      </div>
+
+      <footer
+        data-ui-id="status"
+        style={{
+          height: 30,
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 16,
+          padding: '0 16px',
+          background: 'var(--surface)',
+          borderTop: '1px solid var(--line)',
+          fontSize: 12,
+          color: 'var(--muted)',
+        }}
+      >
+        <span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            color: failedCount ? 'var(--red)' : 'var(--ink)',
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              background:
+                service !== 'ready' ? 'var(--chip)' : failedCount ? 'var(--red)' : 'var(--brand)',
+            }}
+          />
+          {service === 'starting'
+            ? 'Starting geometry engine…'
+            : service === 'failed'
+              ? 'Geometry engine unavailable'
+              : building
+                ? 'Rebuilding…'
+                : failedCount
+                  ? `${failedCount} ${failedCount === 1 ? 'feature needs' : 'features need'} attention`
+                  : result
+                    ? `Rebuilt in ${Math.max(1, Math.round(result.ms))} ms`
+                    : 'Ready'}
+        </span>
+        <span>Units: mm</span>
+        {volume !== undefined && (
+          <span>
+            {(volume / 1000).toFixed(2)} cm³ · {((volume / 1000) * PLA_DENSITY).toFixed(1)} g PLA
+          </span>
+        )}
+        <span style={{ marginLeft: 'auto' }}>Open CASCADE · WebAssembly</span>
+      </footer>
+    </>
+  );
+}
+
+function DocName({
+  name,
+  saved,
+  onRename,
+}: {
+  name: string;
+  saved: boolean;
+  onRename: (n: string) => void;
+}) {
+  const [draft, setDraft] = useState(name);
+  useEffect(() => setDraft(name), [name]);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
+      <input
+        aria-label="Document name"
+        data-ui-id="header.docname"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => (draft.trim() && draft !== name ? onRename(draft) : setDraft(name))}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        style={{
+          width: 160,
+          padding: 0,
+          border: 0,
+          background: 'transparent',
+          fontSize: 13,
+          fontWeight: 600,
+        }}
+      />
+      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{saved ? 'Saved' : 'Not saved'}</span>
+    </div>
+  );
+}
+
+function MenuItem({
+  label,
+  sub,
+  onClick,
+  uiId,
+}: {
+  label: string;
+  sub: string;
+  onClick: () => void;
+  uiId: string;
+}) {
+  return (
+    <button
+      role="menuitem"
+      data-ui-id={uiId}
+      className="btn ghost"
+      onClick={onClick}
+      style={{
+        width: '100%',
+        height: 'auto',
+        padding: '8px 10px',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        gap: 2,
+      }}
+    >
+      <span style={{ fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>{sub}</span>
+    </button>
+  );
+}

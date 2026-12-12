@@ -1,0 +1,189 @@
+/* Brand palette: 05668D 028090 00A896 02C39A F0F3BD. Tokens match the UI mockups. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap');
+
+:root {
+  --brand: #02c39a;
+  --brand-hover: #00a896;
+  --on-brand: #06302a;
+  --font: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Space Grotesk', var(--font);
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+}
+
+.lt {
+  --surface: #ffffff;
+  --ground: #f2f5f4;
+  --line: #dde3e1;
+  --muted: #56605e;
+  --ink: #16213a;
+  --hover: #e8eeec;
+  --soft: #eef2f1;
+  --soft3: #f8faf9;
+  --vp1: #fafbfb;
+  --vp2: #e6ecea;
+  --chip: #ccd5d2;
+  --grid: #d6ddda;
+  --minttint: #ddf7ef;
+  --bluetint: #e1eef4;
+  --accenttext: #028090;
+  --sel: #05668d;
+  --yellow: #f0f3bd;
+  --m1: #e9edec;
+  --m2: #cdd5d3;
+  --m4: #7e8a88;
+  --redtint: #fdf0ee;
+  --redtext: #8f1c14;
+  --red: #c2261c;
+  --model: #c9d3d1;
+  --model-edge: #46524f;
+  color-scheme: light;
+}
+
+.dk {
+  --surface: #1a2633;
+  --ground: #111a24;
+  --line: #2c3a47;
+  --muted: #9db0b5;
+  --ink: #e7eef0;
+  --hover: #26343f;
+  --soft: #22303c;
+  --soft3: #1e2a36;
+  --vp1: #1f2c38;
+  --vp2: #0f1720;
+  --chip: #3a4a57;
+  --grid: #26333f;
+  --minttint: #0f3b35;
+  --bluetint: #12324a;
+  --accenttext: #3fd8b4;
+  --sel: #5fb4da;
+  --yellow: #2f3420;
+  --m1: #3e4b58;
+  --m2: #2f3b47;
+  --m4: #64737f;
+  --redtint: #3a1f1d;
+  --redtext: #f3a49c;
+  --red: #f0645a;
+  --model: #5d6d7a;
+  --model-edge: #8fa3ae;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--ink);
+  transition:
+    background-color 0.45s ease,
+    color 0.45s ease;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease,
+    color 0.16s ease;
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+:focus-visible {
+  outline: 2px solid var(--sel);
+  outline-offset: 2px;
+}
+
+.btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--hover);
+}
+.btn.cta {
+  border: 0;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+.btn.cta:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+.btn.icon {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pop {
+  animation: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
