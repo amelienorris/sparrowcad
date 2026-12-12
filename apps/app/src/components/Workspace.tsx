@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GeometryClient } from '@sparrowcad/protocol';
+import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
   extrude as makeExtrude,
   fillet as makeFillet,
@@ -37,13 +37,20 @@ export function Workspace({
   onPrefs: (p: Partial<Prefs>) => void;
   onReopenWelcome: () => void;
 }) {
-  const { bus, doc, result, service, error, setError, run, open } = useDocument(geometry);
+  const { bus, doc, result, service, error, setError, run, open, rebuilder } =
+    useDocument(geometry);
   const [selected, setSelected] = useState<Id | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
   const [exportOpen, setExportOpen] = useState(false);
   const [editing, setEditing] = useState<Id | null>(null);
   const [solver, setSolver] = useState<SketchSolver | null>(null);
+  /** Edge picking for a fillet: shows the body it starts from. */
+  const [picking, setPicking] = useState<{
+    id: Id;
+    picked: Set<string>;
+    mesh: MeshData | null;
+  } | null>(null);
   useEffect(() => {
     getSolver().then(setSolver, () => setError('The sketch solver could not start.'));
   }, [setError]);
@@ -152,6 +159,43 @@ export function Workspace({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [bus]);
+
+  const startPicking = async (f: Feature) => {
+    if (f.type !== 'fillet') return;
+    const before = result?.before.get(f.id);
+    if (!before) {
+      setError('There is no solid to pick edges on yet.');
+      return;
+    }
+    const picked = new Set(f.edges.kind === 'names' ? f.edges.names : []);
+    setPicking({ id: f.id, picked, mesh: null });
+    const mesh = await rebuilder.mesh(before);
+    setPicking((p) => (p?.id === f.id ? { ...p, mesh } : p));
+  };
+  const finishPicking = () => {
+    const f = part.features.find((x) => x.id === picking?.id);
+    if (f && picking?.picked.size)
+      run(
+        {
+          type: 'feature.update',
+          id: f.id,
+          params: { edges: { kind: 'names', names: [...picking.picked] } },
+        },
+        `Edit ${f.name}`,
+      );
+    setPicking(null);
+  };
+  useEffect(() => {
+    if (picking && picking.id !== selected) setPicking(null);
+  }, [picking, selected]);
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPicking(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picking]);
 
   // Drop a selection whose feature was removed, for example by undo.
   useEffect(() => {
@@ -313,7 +357,19 @@ export function Workspace({
           }}
         >
           <Viewport
-            mesh={result?.body?.mesh ?? null}
+            mesh={picking?.mesh ?? result?.body?.mesh ?? null}
+            picking={
+              picking && {
+                picked: picking.picked,
+                onToggle: (name) =>
+                  setPicking((p) => {
+                    if (!p) return p;
+                    const picked = new Set(p.picked);
+                    if (!picked.delete(name)) picked.add(name);
+                    return { ...p, picked };
+                  }),
+              }
+            }
             profiles={profiles}
             theme={prefs.theme}
             mouse={prefs.mouse}
@@ -449,6 +505,9 @@ export function Workspace({
           onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
           editing={editing === feature?.id}
           onEditSketch={() => feature && setEditing(feature.id)}
+          picking={picking && picking.id === feature?.id ? picking.picked.size : null}
+          onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
+          onCancelPick={() => setPicking(null)}
         />
       </div>
 

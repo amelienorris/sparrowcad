@@ -10,9 +10,23 @@ interface Props {
   onRename: (name: string) => void;
   editing: boolean;
   onEditSketch: () => void;
+  /** Edge picking for the selected fillet: how many are picked, or null when not picking. */
+  picking: number | null;
+  onPickEdges: (on: boolean) => void;
+  onCancelPick: () => void;
 }
 
-export function Properties({ feature, status, onChange, onRename, editing, onEditSketch }: Props) {
+export function Properties({
+  feature,
+  status,
+  onChange,
+  onRename,
+  editing,
+  onEditSketch,
+  picking,
+  onPickEdges,
+  onCancelPick,
+}: Props) {
   return (
     <aside
       aria-label="Properties"
@@ -133,16 +147,71 @@ export function Properties({ feature, status, onChange, onRename, editing, onEdi
               </>
             )}
             {feature.type === 'fillet' && (
-              <NumberField
-                label="Radius"
-                unit="mm"
-                value={feature.radius}
-                min={0.1}
-                max={50}
-                step={0.1}
-                slider
-                onCommit={(radius) => onChange({ radius })}
-              />
+              <>
+                <NumberField
+                  label="Radius"
+                  unit="mm"
+                  value={feature.radius}
+                  min={0.1}
+                  max={50}
+                  step={0.1}
+                  slider
+                  onCommit={(radius) => onChange({ radius })}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                  <span style={{ fontWeight: 500 }}>Edges</span>
+                  {picking === null ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span data-ui-id="properties.edges" style={{ flex: 1 }}>
+                        {feature.edges.kind === 'all'
+                          ? 'All edges'
+                          : `${feature.edges.names.length} picked`}
+                      </span>
+                      {feature.edges.kind === 'names' && (
+                        <button
+                          type="button"
+                          className="btn"
+                          data-ui-id="properties.allEdges"
+                          onClick={() => onChange({ edges: { kind: 'all' } })}
+                        >
+                          Use all
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn cta"
+                        data-ui-id="properties.pickEdges"
+                        onClick={() => onPickEdges(true)}
+                      >
+                        Pick edges
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span data-ui-id="properties.edges" style={{ flex: 1 }}>
+                        {picking === 0 ? 'Click edges in the view' : `${picking} picked`}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn"
+                        data-ui-id="properties.cancelPick"
+                        onClick={onCancelPick}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn cta"
+                        data-ui-id="properties.donePick"
+                        disabled={picking === 0}
+                        onClick={() => onPickEdges(false)}
+                      >
+                        Done
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </>

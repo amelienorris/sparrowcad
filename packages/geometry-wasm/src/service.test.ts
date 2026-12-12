@@ -211,3 +211,140 @@ describe('OCCT geometry service', () => {
     });
   });
 });
+
+describe('generated names', () => {
+  /** A w x h rectangle with corner (x, 0) and sides tagged b, r, t, l. */
+  const tagged = (w: number, h: number, x = 0) =>
+    ({
+      kind: 'region',
+      plane: 'XY',
+      outer: {
+        kind: 'segments',
+        segments: [
+          { kind: 'line', from: [x, 0], to: [x + w, 0], tag: 'b' },
+          { kind: 'line', from: [x + w, 0], to: [x + w, h], tag: 'r' },
+          { kind: 'line', from: [x + w, h], to: [x, h], tag: 't' },
+          { kind: 'line', from: [x, h], to: [x, 0], tag: 'l' },
+        ],
+      },
+      holes: [],
+    }) as const;
+
+  const box = (w: number, h: number, name = 'e1', x = 0) =>
+    client.request({ op: 'extrude', profile: tagged(w, h, x), depth: 10, direction: 'one', name });
+
+  const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
+
+  it('names extrude faces after the sketch curves and caps', async () => {
+    const { shape } = await box(40, 20);
+    const m = await mesh(shape);
+    expect([...m.faceNames].sort()).toEqual([
+      'e1/end:b',
+      'e1/side:b',
+      'e1/side:l',
+      'e1/side:r',
+      'e1/side:t',
+      'e1/start:b',
+    ]);
+    expect(m.faceRanges.length).toBe(12);
+    expect(m.edgeNames).toHaveLength(12);
+    expect(new Set(m.edgeNames).size).toBe(12);
+    expect(m.edgeNames).toContain('e1/end:b|e1/side:r');
+    expect(m.edgeNames).toContain('e1/side:b|e1/side:l');
+    // Ranges cover every segment exactly once.
+    let total = 0;
+    for (let i = 1; i < m.edgeRanges.length; i += 2) total += m.edgeRanges[i]!;
+    expect(total).toBe(m.edges.length / 6);
+  });
+
+  it('keeps the same names when the sketch changes size', async () => {
+    const a = await mesh((await box(40, 20)).shape);
+    const b = await mesh((await box(15, 50)).shape);
+    expect([...b.edgeNames].sort()).toEqual([...a.edgeNames].sort());
+  });
+
+  it('names a circle side and its seam', async () => {
+    const { shape } = await client.request({
+      op: 'extrude',
+      profile: {
+        kind: 'region',
+        plane: 'XY',
+        outer: { kind: 'circle', center: [0, 0], radius: 3, tag: 'c' },
+        holes: [],
+      },
+      depth: 5,
+      direction: 'symmetric',
+      name: 'e2',
+    });
+    const m = await mesh(shape);
+    expect([...m.faceNames].sort()).toEqual(['e2/end:c', 'e2/side:c', 'e2/start:c']);
+    expect(m.edgeNames).toContain('e2/side:c|seam');
+    expect(m.edgeNames).toContain('e2/end:c|e2/side:c');
+  });
+
+  it('fillets only the named edges', async () => {
+    const { shape } = await box(40, 20);
+    const f = await client.request({
+      op: 'fillet',
+      shape,
+      radius: 2,
+      edges: { kind: 'names', names: ['e1/end:b|e1/side:b'] },
+      name: 'f1',
+    });
+    const v = await client.request({ op: 'measure', shape: f.shape });
+    // One 40 mm edge loses (1 - pi/4) r^2 of cross section.
+    expect(v.volume).toBeCloseTo(8000 - 40 * (1 - Math.PI / 4) * 4, 3);
+    const m = await mesh(f.shape);
+    expect(m.faceNames).toContain('f1/round:e1/end:b&e1/side:b');
+    expect(m.faceNames).toContain('e1/side:b');
+    expect(m.faceNames).toHaveLength(7);
+  });
+
+  it('reports named edges that no longer exist', async () => {
+    const { shape } = await box(40, 20);
+    await expect(
+      client.request({
+        op: 'fillet',
+        shape,
+        radius: 1,
+        edges: { kind: 'names', names: ['e1/side:x|e1/end:b'] },
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing edges: e1/side:x|e1/end:b' });
+  });
+
+  it('carries names through a fuse and numbers split faces', async () => {
+    const a = await box(40, 20, 'e1');
+    const b = await client.request({
+      op: 'extrude',
+      profile: {
+        kind: 'polygon',
+        plane: 'XY',
+        points: [
+          [30, 5],
+          [60, 5],
+          [60, 15],
+          [30, 15],
+        ],
+      },
+      depth: 10,
+      direction: 'one',
+      name: 'e2',
+    });
+    const f = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+    const m = await mesh(f.shape);
+    // The right side of the first box is split in two by the second.
+    expect(m.faceNames).toContain('e1/side:r#1');
+    expect(m.faceNames).toContain('e1/side:r#2');
+    // Merged caps keep the first body's name.
+    expect(m.faceNames).toContain('e1/end:b');
+    expect(m.faceNames.some((n) => n.startsWith('e2/'))).toBe(true);
+    // A name split later still finds every piece.
+    const r = await client.request({
+      op: 'fillet',
+      shape: f.shape,
+      radius: 1,
+      edges: { kind: 'names', names: ['e1/end:b|e1/side:r'] },
+    });
+    expect(r.shape).toBeTruthy();
+  });
+});

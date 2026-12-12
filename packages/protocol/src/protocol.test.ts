@@ -66,12 +66,45 @@ describe('validateRequest', () => {
     ).toMatch(/positive radius/);
   });
 
+  it('accepts named edges and tagged segments', () => {
+    expect(
+      validateRequest({
+        op: 'fillet',
+        shape: 's1',
+        radius: 1,
+        edges: { kind: 'names', names: ['e1/side:l1|e1/end:l1'] },
+        name: 'f1',
+      }),
+    ).toBeNull();
+    expect(
+      validateRequest({
+        op: 'extrude',
+        profile: {
+          kind: 'region',
+          plane: 'XY',
+          outer: { kind: 'circle', center: [0, 0], radius: 2, tag: 'c#1' },
+          holes: [],
+        },
+        depth: 1,
+        direction: 'one',
+      }),
+    ).toMatch(/tag must be a name/);
+  });
+
   it('rejects bad input with a readable message', () => {
     expect(validateRequest({ op: 'extrude', profile: {}, depth: 5 })).toMatch(/polygon/);
     expect(
       validateRequest({ op: 'fillet', shape: 's1', radius: -1, edges: { kind: 'all' } }),
     ).toMatch(/positive/);
     expect(validateRequest({ op: 'explode' })).toMatch(/unknown op/);
+    expect(
+      validateRequest({
+        op: 'fillet',
+        shape: 's1',
+        radius: 1,
+        edges: { kind: 'names', names: [] },
+      }),
+    ).toMatch(/at least one edge name/);
     expect(validateRequest(null)).toMatch(/object/);
   });
 });

@@ -118,10 +118,13 @@ describe('sketch regions', () => {
   it('makes a circle inside a rectangle a hole', () => {
     let s = rect().s;
     const c = addPoint(s, 20, 10);
-    s = addCircle(c.sketch, c.ids[0]!, 4).sketch;
+    const k = addCircle(c.sketch, c.ids[0]!, 4);
+    s = k.sketch;
     const { regions } = sketchRegions(s, 'XY');
     expect(regions).toHaveLength(1);
-    expect(regions[0]!.holes).toEqual([{ kind: 'circle', center: [20, 10], radius: 4 }]);
+    expect(regions[0]!.holes).toEqual([
+      { kind: 'circle', center: [20, 10], radius: 4, tag: k.ids[0] },
+    ]);
   });
 
   it('keeps separate outlines as separate regions and ignores construction lines', () => {

@@ -123,7 +123,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
 const EDITABLE: Record<Feature['type'], string[]> = {
   sketch: ['plane'],
   extrude: ['depth', 'direction'],
-  fillet: ['radius'],
+  fillet: ['radius', 'edges'],
 };
 
 /** Writes params into a feature; returns the previous values for the inverse. */
@@ -133,7 +133,7 @@ function updateParams(f: Feature, params: Record<string, unknown>): Record<strin
   for (const [key, value] of Object.entries(params)) {
     if (!allowed.includes(key)) throw new CommandError(`${f.name} has no setting called ${key}.`);
     old[key] = (f as unknown as Record<string, unknown>)[key];
-    (f as unknown as Record<string, unknown>)[key] = value;
+    (f as unknown as Record<string, unknown>)[key] = structuredClone(value);
   }
   return old;
 }
@@ -162,6 +162,10 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
     }
     case 'fillet':
       if (!positive(f.radius)) throw new CommandError('Radius must be more than 0 mm.');
+      if (f.edges.kind === 'names' && !f.edges.names.length)
+        throw new CommandError('Pick at least one edge.');
+      if (f.edges.kind !== 'all' && f.edges.kind !== 'names')
+        throw new CommandError('Pick edges or use all edges.');
       return;
   }
 }

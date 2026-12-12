@@ -37,14 +37,14 @@ export interface PolygonProfile {
 
 /** One piece of a closed outline, in plane (u, v) coordinates. */
 export type ProfileSegment =
-  | { kind: 'line'; from: Vec2; to: Vec2 }
+  | { kind: 'line'; from: Vec2; to: Vec2; tag?: string }
   /** A circular arc through three points. */
-  | { kind: 'arc'; from: Vec2; mid: Vec2; to: Vec2 };
+  | { kind: 'arc'; from: Vec2; mid: Vec2; to: Vec2; tag?: string };
 
 /** A closed outline: segments joined head to tail, or a full circle. */
 export type ProfileLoop =
   | { kind: 'segments'; segments: readonly ProfileSegment[] }
-  | { kind: 'circle'; center: Vec2; radius: number };
+  | { kind: 'circle'; center: Vec2; radius: number; tag?: string };
 
 /** A face on a plane: one outer outline with optional holes. */
 export interface RegionProfile {
@@ -63,9 +63,9 @@ export type ExportFormat = 'step' | 'stl';
 /** All requests, keyed by op. Add new ops here and in RequestResultMap. */
 export type GeometryRequest =
   | { op: 'hello'; clientVersion: number }
-  | { op: 'extrude'; profile: Profile; depth: number; direction: ExtrudeDirection }
+  | { op: 'extrude'; profile: Profile; depth: number; direction: ExtrudeDirection; name?: string }
   | { op: 'fuse'; shapes: ShapeId[] }
-  | { op: 'fillet'; shape: ShapeId; radius: number; edges: EdgeSelector }
+  | { op: 'fillet'; shape: ShapeId; radius: number; edges: EdgeSelector; name?: string }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -73,10 +73,10 @@ export type GeometryRequest =
 
 /**
  * Which edges an operation applies to. Raw edge indices are deliberately not
- * allowed: they change when upstream geometry changes. Generated names come
- * with the topological naming work.
+ * allowed: they change when upstream geometry changes. Use generated names
+ * instead (see "Generated names" in docs/protocol.md).
  */
-export type EdgeSelector = { kind: 'all' };
+export type EdgeSelector = { kind: 'all' } | { kind: 'names'; names: readonly string[] };
 
 export type GeometryOp = GeometryRequest['op'];
 
@@ -100,6 +100,12 @@ export interface MeshData {
   indices: Uint32Array;
   /** Feature edges as line segments: pairs of xyz points. */
   edges: Float32Array;
+  /** One entry per face: [firstIndex, indexCount] into `indices`, then its generated name. */
+  faceRanges: Uint32Array;
+  faceNames: string[];
+  /** One entry per edge: [firstSegment, segmentCount] into `edges`, then its generated name. */
+  edgeRanges: Uint32Array;
+  edgeNames: string[];
 }
 
 export interface MeasureResult {
@@ -129,6 +135,10 @@ export interface RequestResultMap {
 export type RequestOf<Op extends GeometryOp> = Extract<GeometryRequest, { op: Op }>;
 export type ResultOf<Op extends GeometryOp> = RequestResultMap[Op];
 
+/**
+ * NOT_FOUND also covers named edges that no longer exist; the message then
+ * starts with "missing edges:" followed by the names, comma separated.
+ */
 export type GeometryErrorCode =
   | 'BAD_REQUEST'
   | 'VERSION_MISMATCH'

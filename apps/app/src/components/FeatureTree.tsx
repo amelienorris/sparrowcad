@@ -18,7 +18,11 @@ export function describeFeature(f: Feature): string {
     case 'extrude':
       return `Extrude · ${fmt(f.depth)} mm`;
     case 'fillet':
-      return `Fillet · R${fmt(f.radius)} · all edges`;
+      return `Fillet · R${fmt(f.radius)} · ${
+        f.edges.kind === 'all'
+          ? 'all edges'
+          : `${f.edges.names.length} edge${f.edges.names.length === 1 ? '' : 's'}`
+      }`;
   }
 }
 

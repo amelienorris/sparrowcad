@@ -1,4 +1,5 @@
-import { OcctError, OcctErrorCode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
+import { BooleanOp, OcctError, OcctErrorCode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
+import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
 import {
   PROTOCOL_VERSION,
   planeToWorld,
@@ -13,6 +14,7 @@ import {
   type RequestEnvelope,
   type RequestResultMap,
   type ResponseEnvelope,
+  type MeshData,
   type ShapeId,
   type Vec3,
 } from '@sparrowcad/protocol';
@@ -46,6 +48,8 @@ class ServiceError extends Error {
  */
 export class OcctGeometryService {
   private shapes = new Map<ShapeId, ShapeHandle>();
+  /** Face names of each kept shape, in getSubShapes(shape, 'face') order. */
+  private faceNames = new Map<ShapeId, string[]>();
   private nextShape = 1;
 
   constructor(private readonly k: OcctKernel) {}
@@ -83,16 +87,26 @@ export class OcctGeometryService {
       case 'extrude':
         return { shape: this.extrude(req) };
       case 'fuse': {
-        const [first, ...rest] = req.shapes.map((id) => this.get(id));
-        let acc = first!;
+        const ids = req.shapes;
+        let acc = { shape: this.get(ids[0]!), names: this.names(ids[0]!) };
         const temp: ShapeHandle[] = [];
-        for (const s of rest) {
-          acc = this.k.fuse(acc, s);
-          temp.push(acc);
+        for (const id of ids.slice(1)) {
+          const next = { shape: this.get(id), names: this.names(id) };
+          const hashes = [acc, next].flatMap((x) =>
+            this.k.subShapeHashes(x.shape, 'face', HASH_BOUND),
+          );
+          const ev = this.k.booleanOp(BooleanOp.Fuse, [acc.shape], [next.shape], {
+            simplifyAngularTolerance: 1e-6,
+            inputFaceHashes: hashes,
+            hashUpperBound: HASH_BOUND,
+          });
+          const names = carryNames(this.k, ev, [acc, next], () => {}, 'fuse/new');
+          acc = { shape: ev.result, names };
+          temp.push(ev.result);
         }
         temp.pop();
         for (const h of temp) this.k.release(h);
-        return { shape: this.keep(acc) };
+        return { shape: this.keep(acc.shape, acc.names) };
       }
       case 'fillet':
         return { shape: this.fillet(req) };
@@ -124,6 +138,7 @@ export class OcctGeometryService {
           if (h === undefined) continue;
           this.k.release(h);
           this.shapes.delete(id);
+          this.faceNames.delete(id);
           released++;
         }
         return { released };
@@ -133,96 +148,201 @@ export class OcctGeometryService {
 
   private extrude(req: Extract<GeometryRequest, { op: 'extrude' }>): ShapeId {
     const { plane } = req.profile;
+    const name = req.name ?? 'extrude';
+    const n = PLANE_FRAMES[plane].normal;
+    let dist = req.depth;
+    let shift = 0;
+    if (req.direction === 'reverse') dist = -req.depth;
+    if (req.direction === 'symmetric') shift = -req.depth / 2;
+    const at = (p: Vec2) => {
+      const w = planeToWorld(plane, p);
+      return { x: w[0] + n[0] * shift, y: w[1] + n[1] * shift, z: w[2] + n[2] * shift };
+    };
+
     const temp: ShapeHandle[] = [];
     const t = <H extends ShapeHandle>(h: H): H => (temp.push(h), h);
+    // Each profile edge we make, with the tag of the curve it came from.
+    const tagged: { edge: ShapeHandle; tag: string; loop: number }[] = [];
     try {
-      let face: ShapeHandle;
-      if (req.profile.kind === 'polygon') {
-        const pts = req.profile.points;
-        const loop: ProfileLoop = {
-          kind: 'segments',
-          segments: pts.map((p, i) => ({ kind: 'line', from: p, to: pts[(i + 1) % pts.length]! })),
-        };
-        face = t(this.k.makeFace(this.wire(plane, loop, t)));
-      } else {
-        face = t(this.k.makeFace(this.wire(plane, req.profile.outer, t)));
-        if (req.profile.holes.length) {
-          const holes = req.profile.holes.map((h) => this.wire(plane, h, t));
-          face = t(this.k.addHolesInFace(face, holes));
-        }
-      }
+      const loops: ProfileLoop[] =
+        req.profile.kind === 'polygon'
+          ? [
+              {
+                kind: 'segments',
+                segments: req.profile.points.map((p, i, pts) => ({
+                  kind: 'line',
+                  from: p,
+                  to: pts[(i + 1) % pts.length]!,
+                  tag: `e${i}`,
+                })),
+              },
+            ]
+          : [req.profile.outer, ...req.profile.holes];
+      const wires = loops.map((loop, li) => this.wire(plane, loop, at, t, tagged, li));
+      let face = t(this.k.makeFace(wires[0]!));
+      if (wires.length > 1) face = t(this.k.addHolesInFace(face, wires.slice(1)));
 
-      const n = PLANE_FRAMES[plane].normal;
-      let dist = req.depth;
-      if (req.direction === 'reverse') dist = -req.depth;
-      if (req.direction === 'symmetric') {
-        const half = -req.depth / 2;
-        face = t(this.k.translate(face, n[0] * half, n[1] * half, n[2] * half));
-      }
-      const solid = this.k.extrude(face, n[0] * dist, n[1] * dist, n[2] * dist);
-      return this.keep(solid);
+      // Match the face's edges to our tagged edges by their centres.
+      const faceEdges = this.k.getSubShapes(face, 'edge').map(t);
+      const centres = tagged.map((x) => this.k.getLinearCenterOfMass(x.edge));
+      const edgeTag = faceEdges.map((e) => {
+        const c = this.k.getLinearCenterOfMass(e);
+        let best = 0;
+        let bestD = Infinity;
+        centres.forEach((m, i) => {
+          const d = (m.x - c.x) ** 2 + (m.y - c.y) ** 2 + (m.z - c.z) ** 2;
+          if (d < bestD) [best, bestD] = [i, d];
+        });
+        return tagged[best]?.tag ?? 'edge';
+      });
+      const outerTags = tagged.filter((x) => x.loop === 0).map((x) => x.tag);
+      const cap = [...outerTags].sort()[0] ?? 'profile';
+
+      const ev = this.k.extrudeWithHistory(
+        face,
+        n[0] * dist,
+        n[1] * dist,
+        n[2] * dist,
+        this.k.subShapeHashes(face, 'face', HASH_BOUND),
+        HASH_BOUND,
+      );
+      const names = carryNames(
+        this.k,
+        ev,
+        [],
+        (out) => {
+          for (const g of historyGroups(ev.edgeGeneratedIndexed))
+            for (const pos of g.faces) out[pos] ??= `${name}/side:${edgeTag[g.sub] ?? 'edge'}`;
+          for (const pos of ev.firstShapeIndexed) out[pos] ??= `${name}/start:${cap}`;
+          for (const pos of ev.lastShapeIndexed) out[pos] ??= `${name}/end:${cap}`;
+        },
+        `${name}/face`,
+      );
+      return this.keep(ev.result, names);
     } finally {
       for (const h of temp) this.k.release(h);
     }
   }
 
-  /** Builds a closed wire on a plane. Intermediate edges go through t() for release. */
+  /** Builds a closed wire. Edges go through t() for release and into `tagged`. */
   private wire(
     plane: PlaneId,
     loop: ProfileLoop,
+    at: (p: Vec2) => { x: number; y: number; z: number },
     t: <H extends ShapeHandle>(h: H) => H,
+    tagged: { edge: ShapeHandle; tag: string; loop: number }[],
+    li: number,
   ): ShapeHandle {
-    const w = (p: Vec2) => xyz(planeToWorld(plane, p));
     if (loop.kind === 'circle') {
       const n = PLANE_FRAMES[plane].normal;
-      const edge = t(this.k.makeCircleEdge(w(loop.center), xyz(n), loop.radius));
+      const edge = t(this.k.makeCircleEdge(at(loop.center), xyz(n), loop.radius));
+      tagged.push({ edge, tag: loop.tag ?? `loop${li}`, loop: li });
       return t(this.k.makeWire([edge]));
     }
-    const edges = loop.segments.map((s) =>
-      t(
+    const edges = loop.segments.map((s, i) => {
+      const edge = t(
         s.kind === 'line'
-          ? this.k.makeLineEdge(w(s.from), w(s.to))
-          : this.k.makeArcEdge(w(s.from), w(s.mid), w(s.to)),
-      ),
-    );
+          ? this.k.makeLineEdge(at(s.from), at(s.to))
+          : this.k.makeArcEdge(at(s.from), at(s.mid), at(s.to)),
+      );
+      tagged.push({ edge, tag: s.tag ?? `loop${li}.${i}`, loop: li });
+      return edge;
+    });
     return t(this.k.makeWire(edges));
   }
 
   private fillet(req: Extract<GeometryRequest, { op: 'fillet' }>): ShapeId {
     const src = this.get(req.shape);
-    const [solid] = this.k.getSubShapes(src, 'solid');
-    if (solid === undefined) throw new ServiceError('BAD_REQUEST', 'fillet needs a solid');
-    const edges = this.k.getSubShapes(solid, 'edge');
+    const srcNames = this.names(req.shape);
+    if (this.k.subShapeCount(src, 'solid') === 0)
+      throw new ServiceError('BAD_REQUEST', 'fillet needs a solid');
+    const name = req.name ?? 'fillet';
+    const all = edgeNames(this.k, src, srcNames);
+    const edges = this.k.getSubShapes(src, 'edge');
     try {
-      return this.keep(this.k.fillet(solid, edges, req.radius));
+      let picked = edges.map((_, i) => i);
+      if (req.edges.kind === 'names') {
+        const { positions, missing } = resolveEdges(all, req.edges.names);
+        if (missing.length)
+          throw new ServiceError('NOT_FOUND', `missing edges: ${missing.join(', ')}`);
+        picked = positions;
+      }
+      const ev = this.k.filletWithHistory(
+        src,
+        picked.map((i) => edges[i]!),
+        req.radius,
+        this.k.subShapeHashes(src, 'face', HASH_BOUND),
+        HASH_BOUND,
+      );
+      const names = carryNames(
+        this.k,
+        ev,
+        [{ shape: src, names: srcNames }],
+        (out) => {
+          for (const g of historyGroups(ev.edgeGeneratedIndexed)) {
+            const edge = all[g.sub] ?? 'edge';
+            for (const pos of g.faces) out[pos] ??= `${name}/round:${edge.replaceAll('|', '&')}`;
+          }
+        },
+        `${name}/corner`,
+      );
+      return this.keep(ev.result, names);
     } finally {
       for (const e of edges) this.k.release(e);
-      if (solid !== src) this.k.release(solid);
     }
   }
 
-  private tessellate(id: ShapeId, tolerance: number) {
+  private tessellate(id: ShapeId, tolerance: number): MeshData {
     const s = this.get(id);
-    const mesh = this.k.tessellate(s, { linearDeflection: tolerance, angularDeflection: 0.3 });
+    const faces = this.names(id);
+    const mesh = this.k.meshShape(s, { linearDeflection: tolerance, angularDeflection: 0.3 });
     const wire = this.k.wireframe(s, { deflection: tolerance });
+    const edgeNameList = edgeNames(this.k, s, faces);
+
+    const fg = mesh.faceGroups ?? new Int32Array();
+    const fi = mesh.faceGroupsIndexed ?? new Int32Array();
+    const faceRanges = new Uint32Array((fg.length / 3) * 2);
+    const faceNames: string[] = [];
+    for (let i = 0; i * 3 < fg.length; i++) {
+      faceRanges[i * 2] = fg[i * 3]!;
+      faceRanges[i * 2 + 1] = fg[i * 3 + 1]!;
+      faceNames.push(faces[fi[i]!] ?? 'face');
+    }
+
     // Wireframe comes back as polylines; turn them into line segment pairs.
     // edgeGroups holds [floatStart, floatCount, hash] per edge.
     const segs: number[] = [];
     const g = wire.edgeGroups;
     const p = wire.points;
+    const edgeRanges = new Uint32Array((g.length / 3) * 2);
+    const edgeNamesOut: string[] = [];
     for (let i = 0; i < g.length; i += 3) {
+      const first = segs.length / 6;
       const start = g[i]!;
       const end = start + g[i + 1]!;
       for (let a = start; a + 5 < end; a += 3) {
         segs.push(p[a]!, p[a + 1]!, p[a + 2]!, p[a + 3]!, p[a + 4]!, p[a + 5]!);
       }
+      edgeRanges[(i / 3) * 2] = first;
+      edgeRanges[(i / 3) * 2 + 1] = segs.length / 6 - first;
+      edgeNamesOut.push(edgeNameList[wire.edgeGroupsIndexed[i / 3]!] ?? 'edge');
     }
     return {
       positions: mesh.positions,
       normals: mesh.normals,
       indices: mesh.indices,
       edges: new Float32Array(segs),
+      faceRanges,
+      faceNames,
+      edgeRanges,
+      edgeNames: edgeNamesOut,
     };
+  }
+
+  /** Face names of a kept shape. */
+  private names(id: ShapeId): string[] {
+    this.get(id);
+    return this.faceNames.get(id) ?? [];
   }
 
   private get(id: ShapeId): ShapeHandle {
@@ -231,9 +351,10 @@ export class OcctGeometryService {
     return h;
   }
 
-  private keep(h: ShapeHandle): ShapeId {
+  private keep(h: ShapeHandle, names: string[]): ShapeId {
     const id = `s${this.nextShape++}`;
     this.shapes.set(id, h);
+    this.faceNames.set(id, names);
     return id;
   }
 }

@@ -1,4 +1,4 @@
-import type { ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
+import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
 import type { Sketch } from './sketch/model.js';
 
 /**
@@ -53,7 +53,8 @@ export interface ExtrudeFeature extends FeatureBase {
 export interface FilletFeature extends FeatureBase {
   type: 'fillet';
   radius: number;
-  edges: { kind: 'all' };
+  /** Every edge, or edges by generated name (never by index). */
+  edges: EdgeSelector;
 }
 
 export type Feature = SketchFeature | ExtrudeFeature | FilletFeature;
@@ -65,7 +66,7 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
   : T extends 'extrude'
     ? { depth?: number; direction?: ExtrudeDirection }
     : T extends 'fillet'
-      ? { radius?: number }
+      ? { radius?: number; edges?: EdgeSelector }
       : never;
 
 export function newId(): Id {

@@ -33,9 +33,14 @@
   one-click fix.
 - **Files.** `.spcad` is a zip with `manifest.json`, `document.json` and
   `history.jsonl`. Old schemas migrate on open.
-- **Edges.** Features never store raw edge or face indices. Fillet takes an
-  edge selector (`all` for now); generated names come with the topological
-  naming work.
+- **Edges.** Features never store raw edge or face indices. The geometry
+  service names faces from the sketch curves and features that made them and
+  carries the names through booleans and fillets with OCCT's history. Edges are
+  named by their two faces. A fillet stores the names it was given, so it
+  survives dimension changes, new holes, other bodies joining on and changes of
+  depth. When an edge really is gone, the fillet says how many and offers to
+  skip them. `packages/core/src/naming.test.ts` is the edit-then-rebuild suite
+  that holds this in place.
 - **Sketches.** A sketch stores points, lines, circles, arcs and constraints,
   never solved geometry alone. `planegcs` (FreeCAD's solver as WebAssembly)
   solves in the app, about 0.1 ms per solve, and reports degrees of freedom,
@@ -47,7 +52,6 @@
 
 ## What comes next
 
-1. Generated names for faces and edges, plus the edit-then-rebuild regression suite.
-2. Port extrude, fuse and fillet into the native service; desktop starts it as a sidecar.
-3. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
-4. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
+1. Port extrude, fuse and fillet into the native service; desktop starts it as a sidecar.
+2. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
+3. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
