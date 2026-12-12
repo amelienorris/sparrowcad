@@ -1,0 +1,109 @@
+name: Installers
+
+# Builds desktop installers with the native geometry service and its Open
+# CASCADE libraries inside, after checking that the staged service runs on its
+# own with the system copy of Open CASCADE removed.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - geometry-service/**
+      - apps/desktop/**
+      - .github/workflows/installers.yml
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            bundles: deb,appimage
+          - os: macos-latest
+            bundles: app,dmg
+          - os: windows-latest
+            bundles: nsis
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open CASCADE (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libocct-modeling-algorithms-dev libocct-modeling-data-dev \
+            libocct-data-exchange-dev libocct-foundation-dev libocct-ocaf-dev libtbb-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Open CASCADE (macOS)
+        if: runner.os == 'macOS'
+        run: brew install opencascade
+      - name: Open CASCADE (Windows)
+        if: runner.os == 'Windows'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: occt
+          create-args: occt
+          init-shell: bash
+
+      - name: Build and stage the native service
+        run: |
+          EXTRA=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            EXTRA="-DCMAKE_PREFIX_PATH=$CONDA_PREFIX/Library -DSPARROW_DEP_DIRS=$CONDA_PREFIX/Library/bin"
+          fi
+          cmake -S geometry-service -B geometry-service/build -DCMAKE_BUILD_TYPE=Release \
+            -DSPARROW_WITH_OCCT=ON -DSPARROW_BUILD_TESTS=OFF $EXTRA
+          cmake --build geometry-service/build --config Release
+          cmake --install geometry-service/build --config Release --prefix apps/desktop/src-tauri/native
+          ls -la apps/desktop/src-tauri/native
+          du -sh apps/desktop/src-tauri/native
+
+      - name: Remove the system Open CASCADE
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get remove -y 'libocct-*' libtbb-dev 'libtbb12*' 'libtbbmalloc*' || true; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then brew uninstall --ignore-dependencies opencascade tbb; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then rm -rf "$CONDA_PREFIX/Library/bin"/TK*.dll; fi
+
+      - name: Smoke test the staged service on its own
+        run: node .github/scripts/smoke-native.mjs apps/desktop/src-tauri/native
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: Build installers
+        env:
+          # linuxdeploy's bundled strip can't read Ubuntu 24.04's .relr.dyn sections,
+          # and runners have no FUSE for the linuxdeploy AppImage itself.
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          # linuxdeploy ignores $ORIGIN when it scans the bundled engine's libraries.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/apps/desktop/src-tauri/native
+        run: >
+          pnpm --filter @sparrowcad/desktop tauri build --verbose
+          --config src-tauri/tauri.native.conf.json --bundles ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sparrowcad-${{ runner.os }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/**/*.deb
+            apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
+            apps/desktop/src-tauri/target/release/bundle/**/*.dmg
+            apps/desktop/src-tauri/target/release/bundle/**/*-setup.exe
+          if-no-files-found: error

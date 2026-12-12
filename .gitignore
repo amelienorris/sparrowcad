@@ -12,3 +12,5 @@ playwright-report/
 test-results/
 .vscode/
 .idea/
+# Staged native geometry service for installers (cmake --install output)
+apps/desktop/src-tauri/native/

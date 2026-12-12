@@ -83,3 +83,29 @@ if(SPARROW_BUILD_TESTS)
   target_link_libraries(service_test PRIVATE sparrow_geometry_core)
   add_test(NAME service_test COMMAND service_test)
 endif()
+
+# Installing stages a self-contained copy for the desktop installers:
+# sparrow-geometry plus the shared libraries it needs (Open CASCADE, TBB, ...)
+# in one folder, found next to the binary at run time. System libraries stay
+# out. Used by .github/workflows/installers.yml:
+#   cmake --install geometry-service/build --prefix apps/desktop/src-tauri/native
+if(APPLE)
+  set_target_properties(sparrow-geometry PROPERTIES INSTALL_RPATH "@loader_path")
+elseif(UNIX)
+  set_target_properties(sparrow-geometry PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
+set(SPARROW_DEP_DIRS "" CACHE STRING "Extra folders to search for shared libraries when installing")
+install(TARGETS sparrow-geometry
+  RUNTIME_DEPENDENCIES
+    DIRECTORIES ${SPARROW_DEP_DIRS}
+    PRE_EXCLUDE_REGEXES
+      "^api-ms-" "^ext-ms-"
+      # glibc, the C++ runtime and the loader are part of every Linux system.
+      "^ld-linux" "^libc\\.so" "^libm\\.so" "^libdl\\.so" "^librt\\.so" "^libpthread\\.so"
+      "^libstdc\\+\\+\\.so" "^libgcc_s\\.so"
+    POST_EXCLUDE_REGEXES
+      ".*[Ss]ystem32/.*" "^/usr/lib/system/" "^/System/"
+  RUNTIME DESTINATION .
+  LIBRARY DESTINATION .
+  FRAMEWORK DESTINATION .
+)
