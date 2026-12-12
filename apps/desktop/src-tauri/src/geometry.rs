@@ -2,8 +2,12 @@
 //!
 //! The binary is looked up in this order:
 //! 1. `SPARROW_NATIVE_GEOMETRY` (a full path),
-//! 2. next to the app executable (`sparrow-geometry` / `sparrow-geometry.exe`),
-//! 3. in debug builds, the repo's `geometry-service/build` folder.
+//! 2. the installer's copy in the app resources (`native/`, with its libraries),
+//! 3. next to the app executable (`sparrow-geometry` / `sparrow-geometry.exe`),
+//! 4. in debug builds, the repo's `geometry-service/build` folder.
+//!
+//! The binary's own folder goes first on the library path, so the Open
+//! CASCADE libraries shipped beside it are used even where none are installed.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -11,7 +15,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Default)]
 pub struct Geometry {
@@ -35,10 +39,13 @@ const EXE: &str = if cfg!(windows) {
     "sparrow-geometry"
 };
 
-fn candidates() -> Vec<PathBuf> {
+fn candidates(app: &AppHandle) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = std::env::var_os("SPARROW_NATIVE_GEOMETRY") {
         out.push(PathBuf::from(p));
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        out.push(res.join("native").join(EXE));
     }
     if let Some(dir) = std::env::current_exe()
         .ok()
@@ -60,11 +67,12 @@ fn candidates() -> Vec<PathBuf> {
 /// An empty string means the service stopped. Returns the binary's path.
 #[tauri::command]
 pub fn geometry_start(
+    app: AppHandle,
     state: State<'_, Geometry>,
     on_message: Channel<String>,
 ) -> Result<String, String> {
     state.stop();
-    let path = candidates()
+    let path = candidates(&app)
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| "native geometry service not found".to_string())?;
