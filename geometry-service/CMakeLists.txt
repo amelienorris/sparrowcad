@@ -107,4 +107,5 @@ install(TARGETS sparrow-geometry
       ".*[Ss]ystem32/.*" "^/usr/lib/system/" "^/System/"
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .
+  FRAMEWORK DESTINATION .
 )
