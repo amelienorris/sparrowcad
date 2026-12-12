@@ -34,7 +34,12 @@ export function sketchRegions(s: Sketch, plane: PlaneId): ProfileResult {
   for (const c of s.geometry) {
     if (c.kind !== 'circle' || c.construction) continue;
     const ctr = pointOf(s, c.center)!;
-    const loop: ProfileLoop = { kind: 'circle', center: [ctr.x, ctr.y], radius: c.radius };
+    const loop: ProfileLoop = {
+      kind: 'circle',
+      center: [ctr.x, ctr.y],
+      radius: c.radius,
+      tag: c.id,
+    };
     loops.push({ loop, poly: sampleLoop(loop) });
   }
 
@@ -108,7 +113,7 @@ function segmentOf(s: Sketch, c: SketchLine | SketchArc, forward: boolean): Prof
   };
   if (c.kind === 'line') {
     const [a, b] = forward ? [xy(c.a), xy(c.b)] : [xy(c.b), xy(c.a)];
-    return { kind: 'line', from: a, to: b };
+    return { kind: 'line', from: a, to: b, tag: c.id };
   }
   const ctr = pointOf(s, c.center)!;
   const r = radiusOf(s, c);
@@ -118,7 +123,7 @@ function segmentOf(s: Sketch, c: SketchLine | SketchArc, forward: boolean): Prof
   const am = (a0 + a1) / 2;
   const mid: Vec2 = [ctr.x + r * Math.cos(am), ctr.y + r * Math.sin(am)];
   const [from, to] = forward ? [xy(c.start), xy(c.end)] : [xy(c.end), xy(c.start)];
-  return { kind: 'arc', from, mid, to };
+  return { kind: 'arc', from, mid, to, tag: c.id };
 }
 
 /** Polygon approximation of a loop, for containment tests and drawing. */

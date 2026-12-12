@@ -28,13 +28,16 @@ export interface RebuildResult {
   body: { shape: ShapeId; mesh: MeshData; measure: MeasureResult } | null;
   /** The first feature that failed, if any. */
   failed: Id | null;
+  /** The body each feature started from, for picking its edges. */
+  before: Map<Id, BodyRef>;
   ms: number;
 }
 
-interface Body {
+export interface BodyRef {
   shape: ShapeId;
   key: string;
 }
+type Body = BodyRef;
 
 /**
  * Rebuilds a document's geometry through the geometry service.
@@ -61,6 +64,20 @@ export class Rebuilder {
     return run;
   }
 
+  /** Mesh of a body from a rebuild result, cached like the final body's. */
+  async mesh(body: BodyRef): Promise<MeshData> {
+    let cached = this.meshCache.get(body.key);
+    if (!cached) {
+      const [mesh, measure] = await Promise.all([
+        this.geometry.request({ op: 'tessellate', shape: body.shape }),
+        this.geometry.request({ op: 'measure', shape: body.shape }),
+      ]);
+      cached = { mesh, measure };
+      this.meshCache.set(body.key, cached);
+    }
+    return cached.mesh;
+  }
+
   /** The body shape of the last rebuild, for exports. */
   async export(shape: ShapeId, format: 'step' | 'stl') {
     return this.geometry.request({ op: 'export', shape, format });
@@ -69,6 +86,7 @@ export class Rebuilder {
   private async run(doc: SparrowDocument): Promise<RebuildResult> {
     const t0 = performance.now();
     const status = new Map<Id, FeatureStatus>();
+    const before = new Map<Id, BodyRef>();
     const active = new Set(activeFeatures(doc.part).map((f) => f.id));
     let body: Body | null = null;
     let failed: Feature | null = null;
@@ -86,6 +104,7 @@ export class Rebuilder {
         status.set(f.id, { state: 'skipped', message: `Fix ${failed.name} first.` });
         continue;
       }
+      if (body) before.set(f.id, body);
       try {
         body = await this.feature(doc, f, body, status);
         status.set(f.id, { state: 'ok' });
@@ -109,7 +128,14 @@ export class Rebuilder {
       out = { shape: body.shape, ...cached };
     }
     await this.trim();
-    return { doc, status, body: out, failed: failed?.id ?? null, ms: performance.now() - t0 };
+    return {
+      doc,
+      status,
+      body: out,
+      failed: failed?.id ?? null,
+      before,
+      ms: performance.now() - t0,
+    };
   }
 
   private async feature(
@@ -139,13 +165,14 @@ export class Rebuilder {
           );
         let out = body;
         for (const profile of regions) {
-          const key = `extrude:${JSON.stringify([profile, f.depth, f.direction])}`;
+          const key = `extrude:${JSON.stringify([f.id, profile, f.depth, f.direction])}`;
           const solid = await this.cached(key, () =>
             this.geometry.request({
               op: 'extrude',
               profile,
               depth: f.depth,
               direction: f.direction,
+              name: f.id,
             }),
           );
           if (!out) {
@@ -164,13 +191,14 @@ export class Rebuilder {
       case 'fillet': {
         if (!body)
           throw new FriendlyError('There is no solid to round yet.', 'Add an extrude above it.');
-        const key = `fillet:${body.key}|${f.radius}`;
+        const key = `fillet:${body.key}|${JSON.stringify([f.id, f.radius, f.edges])}`;
         const shape = await this.cached(key, () =>
           this.geometry.request({
             op: 'fillet',
             shape: body.shape,
             radius: f.radius,
             edges: f.edges,
+            name: f.id,
           }),
         );
         return { shape, key };
@@ -208,6 +236,25 @@ export class Rebuilder {
   /** Turns kernel failures into messages a beginner can act on. */
   private async explain(f: Feature, e: unknown, body: Body | null): Promise<FeatureStatus> {
     if (e instanceof FriendlyError) return { state: 'error', message: e.message, hint: e.hint };
+    if (
+      e instanceof GeometryServiceError &&
+      e.code === 'NOT_FOUND' &&
+      f.type === 'fillet' &&
+      f.edges.kind === 'names' &&
+      e.message.startsWith('missing edges: ')
+    ) {
+      const missing = new Set(e.message.slice('missing edges: '.length).split(', '));
+      const kept = f.edges.names.filter((n) => !missing.has(n));
+      const count = f.edges.names.length - kept.length;
+      return {
+        state: 'error',
+        message: `${count === 1 ? '1 picked edge is' : `${count} picked edges are`} gone.`,
+        hint: kept.length ? 'Skip them, or pick the edges again.' : 'Pick the edges again.',
+        fix: kept.length
+          ? { label: 'Skip missing', params: { edges: { kind: 'names', names: kept } } }
+          : undefined,
+      };
+    }
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
       if (f.type === 'fillet' && body) {
         const m = await this.geometry
