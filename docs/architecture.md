@@ -10,15 +10,17 @@
         │ GeometryClient (packages/protocol)
         ▼
  Transport ── Web Worker ─► packages/geometry-wasm (OCCT as WebAssembly)   today
-           └─ stdio ──────► geometry-service (native C++, same protocol)    next
+           └─ stdio ──────► geometry-service (native C++, same protocol)
 ```
 
 ## Decisions in this foundation
 
 - **Path from E to A** in the plan: the app ships on Open CASCADE compiled to
   WebAssembly (`occt-wasm`) behind the protocol. The native C++ service in
-  `geometry-service/` speaks the same protocol and takes over op by op on
-  desktop, without changes above the transport.
+  `geometry-service/` speaks the same protocol, implements every op on the
+  system's Open CASCADE (linked dynamically) and passes the same conformance
+  suite, including identical generated names. Desktop switches to it without
+  changes above the transport.
 - **Shapes stay in the service.** The app holds opaque `ShapeId`s; only meshes,
   measurements and exported files cross the boundary. A kernel crash never takes
   down the UI.
@@ -52,6 +54,6 @@
 
 ## What comes next
 
-1. Port extrude, fuse and fillet into the native service; desktop starts it as a sidecar.
+1. Desktop starts the native service as a sidecar (bundling the Open CASCADE libraries) and falls back to WebAssembly.
 2. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
 3. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
