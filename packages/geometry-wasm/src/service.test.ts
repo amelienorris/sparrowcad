@@ -64,6 +64,50 @@ describe('OCCT geometry service', () => {
     expect(m.bbox.min[1]).toBeCloseTo(-4, 6);
   });
 
+  it('extrudes a region with an arc edge and a round hole', async () => {
+    const { shape } = await client.request({
+      op: 'extrude',
+      profile: {
+        kind: 'region',
+        plane: 'XY',
+        // 20 x 10 rectangle whose right end is a half circle of radius 5.
+        outer: {
+          kind: 'segments',
+          segments: [
+            { kind: 'line', from: [0, 0], to: [20, 0] },
+            { kind: 'arc', from: [20, 0], mid: [25, 5], to: [20, 10] },
+            { kind: 'line', from: [20, 10], to: [0, 10] },
+            { kind: 'line', from: [0, 10], to: [0, 0] },
+          ],
+        },
+        holes: [{ kind: 'circle', center: [10, 5], radius: 2 }],
+      },
+      depth: 4,
+      direction: 'one',
+    });
+    const m = await client.request({ op: 'measure', shape });
+    const area = 200 + (Math.PI * 25) / 2 - Math.PI * 4;
+    expect(m.volume).toBeCloseTo(area * 4, 1);
+    expect(m.bbox.max[0]).toBeCloseTo(25, 4);
+  });
+
+  it('extrudes a full circle', async () => {
+    const { shape } = await client.request({
+      op: 'extrude',
+      profile: {
+        kind: 'region',
+        plane: 'YZ',
+        outer: { kind: 'circle', center: [0, 0], radius: 3 },
+        holes: [],
+      },
+      depth: 10,
+      direction: 'one',
+    });
+    const m = await client.request({ op: 'measure', shape });
+    expect(m.volume).toBeCloseTo(Math.PI * 9 * 10, 2);
+    expect(m.bbox.max[0]).toBeCloseTo(10, 4);
+  });
+
   it('fuses two solids into one body', async () => {
     const a = await client.request({
       op: 'extrude',

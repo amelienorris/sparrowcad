@@ -1,0 +1,1178 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ORIGIN,
+  addArc,
+  addCircle,
+  addConstraint,
+  addLine,
+  addPoint,
+  addRectangle,
+  constraintRefs,
+  geometryOf,
+  isDimension,
+  pointOf,
+  radiusOf,
+  removeFromSketch,
+  sketchRegions,
+  type NewConstraint,
+  type Sketch,
+  type SketchConstraint,
+  type SketchFeature,
+  type SketchId,
+  type SketchSolver,
+  type SolveResult,
+} from '@sparrowcad/core';
+import { Icon } from './Icon';
+import {
+  arcAngles,
+  arcPath,
+  fmt,
+  gridStep,
+  nearestCurve,
+  nearestPoint,
+  toScreen,
+  toSketch,
+  type View,
+} from './sketchMath';
+
+export type SketchTool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
+
+interface Props {
+  feature: SketchFeature;
+  solver: SketchSolver;
+  /** Commits a solved sketch as one undo step. Returns false if refused. */
+  onCommit: (sketch: Sketch, label: string) => boolean;
+  onDone: () => void;
+  onMessage: (message: string) => void;
+}
+
+/** A click target: an existing point, or a new position in mm. */
+type Pick = { point: SketchId; x: number; y: number } | { point: null; x: number; y: number };
+
+const TOOLS: { id: SketchTool; label: string; key: string; path: string }[] = [
+  { id: 'select', label: 'Select', key: 'S', path: 'M5 3l14 8-6 2-3 6z' },
+  { id: 'line', label: 'Line', key: 'L', path: 'M5 19L19 5M5 19h.01M19 5h.01' },
+  { id: 'rect', label: 'Rectangle', key: 'R', path: 'M4 6h16v12H4z' },
+  {
+    id: 'circle',
+    label: 'Circle',
+    key: 'C',
+    path: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 12h.01',
+  },
+  { id: 'arc', label: 'Arc', key: 'A', path: 'M5 18a9 9 0 0 1 14-10M12 18h.01' },
+];
+
+/** Sketch mode: a 2D drawing board over the sketch plane. */
+export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 800, h: 600 });
+  const [view, setView] = useState<Omit<View, 'w' | 'h'>>(() => initialView(feature.sketch));
+  const v: View = { ...view, ...size };
+  const [tool, setTool] = useState<SketchTool>(feature.sketch.geometry.length ? 'select' : 'line');
+  const [selection, setSelection] = useState<Set<SketchId>>(new Set());
+  const [pending, setPending] = useState<Pick[]>([]);
+  const [cursor, setCursor] = useState<{ x: number; y: number; snap: SketchId | null } | null>(
+    null,
+  );
+  const [drag, setDrag] = useState<{ point: SketchId; draft: Sketch; moved: boolean } | null>(null);
+  const [editing, setEditing] = useState<SketchId | null>(null);
+  const pan = useRef<{ sx: number; sy: number; cx: number; cy: number } | null>(null);
+
+  const committed = feature.sketch;
+  const result: SolveResult = useMemo(() => solver.solve(committed), [solver, committed]);
+  const shown = drag?.draft ?? result.sketch;
+  const open = useMemo(
+    () => new Set(sketchRegions(committed, feature.plane).openPoints),
+    [committed, feature.plane],
+  );
+  const problems = new Set(result.problems);
+  const troubled = new Set(
+    committed.constraints.filter((c) => problems.has(c.id)).flatMap((c) => constraintRefs(c)),
+  );
+
+  useEffect(() => {
+    const el = host.current!;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Drop selections that no longer exist after undo or delete.
+  useEffect(() => {
+    const live = new Set([
+      ORIGIN,
+      ...committed.geometry.map((g) => g.id),
+      ...committed.constraints.map((c) => c.id),
+    ]);
+    setSelection((sel) =>
+      [...sel].every((id) => live.has(id)) ? sel : new Set([...sel].filter((id) => live.has(id))),
+    );
+  }, [committed]);
+
+  /** Solves and commits. Refuses changes that would over-define the sketch. */
+  const commit = (next: Sketch, label: string, opts: { allowOver?: boolean } = {}): boolean => {
+    const r = solver.solve(next);
+    if (r.state === 'over' && !opts.allowOver && result.state !== 'over') {
+      onMessage(
+        r.problems.some((p) => !committed.constraints.some((c) => c.id === p))
+          ? 'That is already defined. Remove a constraint first.'
+          : "Those sizes don't fit together.",
+      );
+      return false;
+    }
+    return onCommit(r.sketch, label);
+  };
+
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = host.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top] as const;
+  };
+
+  /** Where a click lands: snapped to a point within reach, else to the grid. */
+  const pick = (sx: number, sy: number, alt: boolean): Pick => {
+    const near = nearestPoint(v, shown, sx, sy);
+    if (near) {
+      const p = pointOf(shown, near)!;
+      return { point: near, x: p.x, y: p.y };
+    }
+    const [x, y] = toSketch(v, sx, sy);
+    if (alt) return { point: null, x, y };
+    const g = gridStep(v.scale) / 2 >= 0.5 ? 1 : gridStep(v.scale);
+    return { point: null, x: Math.round(x / g) * g, y: Math.round(y / g) * g };
+  };
+
+  /** Turns a pick into a point id, creating the point if needed. */
+  const ensure = (s: Sketch, p: Pick): [Sketch, SketchId] => {
+    if (p.point) return [s, p.point];
+    const r = addPoint(s, p.x, p.y);
+    return [r.sketch, r.ids[0]!];
+  };
+
+  const place = (p: Pick) => {
+    const s = committed;
+    switch (tool) {
+      case 'line': {
+        const start = pending[0];
+        if (!start) {
+          setPending([p]);
+          return;
+        }
+        if (start.point && start.point === p.point) return;
+        if (Math.hypot(p.x - start.x, p.y - start.y) < 1e-6) return;
+        let [next, a] = ensure(s, start);
+        let b: SketchId;
+        [next, b] = ensure(next, p);
+        const line = addLine(next, a, b);
+        next = line.sketch;
+        // Nearly level or plumb lines snap to horizontal or vertical.
+        const ang = Math.abs(Math.atan2(p.y - start.y, p.x - start.x));
+        const tol = (4 * Math.PI) / 180;
+        if (ang < tol || Math.abs(ang - Math.PI) < tol)
+          next = addConstraint(next, { kind: 'horizontal', line: line.ids[0]! }).sketch;
+        else if (Math.abs(ang - Math.PI / 2) < tol)
+          next = addConstraint(next, { kind: 'vertical', line: line.ids[0]! }).sketch;
+        if (!commit(next, 'Draw line')) return;
+        // Clicking an existing point that already had a curve ends the chain.
+        const closes =
+          p.point !== null &&
+          s.geometry.some((g) => g.kind === 'line' && (g.a === p.point || g.b === p.point));
+        const end = pointOf(next, b)!;
+        setPending(closes ? [] : [{ point: b, x: end.x, y: end.y }]);
+        return;
+      }
+      case 'rect': {
+        const first = pending[0];
+        if (!first) return setPending([p]);
+        if (Math.abs(p.x - first.x) < 1e-6 || Math.abs(p.y - first.y) < 1e-6) return;
+        const r = addRectangle(s, first.x, first.y, p.x, p.y);
+        let next = r.sketch;
+        if (first.point)
+          next = addConstraint(next, { kind: 'coincident', a: r.ids[0]!, b: first.point }).sketch;
+        if (p.point)
+          next = addConstraint(next, { kind: 'coincident', a: r.ids[2]!, b: p.point }).sketch;
+        commit(next, 'Draw rectangle');
+        setPending([]);
+        return;
+      }
+      case 'circle': {
+        const center = pending[0];
+        if (!center) return setPending([p]);
+        const radius = Math.hypot(p.x - center.x, p.y - center.y);
+        if (radius < 1e-6) return;
+        const [next, c] = ensure(s, center);
+        commit(addCircle(next, c, radius).sketch, 'Draw circle');
+        setPending([]);
+        return;
+      }
+      case 'arc': {
+        if (pending.length < 2) {
+          if (pending.length === 1 && Math.hypot(p.x - pending[0]!.x, p.y - pending[0]!.y) < 1e-6)
+            return;
+          return setPending([...pending, p]);
+        }
+        const [center, start] = pending as [Pick, Pick];
+        const r = Math.hypot(start.x - center.x, start.y - center.y);
+        const t = Math.atan2(p.y - center.y, p.x - center.x);
+        const endPick: Pick = p.point
+          ? p
+          : { point: null, x: center.x + r * Math.cos(t), y: center.y + r * Math.sin(t) };
+        let [next, c] = ensure(s, center);
+        let a: SketchId;
+        let b: SketchId;
+        [next, a] = ensure(next, start);
+        [next, b] = ensure(next, endPick);
+        commit(addArc(next, c, a, b).sketch, 'Draw arc');
+        setPending([]);
+        return;
+      }
+      case 'select':
+        return;
+    }
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const [sx, sy] = local(e);
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey && tool !== 'select')) {
+      pan.current = { sx, sy, cx: view.cx, cy: view.cy };
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (tool !== 'select') {
+      place(pick(sx, sy, e.altKey));
+      return;
+    }
+    const pt = nearestPoint(v, shown, sx, sy);
+    if (pt && pt !== ORIGIN) {
+      setDrag({ point: pt, draft: committed, moved: false });
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      return;
+    }
+    const hit = pt ?? nearestCurve(v, shown, sx, sy);
+    toggle(hit, e.shiftKey || e.metaKey || e.ctrlKey);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const [sx, sy] = local(e);
+    if (pan.current) {
+      const p = pan.current;
+      setView((vw) => ({
+        ...vw,
+        cx: p.cx - (sx - p.sx) / vw.scale,
+        cy: p.cy + (sy - p.sy) / vw.scale,
+      }));
+      return;
+    }
+    if (drag) {
+      const [x, y] = toSketch(v, sx, sy);
+      setDrag({ ...drag, draft: solver.drag(committed, drag.point, x, y), moved: true });
+      return;
+    }
+    const p = pick(sx, sy, e.altKey);
+    setCursor({ x: p.x, y: p.y, snap: p.point });
+  };
+
+  const onPointerUp = () => {
+    pan.current = null;
+    if (!drag) return;
+    if (drag.moved) commit(drag.draft, 'Drag point', { allowOver: true });
+    else toggle(drag.point, false);
+    setDrag(null);
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const [sx, sy] = local(e);
+    const [x, y] = toSketch(v, sx, sy);
+    const k = Math.exp(-e.deltaY * 0.0015);
+    setView((vw) => {
+      const scale = Math.min(200, Math.max(0.05, vw.scale * k));
+      // Keep the point under the cursor still.
+      return { scale, cx: x - (sx - size.w / 2) / scale, cy: y + (sy - size.h / 2) / scale };
+    });
+  };
+
+  const toggle = (id: SketchId | null, add: boolean) => {
+    if (!id) return setSelection(new Set());
+    setSelection((sel) => {
+      const next = new Set(add ? sel : []);
+      if (sel.has(id) && add) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // What the selection is, for the constraint buttons.
+  const lines = [...selection].filter((id) => geometryOf(committed, id)?.kind === 'line');
+  const points = [...selection].filter((id) => geometryOf(committed, id)?.kind === 'point');
+  const rounds = [...selection].filter((id) =>
+    ['circle', 'arc'].includes(geometryOf(committed, id)?.kind ?? ''),
+  );
+  const curves = [...selection].filter((id) =>
+    ['line', 'circle', 'arc'].includes(geometryOf(committed, id)?.kind ?? ''),
+  );
+  const only = (n: number, list: SketchId[]) => list.length === n && selection.size === n;
+
+  const constrain = (list: NewConstraint[], label: string, thenEdit = false) => {
+    let next = committed;
+    let last: SketchId | undefined;
+    for (const c of list) {
+      const r = addConstraint(next, c);
+      next = r.sketch;
+      last = r.ids[0];
+    }
+    if (commit(next, label) && thenEdit && last) setEditing(last);
+  };
+
+  const measure = (): NewConstraint | null => {
+    if (only(1, lines)) {
+      const l = geometryOf(committed, lines[0]!);
+      if (l?.kind !== 'line') return null;
+      const a = pointOf(committed, l.a)!;
+      const b = pointOf(committed, l.b)!;
+      return { kind: 'length', line: l.id, value: round(Math.hypot(b.x - a.x, b.y - a.y)) };
+    }
+    if (only(1, rounds)) {
+      const g = geometryOf(committed, rounds[0]!);
+      if (g?.kind !== 'circle' && g?.kind !== 'arc') return null;
+      return { kind: 'radius', curve: g.id, value: round(radiusOf(committed, g)) };
+    }
+    if (only(2, points)) {
+      const a = pointOf(committed, points[0]!)!;
+      const b = pointOf(committed, points[1]!)!;
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      if (d < 1e-6) return null;
+      return { kind: 'distance', a: a.id, b: b.id, value: round(d) };
+    }
+    return null;
+  };
+
+  const actions: { id: string; label: string; key?: string; enabled: boolean; run: () => void }[] =
+    [
+      {
+        id: 'horizontal',
+        label: 'Horizontal',
+        key: 'H',
+        enabled: lines.length > 0 && lines.length === selection.size,
+        run: () =>
+          constrain(
+            lines.map((line) => ({ kind: 'horizontal', line })),
+            'Make horizontal',
+          ),
+      },
+      {
+        id: 'vertical',
+        label: 'Vertical',
+        key: 'V',
+        enabled: lines.length > 0 && lines.length === selection.size,
+        run: () =>
+          constrain(
+            lines.map((line) => ({ kind: 'vertical', line })),
+            'Make vertical',
+          ),
+      },
+      {
+        id: 'parallel',
+        label: 'Parallel',
+        enabled: only(2, lines),
+        run: () => constrain([{ kind: 'parallel', a: lines[0]!, b: lines[1]! }], 'Make parallel'),
+      },
+      {
+        id: 'perpendicular',
+        label: 'Perpendicular',
+        enabled: only(2, lines),
+        run: () =>
+          constrain([{ kind: 'perpendicular', a: lines[0]!, b: lines[1]! }], 'Make perpendicular'),
+      },
+      {
+        id: 'equal',
+        label: 'Equal',
+        enabled: only(2, lines) || only(2, rounds),
+        run: () => {
+          const [a, b] = only(2, lines) ? lines : rounds;
+          constrain([{ kind: 'equal', a: a!, b: b! }], 'Make equal');
+        },
+      },
+      {
+        id: 'coincident',
+        label: 'Coincident',
+        enabled: only(2, points),
+        run: () => constrain([{ kind: 'coincident', a: points[0]!, b: points[1]! }], 'Join points'),
+      },
+      {
+        id: 'fix',
+        label: 'Fix',
+        enabled:
+          points.length > 0 &&
+          points.every((p) => p !== ORIGIN) &&
+          points.length === selection.size,
+        run: () =>
+          constrain(
+            points.map((point) => ({ kind: 'fix', point })),
+            'Fix point',
+          ),
+      },
+      {
+        id: 'dimension',
+        label: 'Dimension',
+        key: 'D',
+        enabled: measure() !== null,
+        run: () => {
+          const m = measure();
+          if (m) constrain([m], 'Add dimension', true);
+        },
+      },
+    ];
+
+  const toggleConstruction = () => {
+    const ids = new Set(curves);
+    const on = !curves.every((id) => {
+      const g = geometryOf(committed, id);
+      return g && g.kind !== 'point' && g.construction;
+    });
+    const next: Sketch = {
+      ...committed,
+      geometry: committed.geometry.map((g) =>
+        ids.has(g.id) && g.kind !== 'point' ? { ...g, construction: on || undefined } : g,
+      ),
+    };
+    commit(next, on ? 'Make construction' : 'Make regular');
+  };
+
+  const remove = () => {
+    if (!selection.size) return;
+    commit(
+      removeFromSketch(
+        committed,
+        [...selection].filter((id) => id !== ORIGIN),
+      ),
+      'Delete',
+      { allowOver: true },
+    );
+    setSelection(new Set());
+  };
+
+  // Keyboard shortcuts while sketching.
+  const keys = useRef({ actions, remove, onDone });
+  keys.current = { actions, remove, onDone };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toUpperCase();
+      if (e.key === 'Escape') {
+        if (pendingRef.current.length) setPending([]);
+        else if (toolRef.current !== 'select') setTool('select');
+        else setSelection(new Set());
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') return keys.current.remove();
+      const t = TOOLS.find((t) => t.key === k);
+      if (t) {
+        setTool(t.id);
+        setPending([]);
+        return;
+      }
+      const a = keys.current.actions.find((a) => a.key === k);
+      if (a?.enabled) a.run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+
+  const colorOf = (id: SketchId) =>
+    selection.has(id)
+      ? 'var(--brand)'
+      : troubled.has(id)
+        ? 'var(--red)'
+        : result.fixed.has(id)
+          ? 'var(--ink)'
+          : 'var(--sel)';
+
+  const stateText =
+    result.state === 'over'
+      ? 'Over-defined. Remove the red constraint.'
+      : result.state === 'full'
+        ? 'Fully defined'
+        : `${result.dof} ${result.dof === 1 ? 'way' : 'ways'} left to move`;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        background: 'var(--surface)',
+      }}
+    >
+      <div
+        role="toolbar"
+        aria-label="Sketch tools"
+        data-ui-id="sketch.toolbar"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 2,
+          padding: '6px 10px',
+          borderBottom: '1px solid var(--line)',
+          flexWrap: 'wrap',
+        }}
+      >
+        {TOOLS.map((t) => (
+          <button
+            key={t.id}
+            className="btn ghost"
+            data-ui-id={`sketch.tool.${t.id}`}
+            aria-pressed={tool === t.id}
+            title={`${t.label} (${t.key})`}
+            onClick={() => {
+              setTool(t.id);
+              setPending([]);
+            }}
+            style={
+              tool === t.id
+                ? { background: 'var(--minttint)', color: 'var(--accenttext)' }
+                : undefined
+            }
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d={t.path} />
+            </svg>
+            {t.label}
+          </button>
+        ))}
+        <span style={{ width: 1, height: 24, background: 'var(--line)', margin: '0 6px' }} />
+        {actions.map((a) => (
+          <button
+            key={a.id}
+            className="btn ghost"
+            data-ui-id={`sketch.constrain.${a.id}`}
+            disabled={!a.enabled}
+            onClick={a.run}
+            title={a.key ? `${a.label} (${a.key})` : a.label}
+          >
+            {a.label}
+          </button>
+        ))}
+        <button
+          className="btn ghost"
+          data-ui-id="sketch.construction"
+          disabled={!curves.length || curves.length !== selection.size}
+          onClick={toggleConstruction}
+        >
+          Construction
+        </button>
+        <button
+          className="btn ghost icon"
+          data-ui-id="sketch.delete"
+          aria-label="Delete"
+          title="Delete (Del)"
+          disabled={!selection.size}
+          onClick={remove}
+        >
+          <Icon name="trash" />
+        </button>
+        <button
+          className="btn cta"
+          data-ui-id="sketch.done"
+          style={{ marginLeft: 'auto' }}
+          onClick={onDone}
+        >
+          Done
+        </button>
+      </div>
+
+      <div
+        ref={host}
+        data-ui-id="sketch.canvas"
+        style={{
+          flex: 1,
+          position: 'relative',
+          overflow: 'hidden',
+          cursor: tool === 'select' ? 'default' : 'crosshair',
+          touchAction: 'none',
+        }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={() => setCursor(null)}
+        onWheel={onWheel}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setPending([]);
+        }}
+        onDoubleClick={(e) => {
+          const [sx, sy] = local(e);
+          if (
+            tool === 'select' &&
+            !nearestPoint(v, shown, sx, sy) &&
+            !nearestCurve(v, shown, sx, sy)
+          )
+            setView(initialView(committed, size));
+        }}
+      >
+        <svg
+          width={size.w}
+          height={size.h}
+          style={{ display: 'block', userSelect: 'none' }}
+          aria-label={`${feature.name} drawing`}
+          role="img"
+        >
+          <Grid v={v} />
+          <Axes v={v} />
+          {shown.geometry.map((g) => {
+            if (g.kind === 'point') return null;
+            const stroke = colorOf(g.id);
+            const dash = g.construction ? '6 4' : undefined;
+            const width = selection.has(g.id) ? 3 : 2;
+            if (g.kind === 'line') {
+              const [ax, ay] = scr(v, shown, g.a);
+              const [bx, by] = scr(v, shown, g.b);
+              return (
+                <line
+                  key={g.id}
+                  data-id={g.id}
+                  x1={ax}
+                  y1={ay}
+                  x2={bx}
+                  y2={by}
+                  stroke={stroke}
+                  strokeWidth={width}
+                  strokeDasharray={dash}
+                  strokeLinecap="round"
+                />
+              );
+            }
+            if (g.kind === 'circle') {
+              const [cx, cy] = scr(v, shown, g.center);
+              return (
+                <circle
+                  key={g.id}
+                  data-id={g.id}
+                  cx={cx}
+                  cy={cy}
+                  r={g.radius * v.scale}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={width}
+                  strokeDasharray={dash}
+                />
+              );
+            }
+            return (
+              <path
+                key={g.id}
+                data-id={g.id}
+                d={arcPath(v, shown, g)}
+                fill="none"
+                stroke={stroke}
+                strokeWidth={width}
+                strokeDasharray={dash}
+                strokeLinecap="round"
+              />
+            );
+          })}
+          <Glyphs
+            v={v}
+            s={shown}
+            constraints={committed.constraints}
+            selection={selection}
+            problems={problems}
+            onPick={(id, add) => toggle(id, add)}
+            onEdit={setEditing}
+          />
+          {shown.geometry.map((g) => {
+            if (g.kind !== 'point') return null;
+            const [x, y] = toScreen(v, g.x, g.y);
+            const isOpen = open.has(g.id);
+            return (
+              <circle
+                key={g.id}
+                data-id={g.id}
+                cx={x}
+                cy={y}
+                r={selection.has(g.id) ? 5 : 3.5}
+                fill={isOpen ? 'var(--red)' : colorOf(g.id)}
+                stroke="var(--surface)"
+                strokeWidth={1.5}
+              />
+            );
+          })}
+          <Origin v={v} selected={selection.has(ORIGIN)} />
+          <Preview v={v} s={shown} tool={tool} pending={pending} cursor={cursor} />
+          {cursor?.snap &&
+            tool !== 'select' &&
+            (() => {
+              const [x, y] = scr(v, shown, cursor.snap);
+              return (
+                <circle cx={x} cy={y} r={8} fill="none" stroke="var(--brand)" strokeWidth={2} />
+              );
+            })()}
+        </svg>
+        {editing && (
+          <DimensionInput
+            key={editing}
+            v={v}
+            s={shown}
+            c={committed.constraints.find((c) => c.id === editing)}
+            onDone={(value) => {
+              setEditing(null);
+              if (value === null) return;
+              const next: Sketch = {
+                ...committed,
+                constraints: committed.constraints.map((c) =>
+                  c.id === editing && isDimension(c) ? { ...c, value } : c,
+                ),
+              };
+              commit(next, 'Change dimension');
+            }}
+          />
+        )}
+        <div
+          data-ui-id="sketch.state"
+          style={{
+            position: 'absolute',
+            left: 12,
+            bottom: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '6px 10px',
+            borderRadius: 10,
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            fontSize: 12,
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              background:
+                result.state === 'over'
+                  ? 'var(--red)'
+                  : result.state === 'full'
+                    ? 'var(--ink)'
+                    : 'var(--sel)',
+            }}
+          />
+          {stateText}
+          {open.size > 0 && <span style={{ color: 'var(--red)' }}>· Outline not closed</span>}
+        </div>
+        {cursor && tool !== 'select' && (
+          <div
+            style={{
+              position: 'absolute',
+              right: 12,
+              bottom: 12,
+              fontSize: 12,
+              color: 'var(--muted)',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {fmt(cursor.x)}, {fmt(cursor.y)} mm
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+function scr(v: View, s: Sketch, id: SketchId): [number, number] {
+  const p = pointOf(s, id)!;
+  return toScreen(v, p.x, p.y);
+}
+
+function initialView(s: Sketch, size = { w: 800, h: 600 }): Omit<View, 'w' | 'h'> {
+  const pts = s.geometry.filter((g) => g.kind === 'point');
+  const circles = s.geometry.filter((g) => g.kind === 'circle');
+  if (!pts.length) return { cx: 0, cy: 0, scale: 6 };
+  let x0 = 0,
+    x1 = 0,
+    y0 = 0,
+    y1 = 0;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  for (const c of circles) {
+    const p = pointOf(s, c.center)!;
+    x0 = Math.min(x0, p.x - c.radius);
+    x1 = Math.max(x1, p.x + c.radius);
+    y0 = Math.min(y0, p.y - c.radius);
+    y1 = Math.max(y1, p.y + c.radius);
+  }
+  const scale = Math.min(size.w / ((x1 - x0) * 1.6 || 1), size.h / ((y1 - y0) * 1.6 || 1), 40);
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, scale: Math.max(0.05, scale) };
+}
+
+function Grid({ v }: { v: View }) {
+  const step = gridStep(v.scale);
+  const major = step * 5;
+  const [x0, y1] = toSketch(v, 0, 0);
+  const [x1, y0] = toSketch(v, v.w, v.h);
+  const lines: React.ReactElement[] = [];
+  for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+    const [sx] = toScreen(v, x, 0);
+    const isMajor = Math.abs(x / major - Math.round(x / major)) < 1e-6;
+    lines.push(
+      <line
+        key={`x${x}`}
+        x1={sx}
+        x2={sx}
+        y1={0}
+        y2={v.h}
+        stroke="var(--grid)"
+        strokeWidth={isMajor ? 1 : 0.5}
+      />,
+    );
+  }
+  for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) {
+    const [, sy] = toScreen(v, 0, y);
+    const isMajor = Math.abs(y / major - Math.round(y / major)) < 1e-6;
+    lines.push(
+      <line
+        key={`y${y}`}
+        x1={0}
+        x2={v.w}
+        y1={sy}
+        y2={sy}
+        stroke="var(--grid)"
+        strokeWidth={isMajor ? 1 : 0.5}
+      />,
+    );
+  }
+  return <g aria-hidden="true">{lines}</g>;
+}
+
+function Axes({ v }: { v: View }) {
+  const [ox, oy] = toScreen(v, 0, 0);
+  return (
+    <g aria-hidden="true" opacity={0.6}>
+      <line x1={0} x2={v.w} y1={oy} y2={oy} stroke="#C2261C" strokeWidth={1} />
+      <line x1={ox} x2={ox} y1={0} y2={v.h} stroke="#028090" strokeWidth={1} />
+    </g>
+  );
+}
+
+function Origin({ v, selected }: { v: View; selected: boolean }) {
+  const [x, y] = toScreen(v, 0, 0);
+  return (
+    <circle
+      data-id={ORIGIN}
+      cx={x}
+      cy={y}
+      r={selected ? 6 : 4.5}
+      fill={selected ? 'var(--brand)' : 'var(--ink)'}
+      stroke="var(--surface)"
+      strokeWidth={1.5}
+    />
+  );
+}
+
+/** Rubber-band preview of what the next click will draw. */
+function Preview({
+  v,
+  s,
+  tool,
+  pending,
+  cursor,
+}: {
+  v: View;
+  s: Sketch;
+  tool: SketchTool;
+  pending: Pick[];
+  cursor: { x: number; y: number } | null;
+}) {
+  if (!cursor || !pending.length) return null;
+  const style = {
+    stroke: 'var(--sel)',
+    strokeWidth: 1.5,
+    strokeDasharray: '5 4',
+    fill: 'none',
+  } as const;
+  const a = pending[0]!;
+  const [ax, ay] = toScreen(v, a.x, a.y);
+  const [cx, cy] = toScreen(v, cursor.x, cursor.y);
+  void s;
+  switch (tool) {
+    case 'line':
+      return <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />;
+    case 'rect':
+      return (
+        <rect
+          x={Math.min(ax, cx)}
+          y={Math.min(ay, cy)}
+          width={Math.abs(cx - ax)}
+          height={Math.abs(cy - ay)}
+          {...style}
+        />
+      );
+    case 'circle':
+      return <circle cx={ax} cy={ay} r={Math.hypot(cx - ax, cy - ay)} {...style} />;
+    case 'arc': {
+      if (pending.length === 1) return <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />;
+      const st = pending[1]!;
+      const r = Math.hypot(st.x - a.x, st.y - a.y);
+      const a0 = Math.atan2(st.y - a.y, st.x - a.x);
+      let a1 = Math.atan2(cursor.y - a.y, cursor.x - a.x);
+      if (a1 <= a0) a1 += 2 * Math.PI;
+      const [x0, y0] = toScreen(v, a.x + r * Math.cos(a0), a.y + r * Math.sin(a0));
+      const [x1, y1] = toScreen(v, a.x + r * Math.cos(a1), a.y + r * Math.sin(a1));
+      return (
+        <path
+          d={`M ${x0} ${y0} A ${r * v.scale} ${r * v.scale} 0 ${a1 - a0 > Math.PI ? 1 : 0} 0 ${x1} ${y1}`}
+          {...style}
+        />
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+const GLYPH: Partial<Record<SketchConstraint['kind'], string>> = {
+  horizontal: 'H',
+  vertical: 'V',
+  parallel: '∥',
+  perpendicular: '⊥',
+  equal: '=',
+  fix: '⌖',
+  coincident: '•',
+};
+
+/** Where to draw a constraint's label: next to the middle of what it constrains. */
+function anchor(v: View, s: Sketch, id: SketchId, offset: number): [number, number] | null {
+  const g = geometryOf(s, id);
+  if (!g) return null;
+  if (g.kind === 'point') {
+    const [x, y] = toScreen(v, g.x, g.y);
+    return [x + offset, y - offset];
+  }
+  if (g.kind === 'line') {
+    const [ax, ay] = scr(v, s, g.a);
+    const [bx, by] = scr(v, s, g.b);
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const [nx, ny] = [-(by - ay) / len, (bx - ax) / len];
+    const [mx, my] = [(ax + bx) / 2, (ay + by) / 2];
+    // Labels with a negative offset go on the outside of the shape.
+    const [cx, cy] = centroid(v, s);
+    const outward = (mx - cx) * nx + (my - cy) * ny >= 0 ? 1 : -1;
+    const k = offset < 0 ? -offset * outward : offset * -outward;
+    return [mx + nx * k, my + ny * k];
+  }
+  if (g.kind === 'circle') {
+    const [cx, cy] = scr(v, s, g.center);
+    const r = g.radius * v.scale + offset;
+    return [cx + r * Math.SQRT1_2, cy - r * Math.SQRT1_2];
+  }
+  const { c, r, a0, a1 } = arcAngles(s, g);
+  const m = (a0 + a1) / 2;
+  const [x, y] = toScreen(v, c.x + r * Math.cos(m), c.y + r * Math.sin(m));
+  return [x + Math.cos(m) * offset, y - Math.sin(m) * offset];
+}
+
+/** Screen centre of all sketch points, for putting labels outside shapes. */
+function centroid(v: View, s: Sketch): [number, number] {
+  const pts = s.geometry.filter((g) => g.kind === 'point');
+  if (!pts.length) return toScreen(v, 0, 0);
+  const x = pts.reduce((a, p) => a + (p.kind === 'point' ? p.x : 0), 0) / pts.length;
+  const y = pts.reduce((a, p) => a + (p.kind === 'point' ? p.y : 0), 0) / pts.length;
+  return toScreen(v, x, y);
+}
+
+function Glyphs({
+  v,
+  s,
+  constraints,
+  selection,
+  problems,
+  onPick,
+  onEdit,
+}: {
+  v: View;
+  s: Sketch;
+  constraints: SketchConstraint[];
+  selection: Set<SketchId>;
+  problems: Set<SketchId>;
+  onPick: (id: SketchId, add: boolean) => void;
+  onEdit: (id: SketchId) => void;
+}) {
+  const stack = new Map<SketchId, number>();
+  const out: React.ReactElement[] = [];
+  for (const c of constraints) {
+    const color = selection.has(c.id)
+      ? 'var(--brand)'
+      : problems.has(c.id)
+        ? 'var(--red)'
+        : 'var(--muted)';
+    const handlers = {
+      onPointerDown: (e: React.PointerEvent) => {
+        e.stopPropagation();
+        onPick(c.id, e.shiftKey || e.metaKey || e.ctrlKey);
+      },
+      onDoubleClick: (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (isDimension(c)) onEdit(c.id);
+      },
+      style: { cursor: 'pointer' },
+      'data-id': c.id,
+    };
+    if (isDimension(c)) {
+      const label = c.kind === 'radius' ? `R${fmt(c.value)}` : fmt(c.value);
+      let pos: [number, number] | null;
+      if (c.kind === 'distance') {
+        const [ax, ay] = scr(v, s, c.a);
+        const [bx, by] = scr(v, s, c.b);
+        out.push(
+          <line
+            key={`${c.id}-l`}
+            x1={ax}
+            y1={ay}
+            x2={bx}
+            y2={by}
+            stroke={color}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />,
+        );
+        pos = [(ax + bx) / 2, (ay + by) / 2 - 10];
+      } else pos = anchor(v, s, c.kind === 'length' ? c.line : c.curve, -18);
+      if (!pos) continue;
+      out.push(
+        <g key={c.id} {...handlers}>
+          <rect
+            x={pos[0] - label.length * 4 - 6}
+            y={pos[1] - 10}
+            width={label.length * 8 + 12}
+            height={20}
+            rx={6}
+            fill="var(--surface)"
+            stroke={color}
+            strokeWidth={1}
+          />
+          <text
+            x={pos[0]}
+            y={pos[1] + 4}
+            textAnchor="middle"
+            fontSize={12}
+            fontWeight={600}
+            fill={problems.has(c.id) ? 'var(--red)' : 'var(--ink)'}
+          >
+            {label}
+          </text>
+        </g>,
+      );
+      continue;
+    }
+    const glyph = GLYPH[c.kind];
+    if (!glyph || c.kind === 'coincident') continue;
+    for (const ref of constraintRefs(c)) {
+      const n = stack.get(ref) ?? 0;
+      stack.set(ref, n + 1);
+      const pos = anchor(v, s, ref, 12 + n * 16);
+      if (!pos) continue;
+      out.push(
+        <g key={`${c.id}-${ref}`} {...handlers}>
+          <rect
+            x={pos[0] - 8}
+            y={pos[1] - 8}
+            width={16}
+            height={16}
+            rx={4}
+            fill="var(--soft)"
+            stroke={color}
+            strokeWidth={1}
+          />
+          <text
+            x={pos[0]}
+            y={pos[1] + 4}
+            textAnchor="middle"
+            fontSize={11}
+            fontWeight={600}
+            fill={color === 'var(--muted)' ? 'var(--ink)' : color}
+          >
+            {glyph}
+          </text>
+        </g>,
+      );
+    }
+  }
+  return <g>{out}</g>;
+}
+
+function DimensionInput({
+  v,
+  s,
+  c,
+  onDone,
+}: {
+  v: View;
+  s: Sketch;
+  c: SketchConstraint | undefined;
+  onDone: (value: number | null) => void;
+}) {
+  const [draft, setDraft] = useState(c && isDimension(c) ? fmt(c.value) : '');
+  if (!c || !isDimension(c)) return null;
+  let pos: [number, number] | null;
+  if (c.kind === 'distance') {
+    const [ax, ay] = scr(v, s, c.a);
+    const [bx, by] = scr(v, s, c.b);
+    pos = [(ax + bx) / 2, (ay + by) / 2 - 10];
+  } else pos = anchor(v, s, c.kind === 'length' ? c.line : c.curve, -18);
+  if (!pos) return null;
+  const finish = () => {
+    const n = Number(draft);
+    onDone(Number.isFinite(n) && n > 0 && n !== c.value ? n : null);
+  };
+  return (
+    <input
+      autoFocus
+      aria-label={c.kind === 'radius' ? 'Radius' : c.kind === 'length' ? 'Length' : 'Distance'}
+      data-ui-id="sketch.dimension.input"
+      inputMode="decimal"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={finish}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') onDone(null);
+      }}
+      style={{
+        position: 'absolute',
+        left: pos[0] - 40,
+        top: pos[1] - 15,
+        width: 80,
+        height: 30,
+        textAlign: 'center',
+        border: '2px solid var(--brand)',
+        borderRadius: 8,
+        background: 'var(--surface)',
+        fontWeight: 600,
+        fontSize: 13,
+      }}
+    />
+  );
+}

@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@sparrowcad/protocol": "workspace:*",
-    "fflate": "^0.8.2"
+    "fflate": "^0.8.2",
+    "@salusoft89/planegcs": "1.3.0"
   },
   "devDependencies": {
     "@sparrowcad/geometry-wasm": "workspace:*"

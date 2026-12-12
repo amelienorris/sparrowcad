@@ -158,6 +158,8 @@ function describe(list: Command[]): string {
       return 'Delete feature';
     case 'feature.update':
       return 'Edit feature';
+    case 'sketch.set':
+      return 'Edit sketch';
     case 'feature.rename':
       return `Rename to ${first.name}`;
     case 'feature.suppress':

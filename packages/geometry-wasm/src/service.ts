@@ -7,6 +7,9 @@ import {
   type GeometryError,
   type GeometryOp,
   type GeometryRequest,
+  type PlaneId,
+  type ProfileLoop,
+  type Vec2,
   type RequestEnvelope,
   type RequestResultMap,
   type ResponseEnvelope,
@@ -129,34 +132,60 @@ export class OcctGeometryService {
   }
 
   private extrude(req: Extract<GeometryRequest, { op: 'extrude' }>): ShapeId {
-    const { plane, points } = req.profile;
+    const { plane } = req.profile;
     const temp: ShapeHandle[] = [];
+    const t = <H extends ShapeHandle>(h: H): H => (temp.push(h), h);
     try {
-      const pts = points.map((p) => planeToWorld(plane, p));
-      const edges = pts.map((p, i) => {
-        const q = pts[(i + 1) % pts.length]!;
-        const e = this.k.makeLineEdge(xyz(p), xyz(q));
-        temp.push(e);
-        return e;
-      });
-      const wire = this.k.makeWire(edges);
-      temp.push(wire);
-      let face = this.k.makeFace(wire);
-      temp.push(face);
+      let face: ShapeHandle;
+      if (req.profile.kind === 'polygon') {
+        const pts = req.profile.points;
+        const loop: ProfileLoop = {
+          kind: 'segments',
+          segments: pts.map((p, i) => ({ kind: 'line', from: p, to: pts[(i + 1) % pts.length]! })),
+        };
+        face = t(this.k.makeFace(this.wire(plane, loop, t)));
+      } else {
+        face = t(this.k.makeFace(this.wire(plane, req.profile.outer, t)));
+        if (req.profile.holes.length) {
+          const holes = req.profile.holes.map((h) => this.wire(plane, h, t));
+          face = t(this.k.addHolesInFace(face, holes));
+        }
+      }
 
       const n = PLANE_FRAMES[plane].normal;
       let dist = req.depth;
       if (req.direction === 'reverse') dist = -req.depth;
       if (req.direction === 'symmetric') {
         const half = -req.depth / 2;
-        face = this.k.translate(face, n[0] * half, n[1] * half, n[2] * half);
-        temp.push(face);
+        face = t(this.k.translate(face, n[0] * half, n[1] * half, n[2] * half));
       }
       const solid = this.k.extrude(face, n[0] * dist, n[1] * dist, n[2] * dist);
       return this.keep(solid);
     } finally {
       for (const h of temp) this.k.release(h);
     }
+  }
+
+  /** Builds a closed wire on a plane. Intermediate edges go through t() for release. */
+  private wire(
+    plane: PlaneId,
+    loop: ProfileLoop,
+    t: <H extends ShapeHandle>(h: H) => H,
+  ): ShapeHandle {
+    const w = (p: Vec2) => xyz(planeToWorld(plane, p));
+    if (loop.kind === 'circle') {
+      const n = PLANE_FRAMES[plane].normal;
+      const edge = t(this.k.makeCircleEdge(w(loop.center), xyz(n), loop.radius));
+      return t(this.k.makeWire([edge]));
+    }
+    const edges = loop.segments.map((s) =>
+      t(
+        s.kind === 'line'
+          ? this.k.makeLineEdge(w(s.from), w(s.to))
+          : this.k.makeArcEdge(w(s.from), w(s.mid), w(s.to)),
+      ),
+    );
+    return t(this.k.makeWire(edges));
   }
 
   private fillet(req: Extract<GeometryRequest, { op: 'fillet' }>): ShapeId {

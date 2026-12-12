@@ -1,6 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { HistoryEntry } from './bus.js';
 import { DOCUMENT_SCHEMA, type SparrowDocument } from './model.js';
+import { addConstraint, addRectangle } from './sketch/edit.js';
+import { emptySketch, type Sketch } from './sketch/model.js';
 
 /**
  * The .spcad native file: a zip holding
@@ -85,6 +87,27 @@ export function migrate(raw: unknown): SparrowDocument {
   const doc = raw as SparrowDocument;
   if (typeof doc !== 'object' || doc === null || typeof doc.schema !== 'number')
     throw new SpcadError('The document inside this file is damaged.');
-  // Schema 1 is the first; future migrations go here: if (doc.schema === 1) { ...; doc.schema = 2 }
+  if (doc.schema === 1) migrate1to2(doc);
   return doc;
+}
+
+/** Schema 1 sketches held one rectangle; schema 2 sketches hold points, curves and constraints. */
+function migrate1to2(doc: SparrowDocument) {
+  for (const f of doc.part.features as unknown as Record<string, unknown>[]) {
+    if (f.type !== 'sketch') continue;
+    let s: Sketch = emptySketch();
+    for (const e of (f.entities ?? []) as {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }[]) {
+      const r = addRectangle(s, e.x, e.y, e.x + e.width, e.y + e.height);
+      s = addConstraint(r.sketch, { kind: 'length', line: r.ids[4]!, value: e.width }).sketch;
+      s = addConstraint(s, { kind: 'length', line: r.ids[5]!, value: e.height }).sketch;
+    }
+    delete f.entities;
+    f.sketch = s;
+  }
+  doc.schema = 2;
 }

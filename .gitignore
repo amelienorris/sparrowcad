@@ -10,3 +10,5 @@ coverage/
 apps/desktop/src-tauri/gen/
 playwright-report/
 test-results/
+.vscode/
+.idea/

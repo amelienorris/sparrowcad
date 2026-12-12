@@ -48,4 +48,6 @@ cmake -S geometry-service -B geometry-service/build && cmake --build geometry-se
 
 SparrowCAD's own code is [Apache-2.0](LICENSE). It uses Open CASCADE
 Technology through `occt-wasm`, which is LGPL-2.1 with the OCCT exception and
-stays a separate, replaceable module. See [NOTICE](NOTICE).
+stays a separate, replaceable module. The sketch solver is FreeCAD's planegcs
+through `@salusoft89/planegcs` (LGPL-2.0-or-later), also a separate WebAssembly
+module. See [NOTICE](NOTICE).

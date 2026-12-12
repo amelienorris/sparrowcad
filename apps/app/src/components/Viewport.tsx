@@ -1,13 +1,13 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { planeToWorld, type MeshData, type Profile } from '@sparrowcad/protocol';
+import { planeToWorld, type MeshData, type PolygonProfile } from '@sparrowcad/protocol';
 import type { MousePreset, Theme } from '../prefs';
 
 interface Props {
   mesh: MeshData | null;
-  /** Sketch outlines to draw, for example the selected sketch. */
-  profiles: Profile[];
+  /** Sketch curves to draw as polylines, for example the selected sketch. */
+  profiles: PolygonProfile[];
   theme: Theme;
   mouse: MousePreset;
   /** Changes to this value re-fit the camera. */
@@ -166,7 +166,6 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey }: Props) {
     clear(v.sketches);
     for (const p of profiles) {
       const pts = p.points.map((pt) => new THREE.Vector3(...planeToWorld(p.plane, pt)));
-      pts.push(pts[0]!.clone());
       v.sketches.add(
         new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), v.materials.sketch),
       );

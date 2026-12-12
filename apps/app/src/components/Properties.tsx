@@ -8,9 +8,11 @@ interface Props {
   status: FeatureStatus | undefined;
   onChange: (params: Record<string, unknown>) => void;
   onRename: (name: string) => void;
+  editing: boolean;
+  onEditSketch: () => void;
 }
 
-export function Properties({ feature, status, onChange, onRename }: Props) {
+export function Properties({ feature, status, onChange, onRename, editing, onEditSketch }: Props) {
   return (
     <aside
       aria-label="Properties"
@@ -93,22 +95,18 @@ export function Properties({ feature, status, onChange, onRename }: Props) {
                   options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [p, PLANE_NAMES[p]])}
                   onChange={(plane) => onChange({ plane })}
                 />
-                <NumberField
-                  label="Width"
-                  unit="mm"
-                  value={feature.entities[0]?.width ?? 0}
-                  min={0.1}
-                  max={500}
-                  onCommit={(width) => onChange({ width, x: -width / 2 })}
-                />
-                <NumberField
-                  label="Height"
-                  unit="mm"
-                  value={feature.entities[0]?.height ?? 0}
-                  min={0.1}
-                  max={500}
-                  onCommit={(height) => onChange({ height, y: -height / 2 })}
-                />
+                {!editing && (
+                  <button
+                    type="button"
+                    className="btn cta"
+                    data-ui-id="properties.editSketch"
+                    onClick={onEditSketch}
+                    style={{ alignSelf: 'flex-start' }}
+                  >
+                    <Icon name="sketch" /> Edit sketch
+                  </button>
+                )}
+                {editing && <SketchHelp />}
               </>
             )}
             {feature.type === 'extrude' && (
@@ -150,6 +148,53 @@ export function Properties({ feature, status, onChange, onRename }: Props) {
         </>
       )}
     </aside>
+  );
+}
+
+/** Short reference while sketching. */
+function SketchHelp() {
+  const rows: [string, string][] = [
+    ['Click', 'Place points'],
+    ['Esc', 'Stop the current shape'],
+    ['Drag', 'Move a point'],
+    ['Shift + click', 'Select more'],
+    ['Double-click', 'Change a dimension'],
+    ['Wheel', 'Zoom'],
+    ['Right drag', 'Pan'],
+  ];
+  return (
+    <div
+      style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', fontSize: 12 }}
+    >
+      {rows.map(([k, d]) => (
+        <span key={k} style={{ display: 'contents' }}>
+          <span style={{ color: 'var(--muted)' }}>{k}</span>
+          <span>{d}</span>
+        </span>
+      ))}
+      <span
+        style={{
+          gridColumn: '1 / -1',
+          marginTop: 6,
+          display: 'flex',
+          gap: 10,
+          color: 'var(--muted)',
+        }}
+      >
+        <Legend color="var(--sel)" text="Free" />
+        <Legend color="var(--ink)" text="Fixed" />
+        <Legend color="var(--red)" text="Conflict" />
+      </span>
+    </div>
+  );
+}
+
+function Legend({ color, text }: { color: string; text: string }) {
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      <span style={{ width: 10, height: 3, borderRadius: 2, background: color }} />
+      {text}
+    </span>
   );
 }
 
