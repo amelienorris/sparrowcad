@@ -6,7 +6,8 @@
   "license": "Apache-2.0",
   "description": "Versioned message protocol between the SparrowCAD app and its geometry service.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./stdio": "./src/stdio.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

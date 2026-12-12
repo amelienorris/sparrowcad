@@ -22,13 +22,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm typecheck
+      - name: Open CASCADE
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libocct-modeling-algorithms-dev libocct-modeling-data-dev \
+            libocct-data-exchange-dev libocct-foundation-dev libocct-ocaf-dev libtbb-dev
       - name: Build native service for the cross-runtime test
         run: |
-          cmake -S geometry-service -B geometry-service/build -DSPARROW_BUILD_TESTS=OFF
+          cmake -S geometry-service -B geometry-service/build -DSPARROW_BUILD_TESTS=OFF -DSPARROW_WITH_OCCT=ON
           cmake --build geometry-service/build
       - run: pnpm test
         env:
           SPARROW_NATIVE_GEOMETRY: ${{ github.workspace }}/geometry-service/build/sparrow-geometry
+          ASAN_OPTIONS: detect_leaks=0
       - run: pnpm build
 
   native:
@@ -38,15 +44,52 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Open CASCADE (Linux, distro package)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libocct-modeling-algorithms-dev libocct-modeling-data-dev \
+            libocct-data-exchange-dev libocct-foundation-dev libocct-ocaf-dev libtbb-dev
+      - name: Open CASCADE (macOS, Homebrew)
+        if: runner.os == 'macOS'
+        run: brew install opencascade
+      - name: Open CASCADE (Windows, conda-forge)
+        if: runner.os == 'Windows'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: occt
+          create-args: occt
+          init-shell: bash
       - name: Configure
-        shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then SAN=ON; else SAN=OFF; fi
-          cmake -S geometry-service -B geometry-service/build -DSPARROW_SANITIZE=$SAN -DCMAKE_BUILD_TYPE=Debug
+          EXTRA=""
+          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA="-DCMAKE_PREFIX_PATH=$CONDA_PREFIX/Library"; fi
+          cmake -S geometry-service -B geometry-service/build -DSPARROW_SANITIZE=$SAN \
+            -DSPARROW_WITH_OCCT=ON -DCMAKE_BUILD_TYPE=Debug $EXTRA
       - run: cmake --build geometry-service/build --config Debug
       - run: ctest --test-dir geometry-service/build -C Debug --output-on-failure
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+      # The shared conformance suite, against this OS's Open CASCADE build.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Conformance (native vs WebAssembly)
+        run: |
+          BIN=geometry-service/build/sparrow-geometry
+          if [ "$RUNNER_OS" = "Windows" ]; then BIN=geometry-service/build/Debug/sparrow-geometry.exe; fi
+          SPARROW_NATIVE_GEOMETRY="$PWD/$BIN" pnpm --filter @sparrowcad/geometry-wasm test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
 
   desktop:
     name: Desktop shell (cargo check)

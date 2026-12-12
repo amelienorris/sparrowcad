@@ -34,7 +34,7 @@ pnpm --filter @sparrowcad/desktop desktop:dev
 | `packages/geometry-wasm` | Geometry service on Open CASCADE compiled to WebAssembly. Runs in a Web Worker or Node.                        |
 | `apps/app`               | The UI (React + three.js). Same code in the browser and the desktop shell.                                     |
 | `apps/desktop`           | Tauri desktop shell.                                                                                           |
-| `geometry-service`       | Native C++ geometry service (skeleton). Same protocol over stdio.                                              |
+| `geometry-service`       | Native C++ geometry service on Open CASCADE. Same protocol and names over stdio.                               |
 | `docs`                   | Architecture, protocol and hosting notes.                                                                      |
 
 ## Checks
@@ -42,7 +42,13 @@ pnpm --filter @sparrowcad/desktop desktop:dev
 ```sh
 pnpm check                 # format, typecheck, tests
 cmake -S geometry-service -B geometry-service/build && cmake --build geometry-service/build && ctest --test-dir geometry-service/build
+# Run the shared conformance suite against the native build too:
+SPARROW_NATIVE_GEOMETRY=$PWD/geometry-service/build/sparrow-geometry pnpm --filter @sparrowcad/geometry-wasm test
 ```
+
+The native service needs Open CASCADE for modeling (`libocct-*-dev` on
+Debian/Ubuntu, `brew install opencascade` on macOS, `occt` from conda-forge on
+Windows). Without it, it still builds and answers `UNSUPPORTED` for modeling.
 
 ## License
 

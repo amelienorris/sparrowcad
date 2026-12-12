@@ -29,8 +29,7 @@ Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
   `{from, to}` and three-point arcs `{from, mid, to}`, joined end to start) or a
   full `circle {center, radius}`.
 
-Both are additive in version 1. The native service answers `UNSUPPORTED` until
-extrude is ported.
+Both are additive in version 1.
 
 ## Generated names
 
@@ -64,9 +63,15 @@ nothing fail with `NOT_FOUND` and the message `missing edges: <names>`.
 
 - **Web Worker** (browser and, for now, desktop): structured clone; mesh and
   export buffers are transferred, not copied.
-- **stdio** (native service): one JSON envelope per line. Binary fields will be
-  base64 in JSON at first. MessagePack is the planned upgrade once meshes cross
-  this transport; the envelope shape does not change.
+- **stdio** (native service): one JSON envelope per line on stdin and stdout;
+  logs go to stderr. Binary fields are sent as
+  `{ "$bytes": "<base64>", "type": "f32" | "u32" | "u8" }` (little-endian) and
+  turned back into typed arrays by `@sparrowcad/protocol/stdio`. MessagePack is
+  the planned upgrade if meshes get large; the envelope shape does not change.
+
+Both services run the same conformance suite
+(`packages/geometry-wasm/src/conformance.ts`), and a cross-check makes sure
+they give identical face and edge names for the same requests.
 
 ## Changing the protocol
 

@@ -1,0 +1,399 @@
+#include "kernel.hpp"
+
+#include <array>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <vector>
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepGProp.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <GCPnts_QuasiUniformDeflection.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <GProp_GProps.hxx>
+#include <Interface_Static.hxx>
+#include <Poly_Triangulation.hxx>
+#include <STEPControl_Writer.hxx>
+#include <Standard_Failure.hxx>
+#include <Standard_Version.hxx>
+#include <StlAPI_Writer.hxx>
+#include <TopExp.hxx>
+#include <TopoDS.hxx>
+#include <gp_Circ.hxx>
+
+#include "base64.hpp"
+
+namespace sparrow {
+namespace {
+
+using nlohmann::json;
+
+struct Frame {
+  gp_Vec u, v, n;
+};
+
+Frame frameOf(const std::string& plane) {
+  if (plane == "XZ") return {gp_Vec(1, 0, 0), gp_Vec(0, 0, 1), gp_Vec(0, -1, 0)};
+  if (plane == "YZ") return {gp_Vec(0, 1, 0), gp_Vec(0, 0, 1), gp_Vec(1, 0, 0)};
+  return {gp_Vec(1, 0, 0), gp_Vec(0, 1, 0), gp_Vec(0, 0, 1)};
+}
+
+gp_Pnt centreOf(const TopoDS_Shape& s, bool face) {
+  GProp_GProps props;
+  if (face)
+    BRepGProp::SurfaceProperties(s, props);
+  else
+    BRepGProp::LinearProperties(s, props);
+  return props.CentreOfMass();
+}
+
+/// Normal of a flat face, following its orientation.
+gp_Dir normalOf(const TopoDS_Face& face) {
+  BRepAdaptor_Surface s(face);
+  gp_Dir n = s.Plane().Axis().Direction();
+  if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+  return n;
+}
+
+std::string replaceAll(std::string s, char from, char to) {
+  for (auto& c : s)
+    if (c == from) c = to;
+  return s;
+}
+
+std::vector<std::uint8_t> readFile(const std::filesystem::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+/// A temporary file that is removed when it goes out of scope.
+struct TempFile {
+  std::filesystem::path path;
+  explicit TempFile(const char* ext) {
+    static int counter = 0;
+    path = std::filesystem::temp_directory_path() /
+           ("sparrow-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + "-" +
+            std::to_string(++counter) + ext);
+  }
+  ~TempFile() {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+};
+
+}  // namespace
+
+std::string Kernel::version() { return OCC_VERSION_COMPLETE; }
+
+const Kernel::Kept& Kernel::get(const json& id) const {
+  const auto it = shapes_.find(id.get<std::string>());
+  if (it == shapes_.end()) throw ServiceError("NOT_FOUND", "no shape " + id.get<std::string>());
+  return it->second;
+}
+
+std::string Kernel::keep(TopoDS_Shape shape, Names faces) {
+  const std::string id = "s" + std::to_string(next_++);
+  shapes_.emplace(id, Kept{std::move(shape), std::move(faces)});
+  return id;
+}
+
+json Kernel::extrude(const json& req) {
+  const json& profile = req["profile"];
+  const std::string plane = profile["plane"];
+  const std::string name = req.value("name", "extrude");
+  const Frame f = frameOf(plane);
+  const double depth = req["depth"];
+  const std::string direction = req["direction"];
+  const double dist = direction == "reverse" ? -depth : depth;
+  const double shift = direction == "symmetric" ? -depth / 2 : 0;
+  auto at = [&](const json& p) {
+    const gp_Vec w = f.u * p[0].get<double>() + f.v * p[1].get<double>() + f.n * shift;
+    return gp_Pnt(w.XYZ());
+  };
+
+  // Loops: a polygon becomes one loop of lines tagged e0, e1, ...
+  std::vector<json> loops;
+  if (profile["kind"] == "polygon") {
+    json segs = json::array();
+    const auto& pts = profile["points"];
+    for (std::size_t i = 0; i < pts.size(); ++i)
+      segs.push_back({{"kind", "line"},
+                      {"from", pts[i]},
+                      {"to", pts[(i + 1) % pts.size()]},
+                      {"tag", "e" + std::to_string(i)}});
+    loops.push_back({{"kind", "segments"}, {"segments", segs}});
+  } else {
+    loops.push_back(profile["outer"]);
+    for (const auto& h : profile["holes"]) loops.push_back(h);
+  }
+
+  struct Tagged {
+    TopoDS_Edge edge;
+    std::string tag;
+    std::size_t loop;
+  };
+  std::vector<Tagged> tagged;
+  std::vector<TopoDS_Wire> wires;
+  for (std::size_t li = 0; li < loops.size(); ++li) {
+    const json& loop = loops[li];
+    BRepBuilderAPI_MakeWire mw;
+    if (loop["kind"] == "circle") {
+      gp_Circ c(gp_Ax2(at(loop["center"]), gp_Dir(f.n)), loop["radius"].get<double>());
+      TopoDS_Edge e = BRepBuilderAPI_MakeEdge(c);
+      tagged.push_back({e, loop.value("tag", "loop" + std::to_string(li)), li});
+      mw.Add(e);
+    } else {
+      const auto& segs = loop["segments"];
+      for (std::size_t i = 0; i < segs.size(); ++i) {
+        const json& s = segs[i];
+        TopoDS_Edge e;
+        if (s["kind"] == "line") {
+          e = BRepBuilderAPI_MakeEdge(at(s["from"]), at(s["to"]));
+        } else {
+          GC_MakeArcOfCircle arc(at(s["from"]), at(s["mid"]), at(s["to"]));
+          if (!arc.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "arc points are in a line");
+          e = BRepBuilderAPI_MakeEdge(arc.Value());
+        }
+        tagged.push_back({e, s.value("tag", "loop" + std::to_string(li) + "." + std::to_string(i)),
+                          li});
+        mw.Add(e);
+      }
+    }
+    if (!mw.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "outline does not close");
+    wires.push_back(mw.Wire());
+  }
+
+  BRepBuilderAPI_MakeFace mf(wires[0], Standard_True);
+  if (!mf.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "outline is not flat");
+  const gp_Dir outerNormal = normalOf(mf.Face());
+  for (std::size_t i = 1; i < wires.size(); ++i) {
+    // A hole runs the other way round from its face.
+    TopoDS_Wire hole = wires[i];
+    if (normalOf(BRepBuilderAPI_MakeFace(hole, Standard_True).Face()).Dot(outerNormal) > 0)
+      hole.Reverse();
+    mf.Add(hole);
+  }
+  const TopoDS_Face face = mf.Face();
+
+  // Match the face's edges to our tagged edges by their centres.
+  const auto faceEdges = subShapes(face, TopAbs_EDGE);
+  std::vector<gp_Pnt> centres;
+  for (const auto& t : tagged) centres.push_back(centreOf(t.edge, false));
+  std::vector<std::string> edgeTag;
+  for (int i = 1; i <= faceEdges.Extent(); ++i) {
+    const gp_Pnt c = centreOf(faceEdges(i), false);
+    std::size_t best = 0;
+    double bestD = 1e300;
+    for (std::size_t j = 0; j < centres.size(); ++j) {
+      const double d = c.SquareDistance(centres[j]);
+      if (d < bestD) best = j, bestD = d;
+    }
+    edgeTag.push_back(tagged.empty() ? "edge" : tagged[best].tag);
+  }
+  std::string cap = "profile";
+  for (const auto& t : tagged)
+    if (t.loop == 0 && (cap == "profile" || t.tag < cap)) cap = t.tag;
+
+  BRepPrimAPI_MakePrism prism(face, f.n * dist);
+  if (!prism.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "extrude failed");
+  const TopoDS_Shape solid = prism.Shape();
+  const TopoDS_Shape first = prism.FirstShape();
+  const TopoDS_Shape last = prism.LastShape();
+  Names names = carryNames(
+      prism, solid, {},
+      [&](const TopTools_IndexedMapOfShape& faces, std::vector<std::optional<std::string>>& out) {
+        for (int i = 1; i <= faceEdges.Extent(); ++i)
+          for (const auto& g : prism.Generated(faceEdges(i))) {
+            const int pos = faces.FindIndex(g);
+            if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + "/side:" + edgeTag[i - 1];
+          }
+        for (const auto& [cap_shape, label] :
+             {std::pair{first, "/start:"}, std::pair{last, "/end:"}}) {
+          const auto capFaces = subShapes(cap_shape, TopAbs_FACE);
+          for (int c = 1; c <= capFaces.Extent(); ++c) {
+            const int pos = faces.FindIndex(capFaces(c));
+            if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + label + cap;
+          }
+        }
+      },
+      name + "/face");
+  return {{"shape", keep(solid, std::move(names))}};
+}
+
+json Kernel::fuse(const json& req) {
+  const auto& ids = req["shapes"];
+  TopoDS_Shape acc = get(ids[0]).shape;
+  Names accNames = get(ids[0]).faces;
+  for (std::size_t i = 1; i < ids.size(); ++i) {
+    const Kept& next = get(ids[i]);
+    BRepAlgoAPI_Fuse op(acc, next.shape);
+    if (!op.IsDone() || op.HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "fuse failed");
+    op.SimplifyResult(Standard_True, Standard_True, 1e-6);
+    const TopoDS_Shape result = op.Shape();
+    Names names = carryNames(op, result, {{acc, accNames}, {next.shape, next.faces}},
+                             [](const auto&, auto&) {}, "fuse/new");
+    acc = result;
+    accNames = std::move(names);
+  }
+  return {{"shape", keep(acc, std::move(accNames))}};
+}
+
+json Kernel::fillet(const json& req) {
+  const Kept& src = get(req["shape"]);
+  if (subShapes(src.shape, TopAbs_SOLID).Extent() == 0)
+    throw ServiceError("BAD_REQUEST", "fillet needs a solid");
+  const std::string name = req.value("name", "fillet");
+  const Names all = edgeNames(src.shape, src.faces);
+  const auto edges = subShapes(src.shape, TopAbs_EDGE);
+  std::vector<int> picked;
+  if (req["edges"]["kind"] == "names") {
+    const auto r = resolveEdges(all, req["edges"]["names"].get<std::vector<std::string>>());
+    if (!r.missing.empty()) {
+      std::string list = r.missing[0];
+      for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+      throw ServiceError("NOT_FOUND", "missing edges: " + list);
+    }
+    picked = r.positions;
+  } else {
+    for (int i = 0; i < edges.Extent(); ++i) picked.push_back(i);
+  }
+  BRepFilletAPI_MakeFillet mk(src.shape);
+  for (int i : picked) mk.Add(req["radius"].get<double>(), TopoDS::Edge(edges(i + 1)));
+  mk.Build();
+  if (!mk.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "fillet failed");
+  const TopoDS_Shape result = mk.Shape();
+  Names names = carryNames(
+      mk, result, {{src.shape, src.faces}},
+      [&](const TopTools_IndexedMapOfShape& faces, std::vector<std::optional<std::string>>& out) {
+        for (int i = 1; i <= edges.Extent(); ++i)
+          for (const auto& g : mk.Generated(edges(i))) {
+            const int pos = faces.FindIndex(g);
+            if (pos > 0 && !out[pos - 1])
+              out[pos - 1] = name + "/round:" + replaceAll(all[i - 1], '|', '&');
+          }
+      },
+      name + "/corner");
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+json Kernel::tessellate(const json& req) {
+  const Kept& k = get(req["shape"]);
+  const double tol = req.value("tolerance", 0.05);
+  BRepMesh_IncrementalMesh mesh(k.shape, tol, Standard_False, 0.3, Standard_False);
+
+  std::vector<float> positions, normals, edges;
+  std::vector<std::uint32_t> indices, faceRanges, edgeRanges;
+  json faceNames = json::array(), edgeNamesOut = json::array();
+
+  const auto faces = subShapes(k.shape, TopAbs_FACE);
+  for (int fi = 1; fi <= faces.Extent(); ++fi) {
+    const TopoDS_Face face = TopoDS::Face(faces(fi));
+    TopLoc_Location loc;
+    const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+    if (tri.IsNull()) continue;
+    const bool reversed = face.Orientation() == TopAbs_REVERSED;
+    const gp_Trsf trsf = loc.Transformation();
+    BRepAdaptor_Surface surf(face, Standard_False);
+    const auto base = static_cast<std::uint32_t>(positions.size() / 3);
+    for (int i = 1; i <= tri->NbNodes(); ++i) {
+      const gp_Pnt p = tri->Node(i).Transformed(trsf);
+      positions.insert(positions.end(), {float(p.X()), float(p.Y()), float(p.Z())});
+      gp_Dir n(0, 0, 1);
+      if (tri->HasUVNodes()) {
+        const gp_Pnt2d uv = tri->UVNode(i);
+        BRepLProp_SLProps props(surf, uv.X(), uv.Y(), 1, 1e-7);
+        if (props.IsNormalDefined()) n = props.Normal();
+      }
+      if (reversed) n.Reverse();
+      normals.insert(normals.end(), {float(n.X()), float(n.Y()), float(n.Z())});
+    }
+    const auto first = static_cast<std::uint32_t>(indices.size());
+    for (int t = 1; t <= tri->NbTriangles(); ++t) {
+      int a, b, c;
+      tri->Triangle(t).Get(a, b, c);
+      if (reversed) std::swap(b, c);
+      indices.insert(indices.end(), {base + a - 1, base + b - 1, base + c - 1});
+    }
+    faceRanges.insert(faceRanges.end(), {first, static_cast<std::uint32_t>(indices.size()) - first});
+    faceNames.push_back(fi - 1 < static_cast<int>(k.faces.size()) ? k.faces[fi - 1] : "face");
+  }
+
+  const Names eNames = edgeNames(k.shape, k.faces);
+  const auto edgeMap = subShapes(k.shape, TopAbs_EDGE);
+  for (int ei = 1; ei <= edgeMap.Extent(); ++ei) {
+    const TopoDS_Edge edge = TopoDS::Edge(edgeMap(ei));
+    if (BRep_Tool::Degenerated(edge)) continue;
+    BRepAdaptor_Curve curve(edge);
+    GCPnts_QuasiUniformDeflection pts(curve, tol);
+    if (!pts.IsDone() || pts.NbPoints() < 2) continue;
+    const auto first = static_cast<std::uint32_t>(edges.size() / 6);
+    for (int i = 1; i < pts.NbPoints(); ++i) {
+      const gp_Pnt a = pts.Value(i), b = pts.Value(i + 1);
+      edges.insert(edges.end(), {float(a.X()), float(a.Y()), float(a.Z()), float(b.X()),
+                                 float(b.Y()), float(b.Z())});
+    }
+    edgeRanges.insert(edgeRanges.end(),
+                      {first, static_cast<std::uint32_t>(edges.size() / 6) - first});
+    edgeNamesOut.push_back(eNames[ei - 1]);
+  }
+
+  return {{"positions", bytes(positions, "f32")}, {"normals", bytes(normals, "f32")},
+          {"indices", bytes(indices, "u32")},     {"edges", bytes(edges, "f32")},
+          {"faceRanges", bytes(faceRanges, "u32")}, {"faceNames", faceNames},
+          {"edgeRanges", bytes(edgeRanges, "u32")}, {"edgeNames", edgeNamesOut}};
+}
+
+json Kernel::measure(const json& req) {
+  const Kept& k = get(req["shape"]);
+  GProp_GProps props;
+  BRepGProp::VolumeProperties(k.shape, props);
+  Bnd_Box box;
+  BRepBndLib::AddOptimal(k.shape, box, Standard_False, Standard_False);
+  double x0, y0, z0, x1, y1, z1;
+  box.Get(x0, y0, z0, x1, y1, z1);
+  return {{"volume", props.Mass()},
+          {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}}};
+}
+
+json Kernel::exportShape(const json& req) {
+  const Kept& k = get(req["shape"]);
+  if (req["format"] == "step") {
+    TempFile file(".step");
+    STEPControl_Writer writer;
+    Interface_Static::SetCVal("write.step.schema", "AP214");
+    if (writer.Transfer(k.shape, STEPControl_AsIs) != IFSelect_RetDone ||
+        writer.Write(file.path.string().c_str()) != IFSelect_RetDone)
+      throw ServiceError("INTERNAL", "STEP export failed");
+    return {{"format", "step"}, {"mimeType", "model/step"}, {"data", bytes(readFile(file.path), "u8")}};
+  }
+  BRepMesh_IncrementalMesh mesh(k.shape, 0.05, Standard_False, 0.5, Standard_False);
+  TempFile file(".stl");
+  StlAPI_Writer writer;
+  writer.ASCIIMode() = Standard_False;
+  if (!writer.Write(k.shape, file.path.string().c_str()))
+    throw ServiceError("INTERNAL", "STL export failed");
+  return {{"format", "stl"}, {"mimeType", "model/stl"}, {"data", bytes(readFile(file.path), "u8")}};
+}
+
+json Kernel::release(const json& req) {
+  int released = 0;
+  for (const auto& id : req["shapes"]) released += shapes_.erase(id.get<std::string>()) ? 1 : 0;
+  return {{"released", released}};
+}
+
+}  // namespace sparrow

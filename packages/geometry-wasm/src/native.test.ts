@@ -1,0 +1,117 @@
+/**
+ * Runs the conformance suite against the native C++ service, and checks that
+ * both services give the same names and volumes for the same requests. Set
+ * SPARROW_NATIVE_GEOMETRY to a built sparrow-geometry binary to enable it (CI
+ * does). A binary built without Open CASCADE only gets the hello checks.
+ */
+import { describe, expect, it } from 'vitest';
+import { GeometryClient, type GeometryRequest } from '@sparrowcad/protocol';
+import { stdioTransport } from '@sparrowcad/protocol/stdio';
+import { geometryConformance } from './conformance.js';
+import { createNodeGeometryClient } from './node.js';
+
+const bin = process.env.SPARROW_NATIVE_GEOMETRY;
+const start = async () => new GeometryClient(stdioTransport(bin!));
+
+let ops: string[] = [];
+if (bin) {
+  const probe = await start();
+  ops = (await probe.hello()).ops;
+  probe.close();
+}
+const modeling = ops.includes('extrude');
+
+describe.skipIf(!bin)('native geometry service', () => {
+  it('answers hello', async () => {
+    const client = await start();
+    try {
+      await expect(client.hello()).resolves.toMatchObject({
+        service: 'sparrowcad-geometry-native',
+      });
+      if (!modeling)
+        await expect(client.request({ op: 'measure', shape: 's1' })).rejects.toMatchObject({
+          code: 'UNSUPPORTED',
+        });
+    } finally {
+      client.close();
+    }
+  });
+});
+
+if (bin && modeling) {
+  geometryConformance('native service (Open CASCADE)', start);
+
+  describe('native and WebAssembly services agree', () => {
+    const steps: GeometryRequest[] = [
+      {
+        op: 'extrude',
+        name: 'e1',
+        depth: 10,
+        direction: 'one',
+        profile: {
+          kind: 'region',
+          plane: 'XZ',
+          outer: {
+            kind: 'segments',
+            segments: [
+              { kind: 'line', from: [0, 0], to: [30, 0], tag: 'b' },
+              { kind: 'arc', from: [30, 0], mid: [37, 7], to: [30, 14], tag: 'a' },
+              { kind: 'line', from: [30, 14], to: [0, 14], tag: 't' },
+              { kind: 'line', from: [0, 14], to: [0, 0], tag: 'l' },
+            ],
+          },
+          holes: [{ kind: 'circle', center: [12, 7], radius: 3, tag: 'h' }],
+        },
+      },
+      {
+        op: 'extrude',
+        name: 'e2',
+        depth: 6,
+        direction: 'symmetric',
+        profile: {
+          kind: 'region',
+          plane: 'XY',
+          outer: { kind: 'circle', center: [30, 0], radius: 5, tag: 'c' },
+          holes: [],
+        },
+      },
+    ];
+
+    async function run(client: GeometryClient) {
+      const a = await client.request(steps[0] as Extract<GeometryRequest, { op: 'extrude' }>);
+      const b = await client.request(steps[1] as Extract<GeometryRequest, { op: 'extrude' }>);
+      const fused = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+      const before = await client.request({ op: 'tessellate', shape: fused.shape });
+      const pick = before.edgeNames.filter((n) => n.includes('e1/end') && n.includes('side:b'));
+      const filleted = await client.request({
+        op: 'fillet',
+        shape: fused.shape,
+        radius: 1,
+        edges: { kind: 'names', names: pick },
+        name: 'f1',
+      });
+      const mesh = await client.request({ op: 'tessellate', shape: filleted.shape });
+      const m = await client.request({ op: 'measure', shape: filleted.shape });
+      return {
+        faces: [...mesh.faceNames].sort(),
+        edges: [...mesh.edgeNames].sort(),
+        volume: m.volume,
+        pick,
+      };
+    }
+
+    it('names every face and edge the same way', async () => {
+      const wasm = await run((await createNodeGeometryClient()).client);
+      const native = await start();
+      try {
+        const out = await run(native);
+        expect(out.pick).toEqual(wasm.pick);
+        expect(out.faces).toEqual(wasm.faces);
+        expect(out.edges).toEqual(wasm.edges);
+        expect(out.volume).toBeCloseTo(wasm.volume, 3);
+      } finally {
+        native.close();
+      }
+    });
+  });
+}

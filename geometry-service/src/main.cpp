@@ -7,19 +7,24 @@
 
 int main() {
   std::ios::sync_with_stdio(false);
+  // Responses own stdout. Anything else that writes to std::cout (Open
+  // CASCADE's message printers, for one) goes to stderr instead.
+  std::ostream out(std::cout.rdbuf());
+  std::cout.rdbuf(std::cerr.rdbuf());
+  sparrow::Service service;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     nlohmann::json response;
     try {
-      response = sparrow::handle(nlohmann::json::parse(line));
+      response = service.handle(nlohmann::json::parse(line));
     } catch (const nlohmann::json::parse_error& e) {
       response = {{"v", sparrow::kProtocolVersion},
                   {"id", nullptr},
                   {"ok", false},
                   {"error", {{"code", "BAD_REQUEST"}, {"message", e.what()}}}};
     }
-    std::cout << response.dump() << '\n' << std::flush;
+    out << response.dump() << '\n' << std::flush;
   }
   return 0;
 }

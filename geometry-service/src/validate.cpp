@@ -1,0 +1,124 @@
+#include "validate.hpp"
+
+#include <cmath>
+#include <string_view>
+
+namespace sparrow {
+namespace {
+
+using nlohmann::json;
+using Err = std::optional<std::string>;
+
+bool isNum(const json& x) { return x.is_number() && std::isfinite(x.get<double>()); }
+bool isStr(const json& x) { return x.is_string() && !x.get<std::string>().empty(); }
+bool isVec2(const json& x) { return x.is_array() && x.size() == 2 && isNum(x[0]) && isNum(x[1]); }
+bool has(const json& o, const char* k) { return o.is_object() && o.contains(k); }
+const json& at(const json& o, const char* k) {
+  static const json kNull;
+  return has(o, k) ? o.at(k) : kNull;
+}
+bool positive(const json& x) { return isNum(x) && x.get<double>() > 0; }
+bool isOptName(const json& o, const char* k) {
+  if (!has(o, k)) return true;
+  const json& x = o.at(k);
+  return isStr(x) && x.get<std::string>().find_first_of("|#&") == std::string::npos;
+}
+bool isShapeList(const json& x, std::size_t min) {
+  if (!x.is_array() || x.size() < min) return false;
+  for (const auto& s : x)
+    if (!isStr(s)) return false;
+  return true;
+}
+
+Err checkLoop(const json& loop, const std::string& where) {
+  const std::string pre = "extrude.profile." + where;
+  if (!loop.is_object()) return pre + " must be a loop";
+  if (!isOptName(loop, "tag")) return pre + ".tag must be a name without |, # or &";
+  if (at(loop, "kind") == "circle")
+    return isVec2(at(loop, "center")) && positive(at(loop, "radius"))
+               ? Err{}
+               : Err{pre + " circle needs a center and a positive radius"};
+  const json& segs = at(loop, "segments");
+  if (at(loop, "kind") != "segments" || !segs.is_array() || segs.empty())
+    return pre + " must be a circle or a list of segments";
+  for (const auto& seg : segs) {
+    if (!seg.is_object() || !isVec2(at(seg, "from")) || !isVec2(at(seg, "to")))
+      return pre + " has a bad segment";
+    if (at(seg, "kind") == "arc" && !isVec2(at(seg, "mid"))) return pre + " arc needs a mid point";
+    if (at(seg, "kind") != "line" && at(seg, "kind") != "arc")
+      return pre + " segments must be lines or arcs";
+    if (!isOptName(seg, "tag")) return pre + " segment tag must be a name without |, # or &";
+  }
+  return {};
+}
+
+}  // namespace
+
+std::optional<std::string> validateRequest(const json& r) {
+  if (!r.is_object() || !has(r, "op") || !r["op"].is_string())
+    return "request must be an object with an op";
+  const auto op = r["op"].get<std::string>();
+  if (op == "hello")
+    return isNum(at(r, "clientVersion")) ? Err{} : Err{"hello.clientVersion must be a number"};
+  if (op == "extrude") {
+    const json& p = at(r, "profile");
+    if (!p.is_object() || (at(p, "kind") != "polygon" && at(p, "kind") != "region"))
+      return "extrude.profile must be a polygon or a region";
+    const json& plane = at(p, "plane");
+    if (plane != "XY" && plane != "XZ" && plane != "YZ")
+      return "extrude.profile.plane must be XY, XZ or YZ";
+    if (at(p, "kind") == "polygon") {
+      const json& pts = at(p, "points");
+      bool ok = pts.is_array() && pts.size() >= 3;
+      if (ok)
+        for (const auto& pt : pts) ok = ok && isVec2(pt);
+      if (!ok) return "extrude.profile.points must hold at least 3 [u, v] pairs";
+    } else {
+      if (auto bad = checkLoop(at(p, "outer"), "outer")) return bad;
+      if (!at(p, "holes").is_array()) return "extrude.profile.holes must be a list";
+      for (const auto& h : p["holes"])
+        if (auto bad = checkLoop(h, "holes[]")) return bad;
+    }
+    if (!positive(at(r, "depth"))) return "extrude.depth must be a positive number";
+    const json& d = at(r, "direction");
+    if (d != "one" && d != "symmetric" && d != "reverse")
+      return "extrude.direction must be one, symmetric or reverse";
+    if (!isOptName(r, "name")) return "extrude.name must be a name without |, # or &";
+    return {};
+  }
+  if (op == "fuse")
+    return isShapeList(at(r, "shapes"), 2) ? Err{}
+                                           : Err{"fuse.shapes must list at least 2 shape ids"};
+  if (op == "fillet") {
+    if (!isStr(at(r, "shape"))) return "fillet.shape must be a shape id";
+    if (!positive(at(r, "radius"))) return "fillet.radius must be a positive number";
+    const json& e = at(r, "edges");
+    if (!e.is_object()) return "fillet.edges must be an edge selector";
+    if (at(e, "kind") == "names") {
+      if (!isShapeList(at(e, "names"), 1))
+        return "fillet.edges.names must list at least one edge name";
+    } else if (at(e, "kind") != "all") {
+      return "fillet.edges.kind must be all or names";
+    }
+    if (!isOptName(r, "name")) return "fillet.name must be a name without |, # or &";
+    return {};
+  }
+  if (op == "tessellate") {
+    if (!isStr(at(r, "shape"))) return "tessellate.shape must be a shape id";
+    if (has(r, "tolerance") && !positive(r["tolerance"]))
+      return "tessellate.tolerance must be a positive number";
+    return {};
+  }
+  if (op == "measure") return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
+  if (op == "export") {
+    if (!isStr(at(r, "shape"))) return "export.shape must be a shape id";
+    const json& f = at(r, "format");
+    return f == "step" || f == "stl" ? Err{} : Err{"export.format must be step or stl"};
+  }
+  if (op == "release")
+    return isShapeList(at(r, "shapes"), 0) ? Err{}
+                                           : Err{"release.shapes must be a list of shape ids"};
+  return "unknown op \"" + op + "\"";
+}
+
+}  // namespace sparrow
