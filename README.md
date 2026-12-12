@@ -25,6 +25,11 @@ Desktop (needs Rust and the [Tauri prerequisites](https://tauri.app/start/prereq
 pnpm --filter @sparrowcad/desktop desktop:dev
 ```
 
+On desktop the app uses the native geometry service when it finds a built
+`sparrow-geometry` (set `SPARROW_NATIVE_GEOMETRY`, put it next to the app, or
+build it in `geometry-service/build`). Otherwise it uses WebAssembly, as in the
+browser. The status bar says which engine is running.
+
 ## Layout
 
 | Path                     | What it is                                                                                                     |

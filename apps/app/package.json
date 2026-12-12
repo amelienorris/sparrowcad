@@ -16,6 +16,7 @@
     "@sparrowcad/core": "workspace:*",
     "@sparrowcad/geometry-wasm": "workspace:*",
     "@sparrowcad/protocol": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
     "occt-wasm": "5.27.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
