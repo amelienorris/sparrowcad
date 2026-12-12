@@ -7,21 +7,33 @@ import {
   type SparrowDocument,
 } from './model.js';
 import type { PlaneId } from '@sparrowcad/protocol';
+import { addConstraint, addRectangle } from './sketch/edit.js';
+import { emptySketch } from './sketch/model.js';
 
-/** Default features with sensible starting sizes, so a first click makes something. */
+/** An empty sketch, ready for drawing. */
+export function sketch(doc: SparrowDocument, plane: PlaneId = 'XY'): SketchFeature {
+  return {
+    id: newId(),
+    type: 'sketch',
+    name: nextName(doc, 'sketch'),
+    plane,
+    sketch: emptySketch(),
+  };
+}
+
+/** A centred, dimensioned rectangle, so a first click makes something. */
 export function rectangleSketch(
   doc: SparrowDocument,
   plane: PlaneId = 'XY',
   width = 40,
   height = 20,
 ): SketchFeature {
-  return {
-    id: newId(),
-    type: 'sketch',
-    name: nextName(doc, 'sketch'),
-    plane,
-    entities: [{ kind: 'rectangle', id: newId(), x: -width / 2, y: -height / 2, width, height }],
-  };
+  const f = sketch(doc, plane);
+  const r = addRectangle(f.sketch, -width / 2, -height / 2, width / 2, height / 2);
+  const [, , , , bottom, right] = r.ids;
+  let s = addConstraint(r.sketch, { kind: 'length', line: bottom!, value: width }).sketch;
+  s = addConstraint(s, { kind: 'length', line: right!, value: height }).sketch;
+  return { ...f, sketch: s };
 }
 
 export function extrude(doc: SparrowDocument, sketch: SketchFeature, depth = 10): ExtrudeFeature {

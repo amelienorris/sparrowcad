@@ -1,3 +1,5 @@
+import type { Sketch } from './sketch/model.js';
+import { checkSketch } from './sketch/check.js';
 import {
   activeFeatures,
   findFeature,
@@ -15,6 +17,8 @@ export type Command =
   | { type: 'feature.add'; feature: Feature; index?: number }
   | { type: 'feature.remove'; id: Id }
   | { type: 'feature.update'; id: Id; params: Record<string, unknown> }
+  /** Replaces a sketch's geometry and constraints (already solved). */
+  | { type: 'sketch.set'; id: Id; sketch: Sketch }
   | { type: 'feature.rename'; id: Id; name: string }
   | { type: 'feature.suppress'; id: Id; suppressed: boolean }
   | { type: 'part.rollback'; position: number | null }
@@ -72,6 +76,15 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       checkFeature(next, f);
       return { doc: next, inverse: { type: 'feature.update', id: cmd.id, params: old } };
     }
+    case 'sketch.set': {
+      const f = findFeature(next, cmd.id);
+      if (!f || f.type !== 'sketch') throw new CommandError('That sketch no longer exists.');
+      const problem = checkSketch(cmd.sketch);
+      if (problem) throw new CommandError(problem);
+      const old = f.sketch;
+      f.sketch = structuredClone(cmd.sketch);
+      return { doc: next, inverse: { type: 'sketch.set', id: cmd.id, sketch: old } };
+    }
     case 'feature.rename': {
       const f = findFeature(next, cmd.id);
       if (!f) throw new CommandError('That feature no longer exists.');
@@ -108,7 +121,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
 }
 
 const EDITABLE: Record<Feature['type'], string[]> = {
-  sketch: ['plane', 'x', 'y', 'width', 'height'],
+  sketch: ['plane'],
   extrude: ['depth', 'direction'],
   fillet: ['radius'],
 };
@@ -119,21 +132,13 @@ function updateParams(f: Feature, params: Record<string, unknown>): Record<strin
   const old: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {
     if (!allowed.includes(key)) throw new CommandError(`${f.name} has no setting called ${key}.`);
-    if (f.type === 'sketch' && key !== 'plane') {
-      const rect = f.entities[0];
-      if (!rect) throw new CommandError(`${f.name} has nothing to size.`);
-      old[key] = rect[key as 'x' | 'y' | 'width' | 'height'];
-      rect[key as 'x' | 'y' | 'width' | 'height'] = value as number;
-    } else {
-      old[key] = (f as unknown as Record<string, unknown>)[key];
-      (f as unknown as Record<string, unknown>)[key] = value;
-    }
+    old[key] = (f as unknown as Record<string, unknown>)[key];
+    (f as unknown as Record<string, unknown>)[key] = value;
   }
   return old;
 }
 
 const positive = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
-const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
 
 /** Rejects values no rebuild could use, with a message a beginner can act on. */
 function checkFeature(doc: SparrowDocument, f: Feature): void {
@@ -141,10 +146,9 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
     case 'sketch':
       if (!['XY', 'XZ', 'YZ'].includes(f.plane))
         throw new CommandError('Pick Top, Front or Right.');
-      for (const e of f.entities) {
-        if (!positive(e.width) || !positive(e.height))
-          throw new CommandError('Width and height must be more than 0 mm.');
-        if (!finite(e.x) || !finite(e.y)) throw new CommandError('Position must be a number.');
+      {
+        const problem = checkSketch(f.sketch);
+        if (problem) throw new CommandError(problem);
       }
       return;
     case 'extrude': {

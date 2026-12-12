@@ -3,17 +3,10 @@ import {
   type GeometryClient,
   type MeasureResult,
   type MeshData,
-  type Profile,
   type ShapeId,
-  type Vec2,
 } from '@sparrowcad/protocol';
-import {
-  activeFeatures,
-  type Feature,
-  type Id,
-  type SketchFeature,
-  type SparrowDocument,
-} from './model.js';
+import { sketchRegions } from './sketch/profile.js';
+import { activeFeatures, type Feature, type Id, type SparrowDocument } from './model.js';
 
 export type FeatureStatus =
   | { state: 'ok' }
@@ -138,17 +131,35 @@ export class Rebuilder {
             `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
             st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
           );
-        const profile = sketchProfile(sketch);
-        const key = `extrude:${JSON.stringify([profile, f.depth, f.direction])}`;
-        const solid = await this.cached(key, () =>
-          this.geometry.request({ op: 'extrude', profile, depth: f.depth, direction: f.direction }),
-        );
-        if (!body) return { shape: solid, key };
-        const fusedKey = `fuse:${body.key}|${key}`;
-        const fused = await this.cached(fusedKey, () =>
-          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
-        );
-        return { shape: fused, key: fusedKey };
+        const { regions } = sketchRegions(sketch.sketch, sketch.plane);
+        if (!regions.length)
+          throw new FriendlyError(
+            `${sketch.name} has no closed outline.`,
+            'Join the ends so the outline closes.',
+          );
+        let out = body;
+        for (const profile of regions) {
+          const key = `extrude:${JSON.stringify([profile, f.depth, f.direction])}`;
+          const solid = await this.cached(key, () =>
+            this.geometry.request({
+              op: 'extrude',
+              profile,
+              depth: f.depth,
+              direction: f.direction,
+            }),
+          );
+          if (!out) {
+            out = { shape: solid, key };
+            continue;
+          }
+          const prev: Body = out;
+          const fusedKey = `fuse:${prev.key}|${key}`;
+          const fused = await this.cached(fusedKey, () =>
+            this.geometry.request({ op: 'fuse', shapes: [prev.shape, solid] }),
+          );
+          out = { shape: fused, key: fusedKey };
+        }
+        return out;
       }
       case 'fillet': {
         if (!body)
@@ -245,17 +256,4 @@ export function suggestFillet(m: MeasureResult): number {
   const dims = [0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!);
   const thinnest = Math.min(...dims);
   return Math.max(0.1, Math.floor(thinnest * 0.45 * 10) / 10);
-}
-
-/** The closed outline a sketch contributes to an extrude. */
-export function sketchProfile(s: SketchFeature): Profile {
-  const r = s.entities[0];
-  if (!r) throw new FriendlyError(`${s.name} is empty.`, 'Draw a closed shape in it.');
-  const points: Vec2[] = [
-    [r.x, r.y],
-    [r.x + r.width, r.y],
-    [r.x + r.width, r.y + r.height],
-    [r.x, r.y + r.height],
-  ];
-  return { kind: 'polygon', plane: s.plane, points };
 }

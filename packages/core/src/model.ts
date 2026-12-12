@@ -1,4 +1,5 @@
 import type { ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
+import type { Sketch } from './sketch/model.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -6,7 +7,7 @@ import type { ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
  * saved, diffed, sent to agents and replayed.
  */
 
-export const DOCUMENT_SCHEMA = 1;
+export const DOCUMENT_SCHEMA = 2;
 
 export type Id = string;
 
@@ -35,22 +36,10 @@ interface FeatureBase {
   suppressed?: boolean;
 }
 
-/** A rectangle on a sketch plane, placed by its first corner. */
-export interface RectangleEntity {
-  kind: 'rectangle';
-  id: Id;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export type SketchEntity = RectangleEntity;
-
 export interface SketchFeature extends FeatureBase {
   type: 'sketch';
   plane: PlaneId;
-  entities: SketchEntity[];
+  sketch: Sketch;
 }
 
 export interface ExtrudeFeature extends FeatureBase {
@@ -72,7 +61,7 @@ export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
 export type FeatureParams<T extends FeatureType> = T extends 'sketch'
-  ? { plane?: PlaneId; width?: number; height?: number; x?: number; y?: number }
+  ? { plane?: PlaneId }
   : T extends 'extrude'
     ? { depth?: number; direction?: ExtrudeDirection }
     : T extends 'fillet'

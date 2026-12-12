@@ -36,11 +36,18 @@
 - **Edges.** Features never store raw edge or face indices. Fillet takes an
   edge selector (`all` for now); generated names come with the topological
   naming work.
+- **Sketches.** A sketch stores points, lines, circles, arcs and constraints,
+  never solved geometry alone. `planegcs` (FreeCAD's solver as WebAssembly)
+  solves in the app, about 0.1 ms per solve, and reports degrees of freedom,
+  conflicting and redundant constraints. Each point is probed to color it
+  free or fixed. `sketchRegions` walks closed chains, nests holes by
+  containment and sends `region` profiles to extrude. Construction geometry is
+  ignored. All edits go through one `sketch.set` command, so each solved edit
+  is one undo step.
 
 ## What comes next
 
-1. Sketcher with planegcs (lines, arcs, constraints, color states).
-2. Generated names for faces and edges, plus the edit-then-rebuild regression suite.
-3. Port extrude, fuse and fillet into the native service; desktop starts it as a sidecar.
-4. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
-5. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
+1. Generated names for faces and edges, plus the edit-then-rebuild regression suite.
+2. Port extrude, fuse and fillet into the native service; desktop starts it as a sidecar.
+3. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
+4. Command palette, context bar on selection, explain-on-hover, first walkthroughs.

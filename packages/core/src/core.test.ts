@@ -10,6 +10,9 @@ import {
   fillet,
   readSpcad,
   rectangleSketch,
+  removeFromSketch,
+  addCircle,
+  addPoint,
   writeSpcad,
   type SketchFeature,
 } from './index.js';
@@ -37,6 +40,22 @@ describe('command bus', () => {
     expect(bus.doc.part.features[1]).toMatchObject({ depth: 10 });
     expect(bus.redo()).toBe(true);
     expect(bus.doc.part.features[1]).toMatchObject({ depth: 25 });
+  });
+
+  it('replaces sketch contents with sketch.set and undoes it', () => {
+    const { bus, sketch } = startPart();
+    const before = (bus.doc.part.features[0] as SketchFeature).sketch;
+    bus.execute({ type: 'sketch.set', id: sketch.id, sketch: { geometry: [], constraints: [] } });
+    expect((bus.doc.part.features[0] as SketchFeature).sketch.geometry).toHaveLength(0);
+    bus.undo();
+    expect((bus.doc.part.features[0] as SketchFeature).sketch).toEqual(before);
+    expect(() =>
+      bus.execute({
+        type: 'sketch.set',
+        id: sketch.id,
+        sketch: { geometry: [{ id: 'l', kind: 'line', a: 'x', b: 'y' }], constraints: [] },
+      }),
+    ).toThrow('A sketch curve lost one of its points.');
   });
 
   it('treats a batch as one step and rolls back fully on error', () => {
@@ -113,7 +132,45 @@ describe('.spcad files', () => {
     const { doc, history, manifest } = readSpcad(bytes);
     expect(doc).toEqual(bus.doc);
     expect(history).toHaveLength(2);
-    expect(manifest).toMatchObject({ format: 'sparrowcad', schema: 1, app: 'test' });
+    expect(manifest).toMatchObject({ format: 'sparrowcad', schema: 2, app: 'test' });
+  });
+
+  it('upgrades schema 1 rectangles to sketch geometry', async () => {
+    const { strToU8, zipSync } = await import('fflate');
+    const v1 = {
+      schema: 1,
+      id: 'd',
+      name: 'Old',
+      units: 'mm',
+      part: {
+        id: 'p',
+        name: 'Old',
+        rollback: null,
+        features: [
+          {
+            id: 's',
+            type: 'sketch',
+            name: 'Sketch 1',
+            plane: 'XY',
+            entities: [{ kind: 'rectangle', id: 'r', x: 0, y: 0, width: 30, height: 10 }],
+          },
+        ],
+      },
+    };
+    const bytes = zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify({ format: 'sparrowcad', schema: 1, app: 'x', savedAt: '' }),
+      ),
+      'document.json': strToU8(JSON.stringify(v1)),
+    });
+    const { doc } = readSpcad(bytes);
+    expect(doc.schema).toBe(2);
+    const f = doc.part.features[0]!;
+    if (f.type !== 'sketch') throw new Error();
+    expect(f.sketch.geometry.filter((g) => g.kind === 'line')).toHaveLength(4);
+    expect(
+      f.sketch.constraints.filter((c) => c.kind === 'length').map((c) => 'value' in c && c.value),
+    ).toEqual([30, 10]);
   });
 
   it('rejects files that are not .spcad', () => {
@@ -146,6 +203,31 @@ describe('rebuild', () => {
     const r = await new Rebuilder(geometry).rebuild(bus.doc);
     // 40x20x10 base plus the part of a 10x10x30 post that sticks out above it.
     expect(r.body!.measure.volume).toBeCloseTo(8000 + 10 * 10 * 20, 2);
+  });
+
+  it('extrudes a sketch with a hole', async () => {
+    const { bus, sketch } = startPart();
+    const s = (bus.doc.part.features[0] as SketchFeature).sketch;
+    const c = addPoint(s, 0, 0);
+    bus.execute({
+      type: 'sketch.set',
+      id: sketch.id,
+      sketch: addCircle(c.sketch, c.ids[0]!, 5).sketch,
+    });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - Math.PI * 25 * 10, 1);
+  });
+
+  it('explains an open sketch', async () => {
+    const { bus, sketch, ex } = startPart();
+    const s = (bus.doc.part.features[0] as SketchFeature).sketch;
+    const line = s.geometry.find((g) => g.kind === 'line')!;
+    bus.execute({ type: 'sketch.set', id: sketch.id, sketch: removeFromSketch(s, [line.id]) });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.status.get(ex.id)).toMatchObject({
+      state: 'error',
+      message: 'Sketch 1 has no closed outline.',
+    });
   });
 
   it('explains a fillet that is too big and keeps the last good body', async () => {
