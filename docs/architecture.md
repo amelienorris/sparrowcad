@@ -1,0 +1,46 @@
+# Architecture
+
+```
+ apps/app (React UI, three.js viewport)          ← same code in browser and desktop
+        │ Commands
+        ▼
+ packages/core  CommandBus ─► SparrowDocument ─► Rebuilder
+                (undo, batches,  (feature history,   (cache by input hash,
+                 history log)     source of truth)    friendly errors)
+        │ GeometryClient (packages/protocol)
+        ▼
+ Transport ── Web Worker ─► packages/geometry-wasm (OCCT as WebAssembly)   today
+           └─ stdio ──────► geometry-service (native C++, same protocol)    next
+```
+
+## Decisions in this foundation
+
+- **Path from E to A** in the plan: the app ships on Open CASCADE compiled to
+  WebAssembly (`occt-wasm`) behind the protocol. The native C++ service in
+  `geometry-service/` speaks the same protocol and takes over op by op on
+  desktop, without changes above the transport.
+- **Shapes stay in the service.** The app holds opaque `ShapeId`s; only meshes,
+  measurements and exported files cross the boundary. A kernel crash never takes
+  down the UI.
+- **Commands.** Every edit is a plain JSON `Command` with an inverse. A batch is
+  one undo step and is all-or-nothing. `CommandBus.preview()` applies a batch to
+  a copy, which is what agent previews will use. Sources (`user`, `agent`,
+  `script`) are recorded so agent edits can be reviewed.
+- **Rebuild.** Features run in order up to the rollback bar. Each output is
+  cached by a key made from its inputs and everything upstream, so undo, redo,
+  suppress and rollback reuse shapes. A failed feature stops the chain, the last
+  good body stays visible, and the error carries a hint and, where possible, a
+  one-click fix.
+- **Files.** `.spcad` is a zip with `manifest.json`, `document.json` and
+  `history.jsonl`. Old schemas migrate on open.
+- **Edges.** Features never store raw edge or face indices. Fillet takes an
+  edge selector (`all` for now); generated names come with the topological
+  naming work.
+
+## What comes next
+
+1. Sketcher with planegcs (lines, arcs, constraints, color states).
+2. Generated names for faces and edges, plus the edit-then-rebuild regression suite.
+3. Port extrude, fuse and fillet into the native service; desktop starts it as a sidecar.
+4. MCP server over the command bus (`get_tree`, `add_feature`, `set_parameter`, `preview_changes`, `apply_changes`, `export`).
+5. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
