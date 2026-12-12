@@ -88,8 +88,13 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
       - name: Build installers
+        env:
+          # linuxdeploy's bundled strip can't read Ubuntu 24.04's .relr.dyn sections,
+          # and runners have no FUSE for the linuxdeploy AppImage itself.
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: >
-          pnpm --filter @sparrowcad/desktop tauri build
+          pnpm --filter @sparrowcad/desktop tauri build --verbose
           --config src-tauri/tauri.native.conf.json --bundles ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:
