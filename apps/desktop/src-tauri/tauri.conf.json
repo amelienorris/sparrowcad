@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SparrowCAD",
+  "version": "0.0.0",
+  "identifier": "org.sparrowcad.app",
+  "build": {
+    "beforeDevCommand": "pnpm --filter @sparrowcad/app dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "pnpm --filter @sparrowcad/app build",
+    "frontendDist": "../../app/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "SparrowCAD",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["spcad"],
+        "name": "SparrowCAD part",
+        "description": "SparrowCAD document",
+        "role": "Editor",
+        "mimeType": "application/vnd.sparrowcad+zip"
+      }
+    ]
+  }
+}
