@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@salusoft89/planegcs": "1.3.0",
     "@sparrowcad/core": "workspace:*",
     "@sparrowcad/geometry-wasm": "workspace:*",
     "@sparrowcad/protocol": "workspace:*",

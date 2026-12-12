@@ -12,8 +12,8 @@ const ICON: Record<Feature['type'], IconName> = {
 export function describeFeature(f: Feature): string {
   switch (f.type) {
     case 'sketch': {
-      const r = f.entities[0];
-      return `Sketch · ${PLANE_NAMES[f.plane]}${r ? ` · ${fmt(r.width)} × ${fmt(r.height)}` : ''}`;
+      const n = f.sketch.geometry.filter((g) => g.kind !== 'point').length;
+      return `Sketch · ${PLANE_NAMES[f.plane]} · ${n === 0 ? 'empty' : `${n} ${n === 1 ? 'curve' : 'curves'}`}`;
     }
     case 'extrude':
       return `Extrude · ${fmt(f.depth)} mm`;
@@ -32,6 +32,8 @@ interface Props {
   onRollback: (position: number | null) => void;
   onSuppress: (id: Id, suppressed: boolean) => void;
   onDelete: (id: Id) => void;
+  /** Double-click: open a sketch for editing. */
+  onEdit: (id: Id) => void;
 }
 
 export function FeatureTree({
@@ -42,6 +44,7 @@ export function FeatureTree({
   onRollback,
   onSuppress,
   onDelete,
+  onEdit,
 }: Props) {
   const bar = part.rollback ?? part.features.length;
   const [dragging, setDragging] = useState(false);
@@ -155,6 +158,7 @@ export function FeatureTree({
                   data-ui-id={`tree.feature:${f.name}`}
                   aria-pressed={on}
                   onClick={() => onSelect(f.id)}
+                  onDoubleClick={() => onEdit(f.id)}
                   style={{
                     flex: 1,
                     minWidth: 0,

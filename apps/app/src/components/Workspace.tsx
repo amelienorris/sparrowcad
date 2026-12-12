@@ -3,13 +3,18 @@ import { GeometryClient } from '@sparrowcad/protocol';
 import {
   extrude as makeExtrude,
   fillet as makeFillet,
-  rectangleSketch,
-  sketchProfile,
+  pointOf,
+  sketch as makeSketch,
   type ExtrudeFeature,
   type Feature,
   type Id,
   type SketchFeature,
+  type SketchSolver,
 } from '@sparrowcad/core';
+import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
+import { getSolver } from '../solver';
+import { SketchEditor } from './SketchEditor';
+import { arcAngles } from './sketchMath';
 import { useDocument } from '../useDocument';
 import { download, pickDocument, safeName, saveDocument } from '../files';
 import { isLearner, type Prefs } from '../prefs';
@@ -37,6 +42,11 @@ export function Workspace({
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
   const [exportOpen, setExportOpen] = useState(false);
+  const [editing, setEditing] = useState<Id | null>(null);
+  const [solver, setSolver] = useState<SketchSolver | null>(null);
+  useEffect(() => {
+    getSolver().then(setSolver, () => setError('The sketch solver could not start.'));
+  }, [setError]);
   const part = doc.part;
   const feature = part.features.find((f) => f.id === selected) ?? null;
   const status = result?.doc === doc ? result.status : undefined;
@@ -53,7 +63,9 @@ export function Workspace({
   const hasBody = !!result?.body;
 
   const add = (f: Feature) => {
-    if (run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) setSelected(f.id);
+    if (!run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) return;
+    setSelected(f.id);
+    if (f.type === 'sketch') setEditing(f.id);
   };
   const tools: { id: string; icon: IconName; label: string; enabled: boolean; act: () => void }[] =
     [
@@ -62,7 +74,7 @@ export function Workspace({
         icon: 'sketch',
         label: 'Sketch',
         enabled: true,
-        act: () => add(rectangleSketch(doc, 'XY')),
+        act: () => add(makeSketch(doc, 'XY')),
       },
       {
         id: 'extrude',
@@ -88,7 +100,7 @@ export function Workspace({
           (f): f is SketchFeature =>
             f.type === 'sketch' && !f.suppressed && (f.id === selected || !used.has(f.id)),
         )
-        .map(sketchProfile),
+        .flatMap(sketchOutlines),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [doc, selected],
   );
@@ -144,7 +156,11 @@ export function Workspace({
   // Drop a selection whose feature was removed, for example by undo.
   useEffect(() => {
     if (selected && !part.features.some((f) => f.id === selected)) setSelected(null);
-  }, [part, selected]);
+    if (editing && !part.features.some((f) => f.id === editing)) setEditing(null);
+  }, [part, selected, editing]);
+  const editingSketch = part.features.find(
+    (f): f is SketchFeature => f.id === editing && f.type === 'sketch',
+  );
 
   const volume = result?.body?.measure.volume;
   const failedCount = status ? [...status.values()].filter((s) => s.state === 'error').length : 0;
@@ -283,6 +299,10 @@ export function Workspace({
           onRollback={(position) => run({ type: 'part.rollback', position })}
           onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
           onDelete={(id) => run({ type: 'feature.remove', id })}
+          onEdit={(id) => {
+            setSelected(id);
+            if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
+          }}
         />
         <main
           style={{
@@ -370,6 +390,21 @@ export function Workspace({
               </p>
             </div>
           )}
+          {editingSketch && solver && (
+            <SketchEditor
+              key={editingSketch.id}
+              feature={editingSketch}
+              solver={solver}
+              onCommit={(sketch, label) =>
+                run({ type: 'sketch.set', id: editingSketch.id, sketch }, label)
+              }
+              onDone={() => {
+                setEditing(null);
+                setFitKey((k) => k + 1);
+              }}
+              onMessage={setError}
+            />
+          )}
           {(error || service === 'failed') && (
             <div
               role="alert"
@@ -412,6 +447,8 @@ export function Workspace({
             run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
           }
           onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
+          editing={editing === feature?.id}
+          onEditSketch={() => feature && setEditing(feature.id)}
         />
       </div>
 
@@ -469,6 +506,35 @@ export function Workspace({
       </footer>
     </>
   );
+}
+
+/** Sketch curves as polylines on their plane, for the 3D view. */
+function sketchOutlines(f: SketchFeature): PolygonProfile[] {
+  const s = f.sketch;
+  const out: PolygonProfile[] = [];
+  const xy = (id: string): Vec2 => {
+    const p = pointOf(s, id)!;
+    return [p.x, p.y];
+  };
+  for (const g of s.geometry) {
+    let points: Vec2[] = [];
+    if (g.kind === 'line') points = [xy(g.a), xy(g.b)];
+    else if (g.kind === 'circle') {
+      const c = xy(g.center);
+      points = Array.from({ length: 65 }, (_, i) => {
+        const t = (i / 64) * 2 * Math.PI;
+        return [c[0] + g.radius * Math.cos(t), c[1] + g.radius * Math.sin(t)] as Vec2;
+      });
+    } else if (g.kind === 'arc') {
+      const { c, r, a0, a1 } = arcAngles(s, g);
+      points = Array.from({ length: 33 }, (_, i) => {
+        const t = a0 + ((a1 - a0) * i) / 32;
+        return [c.x + r * Math.cos(t), c.y + r * Math.sin(t)] as Vec2;
+      });
+    }
+    if (points.length) out.push({ kind: 'polygon', plane: f.plane, points });
+  }
+  return out;
 }
 
 function DocName({
