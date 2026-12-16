@@ -96,9 +96,12 @@ body {
   flex-direction: column;
   background: var(--ground);
   color: var(--ink);
-  transition:
-    background-color 0.45s ease,
-    color 0.45s ease;
+}
+
+/* Theme switches crossfade as one picture (App.tsx, View Transitions API). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.2s;
 }
 
 button,
