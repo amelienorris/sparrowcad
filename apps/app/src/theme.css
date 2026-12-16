@@ -321,3 +321,19 @@ button:disabled {
     display: none;
   }
 }
+
+/* Context bar: a small floating toolbar next to the selection. */
+.context-bar {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(22, 33, 58, 0.12);
+  animation: pop 0.15s ease-out;
+}
+.context-bar .btn {
+  height: 30px;
+  white-space: nowrap;
+}
