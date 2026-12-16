@@ -37,6 +37,9 @@ export function useDocument(geometry: GeometryClient) {
     );
   }, [geometry]);
 
+  // Any change to the document (edit, undo, redo, open) makes an old error stale.
+  useEffect(() => setError(null), [doc]);
+
   useEffect(() => {
     if (service !== 'ready') return;
     rebuilder.rebuild(doc).then(
