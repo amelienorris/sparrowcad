@@ -287,6 +287,18 @@ button:disabled {
   outline-offset: 2px;
 }
 
+/* Feature row actions show on hover, keyboard focus or selection, and stay
+   in the tab order so keyboard users can reach them on any row. */
+.tree-row .row-actions {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.tree-row:hover .row-actions,
+.tree-row:focus-within .row-actions,
+.tree-row.on .row-actions {
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
