@@ -345,7 +345,9 @@ export function Viewport({
       }
     };
     const onDown = (e: PointerEvent) => {
-      down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+      // Presses on the context bar are its own, not the scene's.
+      const onBar = bar.current?.contains(e.target as Node);
+      down = e.button === 0 && !onBar ? { x: e.clientX, y: e.clientY } : null;
     };
     const onUp = (e: PointerEvent) => {
       const p = pickRef.current;
