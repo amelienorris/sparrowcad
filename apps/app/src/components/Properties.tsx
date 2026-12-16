@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
 import type { Feature, FeatureStatus } from '@sparrowcad/core';
 import { Icon } from './Icon';
@@ -6,7 +6,8 @@ import { Icon } from './Icon';
 interface Props {
   feature: Feature | null;
   status: FeatureStatus | undefined;
-  onChange: (params: Record<string, unknown>) => void;
+  /** Returns false when the change was refused. */
+  onChange: (params: Record<string, unknown>) => boolean;
   onRename: (name: string) => void;
   editing: boolean;
   onEditSketch: () => void;
@@ -318,14 +319,24 @@ function NumberField({
   max: number;
   step?: number;
   slider?: boolean;
-  onCommit: (v: number) => void;
+  /** Returns false when the value was refused; the field then shows the last good value. */
+  onCommit: (v: number) => boolean;
 }) {
   const [draft, setDraft] = useState(String(value));
+  // True only after the person moves the slider. Focus alone (or a Tab keyup)
+  // must not commit: the browser snaps the thumb to the step grid, which would
+  // quietly change the value and add an undo step.
+  const sliderMoved = useRef(false);
   useEffect(() => setDraft(String(value)), [value]);
   const commit = (raw: string) => {
     const n = Number(raw);
-    if (Number.isFinite(n) && n !== value) onCommit(n);
-    else setDraft(String(value));
+    if (Number.isFinite(n) && n !== value && onCommit(n)) return;
+    setDraft(String(value));
+  };
+  const commitSlider = (raw: string) => {
+    if (!sliderMoved.current) return;
+    sliderMoved.current = false;
+    commit(raw);
   };
   const id = `field-${label.toLowerCase()}`;
   return (
@@ -372,9 +383,13 @@ function NumberField({
           max={max}
           step={step}
           value={Number(draft) || 0}
-          onChange={(e) => setDraft(e.target.value)}
-          onPointerUp={(e) => commit(e.currentTarget.value)}
-          onKeyUp={(e) => commit(e.currentTarget.value)}
+          onChange={(e) => {
+            sliderMoved.current = true;
+            setDraft(e.target.value);
+          }}
+          onPointerUp={(e) => commitSlider(e.currentTarget.value)}
+          onKeyUp={(e) => commitSlider(e.currentTarget.value)}
+          onBlur={(e) => commitSlider(e.currentTarget.value)}
           style={{ accentColor: 'var(--brand)', width: '100%' }}
         />
       )}

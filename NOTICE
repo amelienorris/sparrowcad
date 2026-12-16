@@ -14,3 +14,5 @@ It includes or depends on third-party software under its own licenses:
   separate WebAssembly module that can be replaced.
 - three.js (MIT), React (MIT), fflate (MIT), Tauri (Apache-2.0 OR MIT),
   nlohmann/json (MIT).
+- Inter and Space Grotesk fonts, through @fontsource/inter and
+  @fontsource/space-grotesk, SIL Open Font License 1.1. Bundled with the app.

@@ -45,7 +45,33 @@ export function Workspace({
   const [selected, setSelected] = useState<Id | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
+  const unsaved = savedDoc !== doc;
+  useEffect(() => {
+    if (!unsaved) return;
+    // The browser shows its own "Leave site?" prompt; the text can't be customized.
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!exportRef.current?.contains(e.target as Node)) setExportOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setExportOpen(false);
+      exportRef.current?.querySelector<HTMLButtonElement>('[data-ui-id="header.export"]')?.focus();
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
   const [editing, setEditing] = useState<Id | null>(null);
   const [solver, setSolver] = useState<SketchSolver | null>(null);
   const [engineName, setEngineName] = useState<Engine | null>(null);
@@ -245,7 +271,7 @@ export function Workspace({
         <DocName
           name={doc.name}
           onRename={(name) => run({ type: 'document.rename', name })}
-          saved={savedDoc === doc}
+          saved={!unsaved}
         />
         <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
           <button
@@ -286,7 +312,7 @@ export function Workspace({
           >
             <Icon name="save" /> Save
           </button>
-          <div style={{ position: 'relative' }}>
+          <div ref={exportRef} style={{ position: 'relative' }}>
             <button
               className="btn cta"
               data-ui-id="header.export"
@@ -506,8 +532,9 @@ export function Workspace({
           feature={feature}
           status={feature ? status?.get(feature.id) : undefined}
           onChange={(params) =>
-            feature &&
-            run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+            feature
+              ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+              : false
           }
           onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
           editing={editing === feature?.id}
