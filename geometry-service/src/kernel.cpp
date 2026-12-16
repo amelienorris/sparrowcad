@@ -1,6 +1,8 @@
 #include "kernel.hpp"
 
 #include <array>
+#include <cmath>
+#include <functional>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +19,8 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -24,6 +28,7 @@
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
@@ -116,14 +121,33 @@ std::string Kernel::keep(TopoDS_Shape shape, Names faces) {
 }
 
 json Kernel::extrude(const json& req) {
-  const json& profile = req["profile"];
-  const std::string plane = profile["plane"];
-  const std::string name = req.value("name", "extrude");
-  const Frame f = frameOf(plane);
+  const Frame f = frameOf(req["profile"]["plane"]);
   const double depth = req["depth"];
   const std::string direction = req["direction"];
   const double dist = direction == "reverse" ? -depth : depth;
   const double shift = direction == "symmetric" ? -depth / 2 : 0;
+  return sweep(req["profile"], req.value("name", "extrude"), shift, [&](const TopoDS_Face& face) {
+    return std::make_unique<BRepPrimAPI_MakePrism>(face, f.n * dist);
+  });
+}
+
+json Kernel::revolve(const json& req) {
+  const Frame f = frameOf(req["profile"]["plane"]);
+  const auto& o = req["axis"]["origin"];
+  const auto& d = req["axis"]["direction"];
+  const gp_Pnt point((f.u * o[0].get<double>() + f.v * o[1].get<double>()).XYZ());
+  const gp_Dir dir(f.u * d[0].get<double>() + f.v * d[1].get<double>());
+  const double angle = req["angle"].get<double>() * M_PI / 180;
+  return sweep(req["profile"], req.value("name", "revolve"), 0, [&](const TopoDS_Face& face) {
+    return std::make_unique<BRepPrimAPI_MakeRevol>(face, gp_Ax1(point, dir), angle);
+  });
+}
+
+json Kernel::sweep(const json& profile, const std::string& name, double shift,
+                   const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>&
+                       make) {
+  const std::string plane = profile["plane"];
+  const Frame f = frameOf(plane);
   auto at = [&](const json& p) {
     const gp_Vec w = f.u * p[0].get<double>() + f.v * p[1].get<double>() + f.n * shift;
     return gp_Pnt(w.XYZ());
@@ -212,16 +236,18 @@ json Kernel::extrude(const json& req) {
   for (const auto& t : tagged)
     if (t.loop == 0 && (cap == "profile" || t.tag < cap)) cap = t.tag;
 
-  BRepPrimAPI_MakePrism prism(face, f.n * dist);
-  if (!prism.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "extrude failed");
-  const TopoDS_Shape solid = prism.Shape();
-  const TopoDS_Shape first = prism.FirstShape();
-  const TopoDS_Shape last = prism.LastShape();
+  const auto mk = make(face);
+  mk->Build();
+  if (!mk->IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "sweep failed");
+  auto& op = *mk;
+  const TopoDS_Shape solid = op.Shape();
+  const TopoDS_Shape first = op.FirstShape();
+  const TopoDS_Shape last = op.LastShape();
   Names names = carryNames(
-      prism, solid, {},
+      op, solid, {},
       [&](const TopTools_IndexedMapOfShape& faces, std::vector<std::optional<std::string>>& out) {
         for (int i = 1; i <= faceEdges.Extent(); ++i)
-          for (const auto& g : prism.Generated(faceEdges(i))) {
+          for (const auto& g : op.Generated(faceEdges(i))) {
             const int pos = faces.FindIndex(g);
             if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + "/side:" + edgeTag[i - 1];
           }
@@ -231,6 +257,21 @@ json Kernel::extrude(const json& req) {
           for (int c = 1; c <= capFaces.Extent(); ++c) {
             const int pos = faces.FindIndex(capFaces(c));
             if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + label + cap;
+          }
+        }
+        // OCCT 7.6 loses the history of faces a full revolve makes from
+        // curves square to the axis. Such a face still holds the middle of
+        // the curve that made it, so name it from that.
+        for (int p = 1; p <= faces.Extent(); ++p) {
+          if (out[p - 1]) continue;
+          for (int i = 1; i <= faceEdges.Extent(); ++i) {
+            BRepAdaptor_Curve c(TopoDS::Edge(faceEdges(i)));
+            const gp_Pnt mid = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+            BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(mid).Vertex(), faces(p));
+            if (d.IsDone() && d.Value() < 1e-6) {
+              out[p - 1] = name + "/side:" + edgeTag[i - 1];
+              break;
+            }
           }
         }
       },

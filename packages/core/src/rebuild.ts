@@ -1,16 +1,23 @@
 import {
   GeometryServiceError,
+  type Axis2,
+  type Profile,
+  type Vec2,
   type GeometryClient,
   type MeasureResult,
   type MeshData,
   type ShapeId,
 } from '@sparrowcad/protocol';
 import { sketchRegions } from './sketch/profile.js';
+import { pointOf } from './sketch/model.js';
 import {
   activeFeatures,
   type CutFeature,
   type ExtrudeFeature,
   type Feature,
+  type RevolveAxis,
+  type RevolveFeature,
+  type SketchFeature,
   type Id,
   type SparrowDocument,
   usesEdges,
@@ -155,7 +162,8 @@ export class Rebuilder {
     switch (f.type) {
       case 'sketch':
         return body;
-      case 'extrude': {
+      case 'extrude':
+      case 'revolve': {
         let out = body;
         for (const { key, solid } of await this.tools(doc, f, status)) {
           if (!out) {
@@ -220,16 +228,13 @@ export class Rebuilder {
   /** Extrudes each closed region of a feature's sketch, named after the feature. */
   private async tools(
     doc: SparrowDocument,
-    f: ExtrudeFeature | CutFeature,
+    f: ExtrudeFeature | RevolveFeature | CutFeature,
     status: Map<Id, FeatureStatus>,
   ): Promise<{ key: string; solid: ShapeId }[]> {
     const sketch = doc.part.features.find((s) => s.id === f.sketch);
     const st = sketch && status.get(sketch.id);
     if (!sketch || sketch.type !== 'sketch')
-      throw new FriendlyError(
-        'Its sketch is missing.',
-        `Pick a sketch to ${f.type === 'cut' ? 'cut' : 'extrude'}.`,
-      );
+      throw new FriendlyError('Its sketch is missing.', `Pick a sketch to ${f.type}.`);
     if (!st || st.state !== 'ok')
       throw new FriendlyError(
         `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
@@ -241,8 +246,31 @@ export class Rebuilder {
         `${sketch.name} has no closed outline.`,
         'Join the ends so the outline closes.',
       );
+    const axis = f.type === 'revolve' ? revolveAxis(sketch, f.axis) : null;
+    if (axis) {
+      for (const profile of regions)
+        if (crossesAxis(profile, axis))
+          throw new FriendlyError(
+            'The outline crosses the axis.',
+            'Keep the outline on one side of the axis.',
+          );
+    }
     const out: { key: string; solid: ShapeId }[] = [];
     for (const profile of regions) {
+      if (f.type === 'revolve') {
+        const key = `revolve:${JSON.stringify([f.id, profile, axis, f.angle])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'revolve',
+            profile,
+            axis: axis!,
+            angle: f.angle,
+            name: f.id,
+          }),
+        );
+        out.push({ key, solid });
+        continue;
+      }
       const key = `extrude:${JSON.stringify([f.id, profile, f.depth, f.direction])}`;
       const solid = await this.cached(key, () =>
         this.geometry.request({
@@ -376,6 +404,12 @@ export class Rebuilder {
           message: 'This shape could not be extruded.',
           hint: 'Check that the sketch is a closed outline.',
         };
+      if (f.type === 'revolve')
+        return {
+          state: 'error',
+          message: 'This shape could not be revolved.',
+          hint: 'Keep the outline off the axis, or try a smaller angle.',
+        };
       if (f.type === 'cut')
         return {
           state: 'error',
@@ -405,4 +439,40 @@ export function suggestFillet(m: MeasureResult): number {
   const dims = [0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!);
   const thinnest = Math.min(...dims);
   return Math.max(0.1, Math.floor(thinnest * 0.45 * 10) / 10);
+}
+
+/** The axis a revolve turns round, in sketch coordinates. */
+function revolveAxis(sketch: SketchFeature, axis: RevolveAxis): Axis2 {
+  if (axis.kind === 'horizontal') return { origin: [0, 0], direction: [1, 0] };
+  if (axis.kind === 'vertical') return { origin: [0, 0], direction: [0, 1] };
+  const line = sketch.sketch.geometry.find((g) => g.id === axis.line);
+  const a = line?.kind === 'line' ? pointOf(sketch.sketch, line.a) : undefined;
+  const b = line?.kind === 'line' ? pointOf(sketch.sketch, line.b) : undefined;
+  if (!a || !b) throw new FriendlyError('The axis line is gone.', 'Pick another axis.');
+  if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-9)
+    throw new FriendlyError('The axis line has no length.', 'Pick another axis.');
+  return { origin: [a.x, a.y], direction: [b.x - a.x, b.y - a.y] };
+}
+
+/** True when a profile has points on both sides of the axis. */
+function crossesAxis(profile: Profile, axis: Axis2): boolean {
+  const [ox, oy] = axis.origin;
+  const len = Math.hypot(axis.direction[0], axis.direction[1]);
+  const [dx, dy] = [axis.direction[0] / len, axis.direction[1] / len];
+  const side = (p: Vec2) => dx * (p[1] - oy) - dy * (p[0] - ox);
+  const pts: number[] = [];
+  const loops = profile.kind === 'polygon' ? [] : [profile.outer, ...profile.holes];
+  if (profile.kind === 'polygon') pts.push(...profile.points.map(side));
+  for (const loop of loops) {
+    if (loop.kind === 'circle') {
+      const d = side(loop.center);
+      pts.push(d - loop.radius, d + loop.radius);
+    } else
+      for (const s of loop.segments) {
+        pts.push(side(s.from), side(s.to));
+        if (s.kind === 'arc') pts.push(side(s.mid));
+      }
+  }
+  const tol = 1e-6;
+  return pts.some((d) => d > tol) && pts.some((d) => d < -tol);
 }

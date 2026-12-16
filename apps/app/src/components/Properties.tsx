@@ -20,6 +20,8 @@ interface Props {
   picking: number | null;
   onPickEdges: (on: boolean) => void;
   onCancelPick: () => void;
+  /** Lines a revolve can turn round, from its sketch. */
+  axisLines: { id: string; label: string }[];
 }
 
 export function Properties({
@@ -34,6 +36,7 @@ export function Properties({
   picking,
   onPickEdges,
   onCancelPick,
+  axisLines,
 }: Props) {
   return (
     <aside
@@ -73,6 +76,7 @@ export function Properties({
                 {
                   sketch: 'Sketch',
                   extrude: 'Extrude',
+                  revolve: 'Revolve',
                   cut: 'Cut',
                   fillet: 'Fillet',
                   chamfer: 'Chamfer',
@@ -161,6 +165,39 @@ export function Properties({
                     ['reverse', 'Reversed'],
                   ]}
                   onChange={(direction) => onChange({ direction })}
+                />
+              </>
+            )}
+            {feature.type === 'revolve' && (
+              <>
+                <NumberField
+                  label="Angle"
+                  unit="°"
+                  value={feature.angle}
+                  min={1}
+                  max={360}
+                  step={1}
+                  slider
+                  onPreview={(angle) => onPreview(angle === null ? null : { angle })}
+                  onCommit={(angle) => onChange({ angle })}
+                />
+                <Select
+                  label="Axis"
+                  value={
+                    feature.axis.kind === 'line' ? `line:${feature.axis.line}` : feature.axis.kind
+                  }
+                  options={[
+                    ['vertical', 'Vertical axis'],
+                    ['horizontal', 'Horizontal axis'],
+                    ...axisLines.map((l): [string, string] => [`line:${l.id}`, l.label]),
+                  ]}
+                  onChange={(v) =>
+                    onChange({
+                      axis: v.startsWith('line:')
+                        ? { kind: 'line', line: v.slice(5) }
+                        : { kind: v },
+                    })
+                  }
                 />
               </>
             )}

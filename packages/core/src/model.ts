@@ -1,5 +1,5 @@
 import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
-import type { Sketch } from './sketch/model.js';
+import type { Sketch, SketchId } from './sketch/model.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -66,6 +66,22 @@ export interface FilletFeature extends FeatureBase {
   edges: EdgeSelector;
 }
 
+/**
+ * The line a revolve turns round: the sketch's own horizontal or vertical
+ * axis through its origin, or a line drawn in the sketch (usually construction).
+ */
+export type RevolveAxis =
+  { kind: 'horizontal' } | { kind: 'vertical' } | { kind: 'line'; line: SketchId };
+
+/** Adds material by turning the sketch's profile round an axis. */
+export interface RevolveFeature extends FeatureBase {
+  type: 'revolve';
+  sketch: Id;
+  axis: RevolveAxis;
+  /** Degrees, more than 0 and at most 360. */
+  angle: number;
+}
+
 /** Bevels edges by an equal setback on both faces. */
 export interface ChamferFeature extends FeatureBase {
   type: 'chamfer';
@@ -74,7 +90,8 @@ export interface ChamferFeature extends FeatureBase {
   edges: EdgeSelector;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | CutFeature | FilletFeature | ChamferFeature;
+export type Feature =
+  SketchFeature | ExtrudeFeature | RevolveFeature | CutFeature | FilletFeature | ChamferFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -82,11 +99,13 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
   ? { plane?: PlaneId }
   : T extends 'extrude' | 'cut'
     ? { depth?: number; direction?: ExtrudeDirection }
-    : T extends 'fillet'
-      ? { radius?: number; edges?: EdgeSelector }
-      : T extends 'chamfer'
-        ? { distance?: number; edges?: EdgeSelector }
-        : never;
+    : T extends 'revolve'
+      ? { axis?: RevolveAxis; angle?: number }
+      : T extends 'fillet'
+        ? { radius?: number; edges?: EdgeSelector }
+        : T extends 'chamfer'
+          ? { distance?: number; edges?: EdgeSelector }
+          : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -103,8 +122,8 @@ export function createDocument(name = 'Part 1'): SparrowDocument {
 }
 
 /** Features that build from a sketch. */
-export function usesSketch(f: Feature): f is ExtrudeFeature | CutFeature {
-  return f.type === 'extrude' || f.type === 'cut';
+export function usesSketch(f: Feature): f is ExtrudeFeature | RevolveFeature | CutFeature {
+  return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut';
 }
 
 /** Features that work on picked edges of the body. */
@@ -126,6 +145,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
   const base = {
     sketch: 'Sketch',
     extrude: 'Extrude',
+    revolve: 'Revolve',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

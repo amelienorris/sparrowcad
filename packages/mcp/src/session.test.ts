@@ -159,6 +159,26 @@ describe('AgentSession', () => {
     expect(tree.body!.volume).toBeLessThan(8000);
   });
 
+  it('revolves a sketch into a ring', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      plane: 'front',
+      shapes: [{ kind: 'rectangle', width: 10, height: 5, center: [15, 2.5] }],
+    });
+    await s.addFeature({ type: 'revolve', sketch: 'Sketch 1' });
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.features[1]).toMatchObject({
+      name: 'Revolve 1',
+      params: { angle: 360, axis: 'vertical' },
+    });
+    expect(tree.body!.volume).toBeCloseTo(Math.PI * 300 * 5, 0);
+    await s.setParameter('Revolve 1', 'angle', 180);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo((Math.PI * 300 * 5) / 2, 0);
+    await expect(s.setParameter('Revolve 1', 'axis', 'diagonal')).rejects.toThrow(/horizontal/);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

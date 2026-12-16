@@ -4,6 +4,7 @@ import {
   type ChamferFeature,
   type CutFeature,
   type ExtrudeFeature,
+  type RevolveFeature,
   type FilletFeature,
   type SketchFeature,
   type SparrowDocument,
@@ -77,5 +78,18 @@ export function chamfer(doc: SparrowDocument, distance = 1): ChamferFeature {
     name: nextName(doc, 'chamfer'),
     distance,
     edges: { kind: 'all' },
+  };
+}
+
+/** A full turn round the sketch's first construction line, or its vertical axis. */
+export function revolve(doc: SparrowDocument, sketch: SketchFeature, angle = 360): RevolveFeature {
+  const line = sketch.sketch.geometry.find((g) => g.kind === 'line' && g.construction);
+  return {
+    id: newId(),
+    type: 'revolve',
+    name: nextName(doc, 'revolve'),
+    sketch: sketch.id,
+    axis: line ? { kind: 'line', line: line.id } : { kind: 'vertical' },
+    angle,
   };
 }

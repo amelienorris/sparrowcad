@@ -97,6 +97,51 @@ if (bin && modeling) {
       },
     ];
 
+    const knob = {
+      op: 'revolve',
+      name: 'v1',
+      angle: 270,
+      axis: { origin: [0, 0], direction: [0, 1] },
+      profile: {
+        kind: 'region',
+        plane: 'XZ',
+        outer: {
+          kind: 'segments',
+          segments: [
+            { kind: 'line', from: [2, 0], to: [6, 0], tag: 'b' },
+            { kind: 'arc', from: [6, 0], mid: [8, 3], to: [6, 6], tag: 'a' },
+            { kind: 'line', from: [6, 6], to: [2, 6], tag: 't' },
+            { kind: 'line', from: [2, 6], to: [2, 0], tag: 'l' },
+          ],
+        },
+        holes: [],
+      },
+    } as const;
+
+    it('names a revolve the same way', async () => {
+      const wasm = (await createNodeGeometryClient()).client;
+      const native = await start();
+      try {
+        const [a, b] = await Promise.all(
+          [wasm, native].map(async (c) => {
+            const { shape } = await c.request(knob);
+            const mesh = await c.request({ op: 'tessellate', shape });
+            const m = await c.request({ op: 'measure', shape });
+            return {
+              faces: [...mesh.faceNames].sort(),
+              edges: [...mesh.edgeNames].sort(),
+              v: m.volume,
+            };
+          }),
+        );
+        expect(b!.faces).toEqual(a!.faces);
+        expect(b!.edges).toEqual(a!.edges);
+        expect(b!.v).toBeCloseTo(a!.v, 3);
+      } finally {
+        native.close();
+      }
+    });
+
     async function run(client: GeometryClient) {
       const a = await client.request(steps[0] as Extract<GeometryRequest, { op: 'extrude' }>);
       const b = await client.request(steps[1] as Extract<GeometryRequest, { op: 'extrude' }>);

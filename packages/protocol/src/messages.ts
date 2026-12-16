@@ -58,12 +58,23 @@ export type Profile = PolygonProfile | RegionProfile;
 
 export type ExtrudeDirection = 'one' | 'symmetric' | 'reverse';
 
+/** A line in a sketch plane, in plane (u, v) coordinates. */
+export interface Axis2 {
+  origin: Vec2;
+  direction: Vec2;
+}
+
 export type ExportFormat = 'step' | 'stl';
 
 /** All requests, keyed by op. Add new ops here and in RequestResultMap. */
 export type GeometryRequest =
   | { op: 'hello'; clientVersion: number }
   | { op: 'extrude'; profile: Profile; depth: number; direction: ExtrudeDirection; name?: string }
+  /**
+   * Sweeps a profile round an axis in its plane by `angle` degrees (0 < angle
+   * <= 360), counterclockwise looking down the axis direction.
+   */
+  | { op: 'revolve'; profile: Profile; axis: Axis2; angle: number; name?: string }
   | { op: 'fuse'; shapes: ShapeId[] }
   /** Removes every tool from the shape. Faces the tools leave behind keep the tools' names. */
   | { op: 'cut'; shape: ShapeId; tools: ShapeId[] }
@@ -128,6 +139,7 @@ export interface ExportResult {
 export interface RequestResultMap {
   hello: HelloResult;
   extrude: ShapeResult;
+  revolve: ShapeResult;
   fuse: ShapeResult;
   cut: ShapeResult;
   fillet: ShapeResult;

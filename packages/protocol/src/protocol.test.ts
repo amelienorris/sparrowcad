@@ -126,6 +126,29 @@ describe('validateRequest', () => {
     ).toMatch(/chamfer.edges.names/);
   });
 
+  it('checks revolve requests', () => {
+    const ok = {
+      op: 'revolve',
+      profile: {
+        kind: 'polygon',
+        plane: 'XZ',
+        points: [
+          [1, 0],
+          [2, 0],
+          [2, 1],
+        ],
+      },
+      axis: { origin: [0, 0], direction: [0, 1] },
+      angle: 90,
+    };
+    expect(validateRequest(ok)).toBeNull();
+    expect(validateRequest({ ...ok, angle: 361 })).toMatch(/at most 360/);
+    expect(validateRequest({ ...ok, axis: { origin: [0, 0], direction: [0, 0] } })).toMatch(
+      /must not be zero/,
+    );
+    expect(validateRequest({ ...ok, profile: {} })).toMatch(/revolve.profile/);
+  });
+
   it('checks cut requests', () => {
     expect(validateRequest({ op: 'cut', shape: 's1', tools: ['s2'] })).toBeNull();
     expect(validateRequest({ op: 'cut', shape: 's1', tools: [] })).toMatch(/at least 1/);

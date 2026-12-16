@@ -13,6 +13,9 @@ import {
   readSpcad,
   sketch as emptySketchFeature,
   rectangleSketch,
+  revolve,
+  addLine,
+  addRectangle,
   removeFromSketch,
   addCircle,
   addPoint,
@@ -334,6 +337,68 @@ describe('rebuild', () => {
     });
     bus.execute({ type: 'feature.update', id: c.id, params: { distance: 4.5 } });
     expect((await new Rebuilder(geometry).rebuild(bus.doc)).failed).toBeNull();
+  });
+
+  /** A 10 x 5 rectangle on Front, x0 mm right of the origin, plus a vertical construction line. */
+  function ringSketch(bus: CommandBus, x0 = 10) {
+    const f = emptySketchFeature(bus.doc, 'XZ');
+    const s = addRectangle(f.sketch, x0, 0, x0 + 10, 5).sketch;
+    const a = addPoint(s, 0, -5);
+    const b = addPoint(a.sketch, 0, 10);
+    const l = addLine(b.sketch, a.ids[0]!, b.ids[0]!);
+    const sketch = {
+      ...l.sketch,
+      geometry: l.sketch.geometry.map((g) =>
+        g.id === l.ids[0] ? { ...g, construction: true } : g,
+      ),
+    };
+    return { feature: { ...f, sketch }, line: l.ids[0]! };
+  }
+
+  it('revolves a sketch round its construction line', async () => {
+    const bus = new CommandBus(createDocument());
+    const { feature, line } = ringSketch(bus);
+    bus.execute({ type: 'feature.add', feature });
+    const r1 = revolve(bus.doc, feature);
+    expect(r1.axis).toEqual({ kind: 'line', line });
+    bus.execute({ type: 'feature.add', feature: r1 });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.failed).toBeNull();
+    expect(r.body!.measure.volume).toBeCloseTo(Math.PI * 300 * 5, 0);
+    bus.execute({ type: 'feature.update', id: r1.id, params: { angle: 90 } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.body!.measure.volume).toBeCloseTo((Math.PI * 300 * 5) / 4, 0);
+    // The sketch's own vertical axis is the same line here.
+    bus.execute({ type: 'feature.update', id: r1.id, params: { axis: { kind: 'vertical' } } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.body!.measure.volume).toBeCloseTo((Math.PI * 300 * 5) / 4, 0);
+    bus.undo();
+    bus.undo();
+    expect(bus.doc.part.features[1]).toMatchObject({ angle: 360, axis: { kind: 'line' } });
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: r1.id, params: { angle: 400 } }),
+    ).toThrow('Angle must be more than 0° and at most 360°.');
+    expect(() =>
+      bus.execute({
+        type: 'feature.update',
+        id: r1.id,
+        params: { axis: { kind: 'line', line: 'nope' } },
+      }),
+    ).toThrow('Pick a line in Sketch 1 as the axis.');
+  });
+
+  it('explains an outline that crosses the axis', async () => {
+    const bus = new CommandBus(createDocument());
+    const { feature } = ringSketch(bus, -5);
+    bus.execute({ type: 'feature.add', feature });
+    const r1 = revolve(bus.doc, feature);
+    bus.execute({ type: 'feature.add', feature: r1 });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.status.get(r1.id)).toMatchObject({
+      state: 'error',
+      message: 'The outline crosses the axis.',
+    });
   });
 
   it('explains an open sketch', async () => {

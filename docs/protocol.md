@@ -10,6 +10,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | ------------ | ------------------------------------------ | --------------------------------------------- |
 | `hello`      | `clientVersion`                            | `protocolVersion`, `service`, `kernel`, `ops` |
 | `extrude`    | `profile` on a plane, `depth`, `direction` | `shape`                                       |
+| `revolve`    | `profile`, `axis` in the plane, `angle` °  | `shape`                                       |
 | `fuse`       | `shapes` (2 or more)                       | `shape`                                       |
 | `cut`        | `shape`, `tools` (1 or more)               | `shape`                                       |
 | `fillet`     | `shape`, `radius`, `edges` selector        | `shape`                                       |
@@ -31,7 +32,9 @@ Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
   `{from, to}` and three-point arcs `{from, mid, to}`, joined end to start) or a
   full `circle {center, radius}`.
 
-Both are additive in version 1. To remove material, extrude the profile as a
+Both are additive in version 1. `revolve` takes the same profiles and turns them
+round `axis` (`origin` and `direction` in plane coordinates) by `angle` degrees;
+a full turn has no start or end caps. To remove material, extrude the profile as a
 tool and pass it to `cut`.
 
 ## Generated names
