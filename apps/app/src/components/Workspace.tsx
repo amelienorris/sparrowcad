@@ -45,6 +45,14 @@ export function Workspace({
   const [selected, setSelected] = useState<Id | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
+  const unsaved = savedDoc !== doc;
+  useEffect(() => {
+    if (!unsaved) return;
+    // The browser shows its own "Leave site?" prompt; the text can't be customized.
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -263,7 +271,7 @@ export function Workspace({
         <DocName
           name={doc.name}
           onRename={(name) => run({ type: 'document.rename', name })}
-          saved={savedDoc === doc}
+          saved={!unsaved}
         />
         <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
           <button
