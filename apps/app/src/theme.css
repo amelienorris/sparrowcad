@@ -34,6 +34,8 @@
   --redtint: #fdf0ee;
   --redtext: #8f1c14;
   --red: #c2261c;
+  /* Disabled text: about 3:1 on surface and soft, readable but clearly off. */
+  --disabled: #808b89;
   --model: #c9d3d1;
   --model-edge: #46524f;
   color-scheme: light;
@@ -63,6 +65,7 @@
   --redtint: #3a1f1d;
   --redtext: #f3a49c;
   --red: #f0645a;
+  --disabled: #75868f;
   --model: #5d6d7a;
   --model-edge: #8fa3ae;
   color-scheme: dark;
@@ -112,7 +115,7 @@ button:active:not(:disabled) {
 }
 button:disabled {
   cursor: default;
-  opacity: 0.45;
+  color: var(--disabled);
 }
 :focus-visible {
   outline: 2px solid var(--sel);
@@ -146,6 +149,10 @@ button:disabled {
   background: var(--brand);
   color: var(--on-brand);
   font-weight: 600;
+}
+.btn.cta:disabled {
+  background: var(--soft);
+  color: var(--disabled);
 }
 .btn.cta:hover:not(:disabled) {
   background: var(--brand-hover);
