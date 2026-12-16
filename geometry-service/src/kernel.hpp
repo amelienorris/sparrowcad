@@ -25,6 +25,7 @@ class Kernel {
   nlohmann::json fuse(const nlohmann::json& req);
   nlohmann::json cut(const nlohmann::json& req);
   nlohmann::json fillet(const nlohmann::json& req);
+  nlohmann::json chamfer(const nlohmann::json& req);
   nlohmann::json tessellate(const nlohmann::json& req);
   nlohmann::json measure(const nlohmann::json& req);
   nlohmann::json exportShape(const nlohmann::json& req);
@@ -36,6 +37,7 @@ class Kernel {
     TopoDS_Shape shape;
     Names faces;
   };
+  nlohmann::json edgeOp(const nlohmann::json& req);
   const Kept& get(const nlohmann::json& id) const;
   std::string keep(TopoDS_Shape shape, Names faces);
 

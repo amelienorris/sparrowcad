@@ -5,6 +5,7 @@ const PATHS = {
   extrude: 'M4 14l8 4 8-4M12 18V6M8 10l4-4 4 4',
   cut: 'M4 14l8-4 8 4-8 4zM12 3v9M9 9l3 3 3-3',
   fillet: 'M5 19V11a6 6 0 0 1 6-6h8',
+  chamfer: 'M5 19v-8l6-6h8',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',

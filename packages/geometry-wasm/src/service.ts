@@ -25,6 +25,7 @@ const OPS: GeometryOp[] = [
   'fuse',
   'cut',
   'fillet',
+  'chamfer',
   'tessellate',
   'measure',
   'export',
@@ -112,7 +113,9 @@ export class OcctGeometryService {
       case 'cut':
         return { shape: this.cut(req) };
       case 'fillet':
-        return { shape: this.fillet(req) };
+        return { shape: this.edgeOp(req) };
+      case 'chamfer':
+        return { shape: this.edgeOp(req) };
       case 'tessellate':
         return this.tessellate(req.shape, req.tolerance ?? 0.05);
       case 'measure': {
@@ -279,12 +282,13 @@ export class OcctGeometryService {
     }
   }
 
-  private fillet(req: Extract<GeometryRequest, { op: 'fillet' }>): ShapeId {
+  /** Fillet or chamfer: both replace edges with new faces named after them. */
+  private edgeOp(req: Extract<GeometryRequest, { op: 'fillet' | 'chamfer' }>): ShapeId {
     const src = this.get(req.shape);
     const srcNames = this.names(req.shape);
     if (this.k.subShapeCount(src, 'solid') === 0)
-      throw new ServiceError('BAD_REQUEST', 'fillet needs a solid');
-    const name = req.name ?? 'fillet';
+      throw new ServiceError('BAD_REQUEST', `${req.op} needs a solid`);
+    const name = req.name ?? req.op;
     const all = edgeNames(this.k, src, srcNames);
     const edges = this.k.getSubShapes(src, 'edge');
     try {
@@ -295,13 +299,13 @@ export class OcctGeometryService {
           throw new ServiceError('NOT_FOUND', `missing edges: ${missing.join(', ')}`);
         picked = positions;
       }
-      const ev = this.k.filletWithHistory(
-        src,
-        picked.map((i) => edges[i]!),
-        req.radius,
-        this.k.subShapeHashes(src, 'face', HASH_BOUND),
-        HASH_BOUND,
-      );
+      const hashes = this.k.subShapeHashes(src, 'face', HASH_BOUND);
+      const chosen = picked.map((i) => edges[i]!);
+      const ev =
+        req.op === 'fillet'
+          ? this.k.filletWithHistory(src, chosen, req.radius, hashes, HASH_BOUND)
+          : this.k.chamferWithHistory(src, chosen, req.distance, hashes, HASH_BOUND);
+      const made = req.op === 'fillet' ? 'round' : 'bevel';
       const names = carryNames(
         this.k,
         ev,
@@ -309,7 +313,7 @@ export class OcctGeometryService {
         (out) => {
           for (const g of historyGroups(ev.edgeGeneratedIndexed)) {
             const edge = all[g.sub] ?? 'edge';
-            for (const pos of g.faces) out[pos] ??= `${name}/round:${edge.replaceAll('|', '&')}`;
+            for (const pos of g.faces) out[pos] ??= `${name}/${made}:${edge.replaceAll('|', '&')}`;
           }
         },
         `${name}/corner`,

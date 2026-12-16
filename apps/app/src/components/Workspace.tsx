@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
+  chamfer as makeChamfer,
   cut as makeCut,
   extrude as makeExtrude,
   fillet as makeFillet,
@@ -10,6 +11,7 @@ import {
   type Id,
   type SketchFeature,
   type SketchSolver,
+  usesEdges,
   usesSketch,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
@@ -79,7 +81,7 @@ export function Workspace({
   useEffect(() => {
     void engine.then(setEngineName);
   }, [engine]);
-  /** Edge picking for a fillet: shows the body it starts from. */
+  /** Edge picking for a fillet or chamfer: shows the body it starts from. */
   const [picking, setPicking] = useState<{
     id: Id;
     picked: Set<string>;
@@ -135,6 +137,13 @@ export function Workspace({
         label: 'Fillet',
         enabled: hasBody,
         act: () => add(makeFillet(doc)),
+      },
+      {
+        id: 'chamfer',
+        icon: 'chamfer',
+        label: 'Chamfer',
+        enabled: hasBody,
+        act: () => add(makeChamfer(doc)),
       },
     ];
 
@@ -200,7 +209,7 @@ export function Workspace({
   }, [bus]);
 
   const startPicking = async (f: Feature) => {
-    if (f.type !== 'fillet') return;
+    if (!usesEdges(f)) return;
     const before = result?.before.get(f.id);
     if (!before) {
       setError('There is no solid to pick edges on yet.');

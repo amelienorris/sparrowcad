@@ -13,6 +13,7 @@ import {
   type Feature,
   type Id,
   type SparrowDocument,
+  usesEdges,
 } from './model.js';
 
 export type FeatureStatus =
@@ -198,6 +199,21 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'chamfer': {
+        if (!body)
+          throw new FriendlyError('There is no solid to bevel yet.', 'Add an extrude above it.');
+        const key = `chamfer:${body.key}|${JSON.stringify([f.id, f.distance, f.edges])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'chamfer',
+            shape: body.shape,
+            distance: f.distance,
+            edges: f.edges,
+            name: f.id,
+          }),
+        );
+        return { shape, key };
+      }
     }
   }
 
@@ -301,7 +317,7 @@ export class Rebuilder {
     if (
       e instanceof GeometryServiceError &&
       e.code === 'NOT_FOUND' &&
-      f.type === 'fillet' &&
+      usesEdges(f) &&
       f.edges.kind === 'names' &&
       e.message.startsWith('missing edges: ')
     ) {
@@ -334,6 +350,24 @@ export class Rebuilder {
           message: 'The radius is too large for these edges.',
           hint: `Try ${safe} mm or less.`,
           fix: { label: `Use ${safe} mm`, params: { radius: safe } },
+        };
+      }
+      if (f.type === 'chamfer' && body) {
+        const m = await this.geometry
+          .request({ op: 'measure', shape: body.shape })
+          .catch(() => null);
+        const safe = m ? suggestFillet(m) : undefined;
+        if (safe === undefined || safe >= f.distance)
+          return {
+            state: 'error',
+            message: 'These edges could not be beveled.',
+            hint: 'Try a smaller distance.',
+          };
+        return {
+          state: 'error',
+          message: 'The distance is too large for these edges.',
+          hint: `Try ${safe} mm or less.`,
+          fix: { label: `Use ${safe} mm`, params: { distance: safe } },
         };
       }
       if (f.type === 'extrude')

@@ -68,6 +68,8 @@ export type GeometryRequest =
   /** Removes every tool from the shape. Faces the tools leave behind keep the tools' names. */
   | { op: 'cut'; shape: ShapeId; tools: ShapeId[] }
   | { op: 'fillet'; shape: ShapeId; radius: number; edges: EdgeSelector; name?: string }
+  /** Bevels edges by an equal setback on both faces. */
+  | { op: 'chamfer'; shape: ShapeId; distance: number; edges: EdgeSelector; name?: string }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -129,6 +131,7 @@ export interface RequestResultMap {
   fuse: ShapeResult;
   cut: ShapeResult;
   fillet: ShapeResult;
+  chamfer: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;
   export: ExportResult;

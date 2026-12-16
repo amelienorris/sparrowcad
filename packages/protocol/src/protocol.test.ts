@@ -109,6 +109,23 @@ describe('validateRequest', () => {
     expect(validateRequest(null)).toMatch(/object/);
   });
 
+  it('checks chamfer requests', () => {
+    expect(
+      validateRequest({ op: 'chamfer', shape: 's1', distance: 1, edges: { kind: 'all' } }),
+    ).toBeNull();
+    expect(
+      validateRequest({ op: 'chamfer', shape: 's1', distance: 0, edges: { kind: 'all' } }),
+    ).toMatch(/chamfer.distance must be a positive/);
+    expect(
+      validateRequest({
+        op: 'chamfer',
+        shape: 's1',
+        distance: 1,
+        edges: { kind: 'names', names: [] },
+      }),
+    ).toMatch(/chamfer.edges.names/);
+  });
+
   it('checks cut requests', () => {
     expect(validateRequest({ op: 'cut', shape: 's1', tools: ['s2'] })).toBeNull();
     expect(validateRequest({ op: 'cut', shape: 's1', tools: [] })).toMatch(/at least 1/);

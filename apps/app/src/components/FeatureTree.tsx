@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PLANE_NAMES } from '@sparrowcad/protocol';
+import { PLANE_NAMES, type EdgeSelector } from '@sparrowcad/protocol';
 import type { Feature, FeatureStatus, Id, Part } from '@sparrowcad/core';
 import { Icon, type IconName } from './Icon';
 
@@ -8,6 +8,7 @@ const ICON: Record<Feature['type'], IconName> = {
   extrude: 'extrude',
   cut: 'cut',
   fillet: 'fillet',
+  chamfer: 'chamfer',
 };
 
 export function describeFeature(f: Feature): string {
@@ -21,13 +22,14 @@ export function describeFeature(f: Feature): string {
     case 'cut':
       return `Cut · ${fmt(f.depth)} mm`;
     case 'fillet':
-      return `Fillet · R${fmt(f.radius)} · ${
-        f.edges.kind === 'all'
-          ? 'all edges'
-          : `${f.edges.names.length} edge${f.edges.names.length === 1 ? '' : 's'}`
-      }`;
+      return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
+    case 'chamfer':
+      return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }
 }
+
+const edgeCount = (e: EdgeSelector) =>
+  e.kind === 'all' ? 'all edges' : `${e.names.length} edge${e.names.length === 1 ? '' : 's'}`;
 
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
 

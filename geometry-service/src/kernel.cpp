@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <vector>
@@ -17,6 +18,7 @@
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
@@ -271,11 +273,17 @@ json Kernel::cut(const json& req) {
   return {{"shape", keep(acc, std::move(accNames))}};
 }
 
-json Kernel::fillet(const json& req) {
+json Kernel::fillet(const json& req) { return edgeOp(req); }
+json Kernel::chamfer(const json& req) { return edgeOp(req); }
+
+/// Fillet or chamfer: both replace edges with new faces named after them.
+json Kernel::edgeOp(const json& req) {
+  const std::string op = req["op"];
+  const bool round = op == "fillet";
   const Kept& src = get(req["shape"]);
   if (subShapes(src.shape, TopAbs_SOLID).Extent() == 0)
-    throw ServiceError("BAD_REQUEST", "fillet needs a solid");
-  const std::string name = req.value("name", "fillet");
+    throw ServiceError("BAD_REQUEST", op + " needs a solid");
+  const std::string name = req.value("name", op);
   const Names all = edgeNames(src.shape, src.faces);
   const auto edges = subShapes(src.shape, TopAbs_EDGE);
   std::vector<int> picked;
@@ -290,19 +298,28 @@ json Kernel::fillet(const json& req) {
   } else {
     for (int i = 0; i < edges.Extent(); ++i) picked.push_back(i);
   }
-  BRepFilletAPI_MakeFillet mk(src.shape);
-  for (int i : picked) mk.Add(req["radius"].get<double>(), TopoDS::Edge(edges(i + 1)));
-  mk.Build();
-  if (!mk.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "fillet failed");
-  const TopoDS_Shape result = mk.Shape();
+  std::unique_ptr<BRepFilletAPI_LocalOperation> mk;
+  if (round) {
+    auto f = std::make_unique<BRepFilletAPI_MakeFillet>(src.shape);
+    for (int i : picked) f->Add(req["radius"].get<double>(), TopoDS::Edge(edges(i + 1)));
+    mk = std::move(f);
+  } else {
+    auto c = std::make_unique<BRepFilletAPI_MakeChamfer>(src.shape);
+    for (int i : picked) c->Add(req["distance"].get<double>(), TopoDS::Edge(edges(i + 1)));
+    mk = std::move(c);
+  }
+  mk->Build();
+  if (!mk->IsDone()) throw ServiceError("CONSTRUCTION_FAILED", op + " failed");
+  const TopoDS_Shape result = mk->Shape();
+  const std::string made = round ? "/round:" : "/bevel:";
   Names names = carryNames(
-      mk, result, {{src.shape, src.faces}},
+      *mk, result, {{src.shape, src.faces}},
       [&](const TopTools_IndexedMapOfShape& faces, std::vector<std::optional<std::string>>& out) {
         for (int i = 1; i <= edges.Extent(); ++i)
-          for (const auto& g : mk.Generated(edges(i))) {
+          for (const auto& g : mk->Generated(edges(i))) {
             const int pos = faces.FindIndex(g);
             if (pos > 0 && !out[pos - 1])
-              out[pos - 1] = name + "/round:" + replaceAll(all[i - 1], '|', '&');
+              out[pos - 1] = name + made + replaceAll(all[i - 1], '|', '&');
           }
       },
       name + "/corner");

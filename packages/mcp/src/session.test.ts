@@ -144,6 +144,21 @@ describe('AgentSession', () => {
     expect(tree.body!.volume).toBeCloseTo(8000 - Math.PI * 16 * 3, 1);
   });
 
+  it('chamfers edges and changes the distance', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'chamfer', distance: 1 });
+    await s.applyChanges();
+    await s.setParameter('Chamfer 1', 'distance', 2);
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({
+      name: 'Chamfer 1',
+      params: { distance: 2, edges: 'all' },
+    });
+    expect(tree.features[2]!.status.state).toBe('ok');
+    expect(tree.body!.volume).toBeLessThan(8000);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

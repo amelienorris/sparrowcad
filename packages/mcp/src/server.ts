@@ -59,9 +59,9 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. Fillets take "all" edges or edge names from get_tree.',
+        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. Fillets and chamfers take "all" edges or edge names from get_tree.',
       inputSchema: {
-        type: z.enum(['sketch', 'extrude', 'cut', 'fillet']),
+        type: z.enum(['sketch', 'extrude', 'cut', 'fillet', 'chamfer']),
         name: z.string().optional().describe('Defaults to the next free name, such as Sketch 2'),
         plane: plane.optional().describe('sketch only, default top'),
         shapes: z.array(shape).optional().describe('sketch only'),
@@ -69,10 +69,11 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
         depth: z.number().optional().describe('extrude or cut, mm'),
         direction: direction.optional().describe('extrude or cut, default one'),
         radius: z.number().optional().describe('fillet only, mm'),
+        distance: z.number().optional().describe('chamfer only, mm'),
         edges: z
           .union([z.literal('all'), z.array(z.string())])
           .optional()
-          .describe('fillet only, default all'),
+          .describe('fillet or chamfer, default all'),
       },
     },
     (args) =>
@@ -100,6 +101,13 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             depth: need(args.depth, 'a depth'),
             direction: args.direction,
           };
+        else if (args.type === 'chamfer')
+          spec = {
+            type: 'chamfer',
+            name: args.name,
+            distance: need(args.distance, 'a distance'),
+            edges: args.edges,
+          };
         else
           spec = {
             type: 'fillet',
@@ -116,7 +124,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude and cut: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges.',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude and cut: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges.',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),

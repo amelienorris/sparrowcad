@@ -1,6 +1,7 @@
 import {
   newId,
   nextName,
+  type ChamferFeature,
   type CutFeature,
   type ExtrudeFeature,
   type FilletFeature,
@@ -65,6 +66,16 @@ export function fillet(doc: SparrowDocument, radius = 2): FilletFeature {
     type: 'fillet',
     name: nextName(doc, 'fillet'),
     radius,
+    edges: { kind: 'all' },
+  };
+}
+
+export function chamfer(doc: SparrowDocument, distance = 1): ChamferFeature {
+  return {
+    id: newId(),
+    type: 'chamfer',
+    name: nextName(doc, 'chamfer'),
+    distance,
     edges: { kind: 'all' },
   };
 }

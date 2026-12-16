@@ -93,18 +93,19 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isStr(at(r, "shape"))) return "cut.shape must be a shape id";
     return isShapeList(at(r, "tools"), 1) ? Err{} : Err{"cut.tools must list at least 1 shape id"};
   }
-  if (op == "fillet") {
-    if (!isStr(at(r, "shape"))) return "fillet.shape must be a shape id";
-    if (!positive(at(r, "radius"))) return "fillet.radius must be a positive number";
+  if (op == "fillet" || op == "chamfer") {
+    if (!isStr(at(r, "shape"))) return op + ".shape must be a shape id";
+    const char* size = op == "fillet" ? "radius" : "distance";
+    if (!positive(at(r, size))) return op + "." + size + " must be a positive number";
     const json& e = at(r, "edges");
-    if (!e.is_object()) return "fillet.edges must be an edge selector";
+    if (!e.is_object()) return op + ".edges must be an edge selector";
     if (at(e, "kind") == "names") {
       if (!isShapeList(at(e, "names"), 1))
-        return "fillet.edges.names must list at least one edge name";
+        return op + ".edges.names must list at least one edge name";
     } else if (at(e, "kind") != "all") {
-      return "fillet.edges.kind must be all or names";
+      return op + ".edges.kind must be all or names";
     }
-    if (!isOptName(r, "name")) return "fillet.name must be a name without |, # or &";
+    if (!isOptName(r, "name")) return op + ".name must be a name without |, # or &";
     return {};
   }
   if (op == "tessellate") {
