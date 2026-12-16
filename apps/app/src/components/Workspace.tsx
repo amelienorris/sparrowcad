@@ -500,6 +500,7 @@ export function Workspace({
               key={editingSketch.id}
               feature={editingSketch}
               solver={solver}
+              learner={isLearner(prefs.experience)}
               onCommit={(sketch, label) =>
                 run({ type: 'sketch.set', id: editingSketch.id, sketch }, label)
               }
