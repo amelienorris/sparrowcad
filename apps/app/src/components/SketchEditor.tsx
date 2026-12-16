@@ -467,13 +467,19 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return keys.current.remove();
       const t = TOOLS.find((t) => t.key === k);
+      // A handled shortcut must not also type its letter: an action such as
+      // Dimension opens an input that takes focus before keypress fires.
       if (t) {
+        e.preventDefault();
         setTool(t.id);
         setPending([]);
         return;
       }
       const a = keys.current.actions.find((a) => a.key === k);
-      if (a?.enabled) a.run();
+      if (a?.enabled) {
+        e.preventDefault();
+        a.run();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
