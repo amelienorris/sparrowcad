@@ -407,6 +407,7 @@ export function Workspace({
             theme={prefs.theme}
             mouse={prefs.mouse}
             fitKey={fitKey}
+            stale={building}
           />
           <div
             role="toolbar"
@@ -567,6 +568,8 @@ export function Workspace({
         }}
       >
         <span
+          role="status"
+          aria-live="polite"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -574,15 +577,19 @@ export function Workspace({
             color: failedCount ? 'var(--red)' : 'var(--ink)',
           }}
         >
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              background:
-                service !== 'ready' ? 'var(--chip)' : failedCount ? 'var(--red)' : 'var(--brand)',
-            }}
-          />
+          {building || service === 'starting' ? (
+            <span className="spinner" aria-hidden />
+          ) : (
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                background:
+                  service !== 'ready' ? 'var(--chip)' : failedCount ? 'var(--red)' : 'var(--brand)',
+              }}
+            />
+          )}
           {service === 'starting'
             ? 'Starting geometry engine…'
             : service === 'failed'
