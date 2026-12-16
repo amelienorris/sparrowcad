@@ -42,6 +42,7 @@
 #include <Standard_Version.hxx>
 #include <StlAPI_Writer.hxx>
 #include <TopExp.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 
@@ -380,10 +381,10 @@ json Kernel::shell(const json& req) {
     throw ServiceError("NOT_FOUND", "missing faces: " + list);
   }
   const auto faces = subShapes(src.shape, TopAbs_FACE);
-  TopTools_ListOfShape open;
-  for (int i : r.positions) open.Append(faces(i + 1));
+  TopTools_ListOfShape openFaces;
+  for (int i : r.positions) openFaces.Append(faces(i + 1));
   BRepOffsetAPI_MakeThickSolid mk;
-  mk.MakeThickSolidByJoin(src.shape, open, -req["thickness"].get<double>(), 1e-6);
+  mk.MakeThickSolidByJoin(src.shape, openFaces, -req["thickness"].get<double>(), 1e-6);
   mk.Build();
   if (!mk.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "shell failed");
   const TopoDS_Shape result = mk.Shape();
