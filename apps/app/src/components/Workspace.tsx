@@ -34,6 +34,7 @@ import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
+import { readAutosave, writeAutosave } from '../autosave';
 
 const PLA_DENSITY = 1.24; // g/cm³
 
@@ -232,6 +233,27 @@ export function Workspace({
 
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Autosave: restore the last session once at start, unless work has begun,
+  // then keep the browser's copy current a moment after each change.
+  const restored = useRef(false);
+  useEffect(() => {
+    void readAutosave().then((file) => {
+      if (restored.current) return;
+      restored.current = true;
+      if (!file?.doc.part.features.length || bus.doc.part.features.length) return;
+      open(file.doc);
+      setFitKey((k) => k + 1);
+      setNotice('Restored your last session');
+    });
+    // Run once on mount; bus and open are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!restored.current) return;
+    const t = setTimeout(() => void writeAutosave(doc, bus.history).catch(() => {}), 400);
+    return () => clearTimeout(t);
+  }, [doc, bus]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 2500);
