@@ -47,20 +47,38 @@
 #include <gp_Circ.hxx>
 
 #include "base64.hpp"
+#include "validate.hpp"
 
 namespace sparrow {
 namespace {
 
 using nlohmann::json;
 
-struct Frame {
-  gp_Vec u, v, n;
-};
-
 Frame frameOf(const std::string& plane) {
-  if (plane == "XZ") return {gp_Vec(1, 0, 0), gp_Vec(0, 0, 1), gp_Vec(0, -1, 0)};
-  if (plane == "YZ") return {gp_Vec(0, 1, 0), gp_Vec(0, 0, 1), gp_Vec(1, 0, 0)};
-  return {gp_Vec(1, 0, 0), gp_Vec(0, 1, 0), gp_Vec(0, 0, 1)};
+  const gp_Pnt o(0, 0, 0);
+  if (plane == "XZ") return {o, gp_Vec(1, 0, 0), gp_Vec(0, 0, 1), gp_Vec(0, -1, 0)};
+  if (plane == "YZ") return {o, gp_Vec(0, 1, 0), gp_Vec(0, 0, 1), gp_Vec(1, 0, 0)};
+  return {o, gp_Vec(1, 0, 0), gp_Vec(0, 1, 0), gp_Vec(0, 0, 1)};
+}
+
+/// A profile's outlines, outer first. A polygon becomes lines tagged e0, e1,
+/// ...
+std::vector<json> loopsOf(const json& profile) {
+  std::vector<json> loops;
+  if (profile["kind"] == "polygon") {
+    json segs = json::array();
+    const auto& pts = profile["points"];
+    for (std::size_t i = 0; i < pts.size(); ++i)
+      segs.push_back({{"kind", "line"},
+                      {"from", pts[i]},
+                      {"to", pts[(i + 1) % pts.size()]},
+                      {"tag", "e" + std::to_string(i)}});
+    loops.push_back({{"kind", "segments"}, {"segments", segs}});
+  } else {
+    loops.push_back(profile["outer"]);
+    for (const auto& h : profile["holes"]) loops.push_back(h);
+  }
+  return loops;
 }
 
 gp_Pnt centreOf(const TopoDS_Shape& s, bool face) {
@@ -128,9 +146,13 @@ json Kernel::extrude(const json& req) {
   const std::string direction = req["direction"];
   const double dist = direction == "reverse" ? -depth : depth;
   const double shift = direction == "symmetric" ? -depth / 2 : 0;
-  return sweep(req["profile"], req.value("name", "extrude"), shift, [&](const TopoDS_Face& face) {
-    return std::make_unique<BRepPrimAPI_MakePrism>(face, f.n * dist);
-  });
+  Frame at = f;
+  at.o = f.o.Translated(f.n * shift);
+  Kept out = sweep(loopsOf(req["profile"]), at, req.value("name", "extrude"),
+                   [&](const TopoDS_Face& face) {
+                     return std::make_unique<BRepPrimAPI_MakePrism>(face, f.n * dist);
+                   });
+  return {{"shape", keep(out.shape, std::move(out.faces))}};
 }
 
 json Kernel::revolve(const json& req) {
@@ -140,36 +162,73 @@ json Kernel::revolve(const json& req) {
   const gp_Pnt point((f.u * o[0].get<double>() + f.v * o[1].get<double>()).XYZ());
   const gp_Dir dir(f.u * d[0].get<double>() + f.v * d[1].get<double>());
   const double angle = req["angle"].get<double>() * M_PI / 180;
-  return sweep(req["profile"], req.value("name", "revolve"), 0, [&](const TopoDS_Face& face) {
-    return std::make_unique<BRepPrimAPI_MakeRevol>(face, gp_Ax1(point, dir), angle);
-  });
+  Kept out =
+      sweep(loopsOf(req["profile"]), f, req.value("name", "revolve"), [&](const TopoDS_Face& face) {
+        return std::make_unique<BRepPrimAPI_MakeRevol>(face, gp_Ax1(point, dir), angle);
+      });
+  return {{"shape", keep(out.shape, std::move(out.faces))}};
 }
 
-json Kernel::sweep(const json& profile, const std::string& name, double shift,
-                   const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>&
-                       make) {
-  const std::string plane = profile["plane"];
-  const Frame f = frameOf(plane);
-  auto at = [&](const json& p) {
-    const gp_Vec w = f.u * p[0].get<double>() + f.v * p[1].get<double>() + f.n * shift;
-    return gp_Pnt(w.XYZ());
-  };
+/// Turns each hole's outline round its axis and cuts it from the shape. The
+/// outline lies in the plane through the axis and the sketch's u direction.
+json Kernel::hole(const json& req) {
+  const Kept& body = get(req["shape"]);
+  const std::string name = req.value("name", "hole");
+  const Frame plane = frameOf(req["plane"]);
+  const gp_Vec down = plane.n * (req.value("flip", false) ? 1.0 : -1.0);
+  const double start = req["start"];
+  const json& h = req["hole"];
 
-  // Loops: a polygon becomes one loop of lines tagged e0, e1, ...
-  std::vector<json> loops;
-  if (profile["kind"] == "polygon") {
-    json segs = json::array();
-    const auto& pts = profile["points"];
-    for (std::size_t i = 0; i < pts.size(); ++i)
-      segs.push_back({{"kind", "line"},
-                      {"from", pts[i]},
-                      {"to", pts[(i + 1) % pts.size()]},
-                      {"tag", "e" + std::to_string(i)}});
-    loops.push_back({{"kind", "segments"}, {"segments", segs}});
+  // The half cross-section, as holeOutline in packages/protocol/src/holes.ts.
+  const double r = h["diameter"].get<double>() / 2;
+  const double depth = h["depth"];
+  const double top = -kHoleLead;
+  std::vector<std::pair<std::array<double, 2>, std::string>> pts;
+  if (h.contains("counterbore")) {
+    const double rc = h["counterbore"]["diameter"].get<double>() / 2;
+    const double dc = h["counterbore"]["depth"];
+    pts = {{{0, top}, "lead"}, {{rc, top}, "cbore"}, {{rc, dc}, "seat"}, {{r, dc}, "bore"}};
+  } else if (h.contains("countersink")) {
+    const double rs = h["countersink"]["diameter"].get<double>() / 2;
+    const double ds =
+        countersinkDepth(h["diameter"], h["countersink"]["diameter"], h["countersink"]["angle"]);
+    pts = {{{0, top}, "lead"}, {{rs, top}, "lead"}, {{rs, 0}, "csink"}, {{r, ds}, "bore"}};
   } else {
-    loops.push_back(profile["outer"]);
-    for (const auto& h : profile["holes"]) loops.push_back(h);
+    pts = {{{0, top}, "lead"}, {{r, top}, "bore"}};
   }
+  pts.push_back({{r, depth}, "bottom"});
+  pts.push_back({{0, depth}, "axis"});
+
+  std::vector<Kept> tools;
+  for (const auto& c : req["centers"]) {
+    const std::string tag = c["tag"];
+    json segs = json::array();
+    for (std::size_t i = 0; i < pts.size(); ++i) {
+      const auto& [from, part] = pts[i];
+      const auto& to = pts[(i + 1) % pts.size()].first;
+      segs.push_back({{"kind", "line"},
+                      {"from", {from[0], from[1]}},
+                      {"to", {to[0], to[1]}},
+                      {"tag", part + "." + tag}});
+    }
+    const gp_Pnt o = plane.o.Translated(plane.u * c["at"][0].get<double>() +
+                                        plane.v * c["at"][1].get<double>() + plane.n * start);
+    const Frame f{o, plane.u, down, plane.u.Crossed(down)};
+    tools.push_back(
+        sweep({{{"kind", "segments"}, {"segments", segs}}}, f, name, [&](const TopoDS_Face& face) {
+          return std::make_unique<BRepPrimAPI_MakeRevol>(face, gp_Ax1(o, gp_Dir(down)), 2 * M_PI);
+        }));
+  }
+  Kept out = cutAll(body, tools);
+  return {{"shape", keep(out.shape, std::move(out.faces))}};
+}
+
+Kernel::Kept Kernel::sweep(
+    const std::vector<json>& loops, const Frame& f, const std::string& name,
+    const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>& make) {
+  auto at = [&](const json& p) {
+    return f.o.Translated(f.u * p[0].get<double>() + f.v * p[1].get<double>());
+  };
 
   struct Tagged {
     TopoDS_Edge edge;
@@ -198,8 +257,8 @@ json Kernel::sweep(const json& profile, const std::string& name, double shift,
           if (!arc.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "arc points are in a line");
           e = BRepBuilderAPI_MakeEdge(arc.Value());
         }
-        tagged.push_back({e, s.value("tag", "loop" + std::to_string(li) + "." + std::to_string(i)),
-                          li});
+        tagged.push_back(
+            {e, s.value("tag", "loop" + std::to_string(li) + "." + std::to_string(i)), li});
         mw.Add(e);
       }
     }
@@ -278,7 +337,7 @@ json Kernel::sweep(const json& profile, const std::string& name, double shift,
         }
       },
       name + "/face");
-  return {{"shape", keep(solid, std::move(names))}};
+  return {solid, std::move(names)};
 }
 
 json Kernel::fuse(const json& req) {
@@ -291,8 +350,9 @@ json Kernel::fuse(const json& req) {
     if (!op.IsDone() || op.HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "fuse failed");
     op.SimplifyResult(Standard_True, Standard_True, 1e-6);
     const TopoDS_Shape result = op.Shape();
-    Names names = carryNames(op, result, {{acc, accNames}, {next.shape, next.faces}},
-                             [](const auto&, auto&) {}, "fuse/new");
+    Names names = carryNames(
+        op, result, {{acc, accNames}, {next.shape, next.faces}}, [](const auto&, auto&) {},
+        "fuse/new");
     acc = result;
     accNames = std::move(names);
   }
@@ -300,20 +360,28 @@ json Kernel::fuse(const json& req) {
 }
 
 json Kernel::cut(const json& req) {
-  TopoDS_Shape acc = get(req["shape"]).shape;
-  Names accNames = get(req["shape"]).faces;
-  for (const auto& id : req["tools"]) {
-    const Kept& tool = get(id);
+  std::vector<Kept> tools;
+  for (const auto& id : req["tools"]) tools.push_back(get(id));
+  Kept out = cutAll(get(req["shape"]), tools);
+  return {{"shape", keep(out.shape, std::move(out.faces))}};
+}
+
+/// Cuts tools from a body one by one.
+Kernel::Kept Kernel::cutAll(const Kept& body, const std::vector<Kept>& tools) {
+  TopoDS_Shape acc = body.shape;
+  Names accNames = body.faces;
+  for (const Kept& tool : tools) {
     BRepAlgoAPI_Cut op(acc, tool.shape);
     if (!op.IsDone() || op.HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "cut failed");
     op.SimplifyResult(Standard_True, Standard_True, 1e-6);
     const TopoDS_Shape result = op.Shape();
-    Names names = carryNames(op, result, {{acc, accNames}, {tool.shape, tool.faces}},
-                             [](const auto&, auto&) {}, "cut/new");
+    Names names = carryNames(
+        op, result, {{acc, accNames}, {tool.shape, tool.faces}}, [](const auto&, auto&) {},
+        "cut/new");
     acc = result;
     accNames = std::move(names);
   }
-  return {{"shape", keep(acc, std::move(accNames))}};
+  return {acc, std::move(accNames)};
 }
 
 json Kernel::fillet(const json& req) { return edgeOp(req); }
@@ -392,7 +460,8 @@ json Kernel::shell(const json& req) {
   // inside face named after it.
   Names names = carryNames(
       mk, result, {{src.shape, src.faces}},
-      [&](const TopTools_IndexedMapOfShape& out_faces, std::vector<std::optional<std::string>>& out) {
+      [&](const TopTools_IndexedMapOfShape& out_faces,
+          std::vector<std::optional<std::string>>& out) {
         for (int i = 1; i <= faces.Extent(); ++i)
           for (const auto& g : mk.Generated(faces(i))) {
             const int pos = out_faces.FindIndex(g);
@@ -442,7 +511,8 @@ json Kernel::tessellate(const json& req) {
       if (reversed) std::swap(b, c);
       indices.insert(indices.end(), {base + a - 1, base + b - 1, base + c - 1});
     }
-    faceRanges.insert(faceRanges.end(), {first, static_cast<std::uint32_t>(indices.size()) - first});
+    faceRanges.insert(faceRanges.end(),
+                      {first, static_cast<std::uint32_t>(indices.size()) - first});
     faceNames.push_back(fi - 1 < static_cast<int>(k.faces.size()) ? k.faces[fi - 1] : "face");
   }
 
@@ -465,8 +535,8 @@ json Kernel::tessellate(const json& req) {
     edgeNamesOut.push_back(eNames[ei - 1]);
   }
 
-  return {{"positions", bytes(positions, "f32")}, {"normals", bytes(normals, "f32")},
-          {"indices", bytes(indices, "u32")},     {"edges", bytes(edges, "f32")},
+  return {{"positions", bytes(positions, "f32")},   {"normals", bytes(normals, "f32")},
+          {"indices", bytes(indices, "u32")},       {"edges", bytes(edges, "f32")},
           {"faceRanges", bytes(faceRanges, "u32")}, {"faceNames", faceNames},
           {"edgeRanges", bytes(edgeRanges, "u32")}, {"edgeNames", edgeNamesOut}};
 }
@@ -479,8 +549,7 @@ json Kernel::measure(const json& req) {
   BRepBndLib::AddOptimal(k.shape, box, Standard_False, Standard_False);
   double x0, y0, z0, x1, y1, z1;
   box.Get(x0, y0, z0, x1, y1, z1);
-  return {{"volume", props.Mass()},
-          {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}}};
+  return {{"volume", props.Mass()}, {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}}};
 }
 
 json Kernel::exportShape(const json& req) {
@@ -492,7 +561,8 @@ json Kernel::exportShape(const json& req) {
     if (writer.Transfer(k.shape, STEPControl_AsIs) != IFSelect_RetDone ||
         writer.Write(file.path.string().c_str()) != IFSelect_RetDone)
       throw ServiceError("INTERNAL", "STEP export failed");
-    return {{"format", "step"}, {"mimeType", "model/step"}, {"data", bytes(readFile(file.path), "u8")}};
+    return {
+        {"format", "step"}, {"mimeType", "model/step"}, {"data", bytes(readFile(file.path), "u8")}};
   }
   BRepMesh_IncrementalMesh mesh(k.shape, 0.05, Standard_False, 0.5, Standard_False);
   TempFile file(".stl");

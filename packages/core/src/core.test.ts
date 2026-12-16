@@ -15,6 +15,7 @@ import {
   rectangleSketch,
   revolve,
   shell,
+  hole,
   addLine,
   addRectangle,
   removeFromSketch,
@@ -426,6 +427,83 @@ describe('rebuild', () => {
     expect(() =>
       bus.execute({ type: 'feature.update', id: h.id, params: { thickness: 0 } }),
     ).toThrow('Thickness must be more than 0 mm.');
+  });
+
+  it('drills a hole at each lone point from the top, and undoes it', async () => {
+    const { bus } = startPart();
+    let pts = emptySketchFeature(bus.doc, 'XY');
+    pts = { ...pts, sketch: addPoint(addPoint(pts.sketch, -10, 0).sketch, 10, 0).sketch };
+    // A circle's center is not a hole center.
+    pts = { ...pts, sketch: addCircle(pts.sketch, 'origin', 1).sketch };
+    bus.execute({ type: 'feature.add', feature: pts });
+    const h = { ...hole(bus.doc, pts), diameter: 4 };
+    bus.execute({ type: 'feature.add', feature: h });
+    expect(h.name).toBe('Hole 1');
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 2);
+
+    bus.execute({
+      type: 'feature.update',
+      id: h.id,
+      params: {
+        through: false,
+        depth: 4,
+        kind: 'counterbore',
+        counterbore: { diameter: 8, depth: 2 },
+      },
+    });
+    r = await rb.rebuild(bus.doc);
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 2 * Math.PI * (16 * 2 + 4 * 2), 2);
+    // The counterbore sits at the top face, z = 10.
+    const top = r.body!.mesh.faceNames.filter((n) => n.startsWith(`${h.id}/side:seat.`));
+    expect(top).toHaveLength(2);
+
+    bus.execute({ type: 'feature.update', id: h.id, params: { flip: true } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toEqual({ state: 'ok' });
+    bus.undo();
+    bus.undo();
+    expect(bus.doc.part.features[3]).toMatchObject({ through: true, kind: 'simple', flip: false });
+    expect(() =>
+      bus.execute({
+        type: 'feature.update',
+        id: h.id,
+        params: { kind: 'counterbore', counterbore: { diameter: 3, depth: 2 } },
+      }),
+    ).toThrow('The counterbore must be wider than the hole.');
+  });
+
+  it('explains holes with no points, that miss, or with too deep a head', async () => {
+    const { bus } = startPart();
+    const empty = emptySketchFeature(bus.doc, 'XY');
+    bus.execute({ type: 'feature.add', feature: empty });
+    const h = hole(bus.doc, empty);
+    bus.execute({ type: 'feature.add', feature: h });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toMatchObject({
+      message: 'Sketch 2 has no points.',
+      hint: 'Add a point to the sketch for each hole.',
+    });
+    bus.execute({
+      type: 'sketch.set',
+      id: empty.id,
+      sketch: addPoint(empty.sketch, 100, 100).sketch,
+    });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toMatchObject({ message: 'The hole misses the body.' });
+    bus.execute({ type: 'sketch.set', id: empty.id, sketch: addPoint(empty.sketch, 0, 0).sketch });
+    bus.execute({
+      type: 'feature.update',
+      id: h.id,
+      params: { kind: 'counterbore', counterbore: { diameter: 10, depth: 12 } },
+    });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toMatchObject({
+      message: 'The counterbore goes deeper than the body.',
+    });
   });
 
   it('explains walls that are too thick and a picked face that is gone', async () => {

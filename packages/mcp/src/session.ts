@@ -11,6 +11,8 @@ import {
   createDocument,
   emptySketch,
   findFeature,
+  hole,
+  holeCenters,
   newId,
   nextName,
   readSpcad,
@@ -45,7 +47,9 @@ export type PlaneName = 'top' | 'front' | 'right';
 
 export type SketchShape =
   | { kind: 'rectangle'; width: number; height: number; center?: [number, number] }
-  | { kind: 'circle'; radius: number; center?: [number, number] };
+  | { kind: 'circle'; radius: number; center?: [number, number] }
+  /** A lone point: where a hole goes. */
+  | { kind: 'point'; center: [number, number] };
 
 export type FeatureSpec =
   | { type: 'sketch'; name?: string; plane?: PlaneName; shapes: SketchShape[] }
@@ -65,7 +69,18 @@ export type FeatureSpec =
     }
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
   | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
-  | { type: 'shell'; name?: string; thickness: number; faces: string[] };
+  | { type: 'shell'; name?: string; thickness: number; faces: string[] }
+  | {
+      type: 'hole';
+      name?: string;
+      sketch: string;
+      diameter: number;
+      /** Omit to go all the way through. */
+      depth?: number;
+      flip?: boolean;
+      counterbore?: { diameter: number; depth: number };
+      countersink?: { diameter: number; angle: number };
+    };
 
 /** A change waiting for apply_changes. */
 export interface PendingChange {
@@ -368,6 +383,24 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         radius: spec.radius,
         edges: edgeSelector(spec.edges ?? 'all'),
       };
+    case 'hole': {
+      const sketch = resolveFeature(doc, spec.sketch);
+      if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
+      if (spec.counterbore && spec.countersink)
+        throw new CommandError('A hole takes a counterbore or a countersink, not both.');
+      const base = hole(doc, sketch);
+      return {
+        ...base,
+        name,
+        diameter: spec.diameter,
+        depth: spec.depth ?? base.depth,
+        through: spec.depth === undefined,
+        flip: spec.flip ?? false,
+        kind: spec.counterbore ? 'counterbore' : spec.countersink ? 'countersink' : 'simple',
+        counterbore: spec.counterbore ?? base.counterbore,
+        countersink: spec.countersink ?? base.countersink,
+      };
+    }
     case 'shell':
       if (!spec.faces.length)
         throw new CommandError('Pick at least one face to leave open, by a name from get_tree.');
@@ -388,7 +421,9 @@ function buildSketch(shapes: SketchShape[]): Sketch {
   let s = emptySketch();
   for (const shape of shapes) {
     const [cx, cy] = shape.center ?? [0, 0];
-    if (shape.kind === 'rectangle') {
+    if (shape.kind === 'point') {
+      s = addPoint(s, cx, cy).sketch;
+    } else if (shape.kind === 'rectangle') {
       if (!(shape.width > 0 && shape.height > 0))
         throw new CommandError('Rectangles need a width and height above 0 mm.');
       const { width: w, height: h } = shape;
@@ -420,6 +455,19 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
   shell: ['name', 'suppressed', 'thickness', 'faces'],
+  hole: [
+    'name',
+    'suppressed',
+    'kind',
+    'diameter',
+    'depth',
+    'through',
+    'flip',
+    'counterboreDiameter',
+    'counterboreDepth',
+    'countersinkDiameter',
+    'countersinkAngle',
+  ],
 };
 
 function parameterCommand(
@@ -454,6 +502,21 @@ function parameterCommand(
       if (value !== 'horizontal' && value !== 'vertical')
         throw new CommandError('axis is "horizontal" or "vertical" (the sketch\'s own axes).');
       return { type: 'feature.update', id: f.id, params: { axis: { kind: value } } };
+    case 'counterboreDiameter':
+    case 'counterboreDepth':
+    case 'countersinkDiameter':
+    case 'countersinkAngle': {
+      if (f.type !== 'hole' || typeof value !== 'number')
+        throw new CommandError(`${parameter} is a number.`);
+      const [group, key] = parameter.startsWith('counterbore')
+        ? (['counterbore', parameter.slice(11).toLowerCase()] as const)
+        : (['countersink', parameter.slice(11).toLowerCase()] as const);
+      return {
+        type: 'feature.update',
+        id: f.id,
+        params: { [group]: { ...f[group], [key]: value } },
+      };
+    }
     case 'faces':
       if (!(Array.isArray(value) && value.length && value.every((v) => typeof v === 'string')))
         throw new CommandError('faces is a list of face names from get_tree.');
@@ -482,6 +545,7 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
         plane: PLANE_NAMES[f.plane],
         lines: count('line'),
         circles: count('circle'),
+        points: holeCenters(f).length,
         arcs: count('arc'),
       };
     }
@@ -508,6 +572,17 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       };
     case 'shell':
       return { ...common, thickness: f.thickness, faces: f.faces };
+    case 'hole':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        kind: f.kind,
+        diameter: f.diameter,
+        depth: f.through ? 'through' : f.depth,
+        flip: f.flip,
+        ...(f.kind === 'counterbore' ? { counterbore: f.counterbore } : {}),
+        ...(f.kind === 'countersink' ? { countersink: f.countersink } : {}),
+      };
     case 'chamfer':
       return {
         ...common,

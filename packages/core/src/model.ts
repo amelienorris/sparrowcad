@@ -99,6 +99,27 @@ export interface ShellFeature extends FeatureBase {
   faces: string[];
 }
 
+export type HoleKind = 'simple' | 'counterbore' | 'countersink';
+
+/**
+ * Round holes square to a sketch, one at each lone point in it. A hole starts
+ * where the drill meets the body, coming from the sketch's front, or from its
+ * back when flipped.
+ */
+export interface HoleFeature extends FeatureBase {
+  type: 'hole';
+  /** The sketch whose lone points mark the hole centers. */
+  sketch: Id;
+  kind: HoleKind;
+  diameter: number;
+  depth: number;
+  /** Go all the way through; depth is then ignored. */
+  through: boolean;
+  flip: boolean;
+  counterbore: { diameter: number; depth: number };
+  countersink: { diameter: number; angle: number };
+}
+
 export type Feature =
   | SketchFeature
   | ExtrudeFeature
@@ -106,7 +127,8 @@ export type Feature =
   | CutFeature
   | FilletFeature
   | ChamferFeature
-  | ShellFeature;
+  | ShellFeature
+  | HoleFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -122,7 +144,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
           ? { distance?: number; edges?: EdgeSelector }
           : T extends 'shell'
             ? { thickness?: number; faces?: string[] }
-            : never;
+            : T extends 'hole'
+              ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
+              : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -139,8 +163,10 @@ export function createDocument(name = 'Part 1'): SparrowDocument {
 }
 
 /** Features that build from a sketch. */
-export function usesSketch(f: Feature): f is ExtrudeFeature | RevolveFeature | CutFeature {
-  return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut';
+export function usesSketch(
+  f: Feature,
+): f is ExtrudeFeature | RevolveFeature | CutFeature | HoleFeature {
+  return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut' || f.type === 'hole';
 }
 
 /** Features that work on picked edges of the body. */
@@ -167,6 +193,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     fillet: 'Fillet',
     chamfer: 'Chamfer',
     shell: 'Shell',
+    hole: 'Hole',
   }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;

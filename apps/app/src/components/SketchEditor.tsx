@@ -35,7 +35,7 @@ import {
   type View,
 } from './sketchMath';
 
-export type SketchTool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
+export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc';
 
 interface Props {
   feature: SketchFeature;
@@ -53,6 +53,12 @@ type Pick = { point: SketchId; x: number; y: number } | { point: null; x: number
 
 const TOOLS: { id: SketchTool; label: string; key: string; path: string }[] = [
   { id: 'select', label: 'Select', key: 'S', path: 'M5 3l14 8-6 2-3 6z' },
+  {
+    id: 'point',
+    label: 'Point',
+    key: 'P',
+    path: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3',
+  },
   { id: 'line', label: 'Line', key: 'L', path: 'M5 19L19 5M5 19h.01M19 5h.01' },
   { id: 'rect', label: 'Rectangle', key: 'R', path: 'M4 6h16v12H4z' },
   {
@@ -153,6 +159,9 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
   const place = (p: Pick) => {
     const s = committed;
     switch (tool) {
+      case 'point':
+        if (!p.point) commit(addPoint(s, p.x, p.y).sketch, 'Draw point');
+        return;
       case 'line': {
         const start = pending[0];
         if (!start) {

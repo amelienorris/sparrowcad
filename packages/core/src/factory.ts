@@ -6,6 +6,7 @@ import {
   type ExtrudeFeature,
   type RevolveFeature,
   type ShellFeature,
+  type HoleFeature,
   type FilletFeature,
   type SketchFeature,
   type SparrowDocument,
@@ -97,4 +98,21 @@ export function revolve(doc: SparrowDocument, sketch: SketchFeature, angle = 360
 
 export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
   return { id: newId(), type: 'shell', name: nextName(doc, 'shell'), thickness, faces: [] };
+}
+
+/** A 5 mm through hole at each lone point of the sketch, with M5-sized head recesses ready. */
+export function hole(doc: SparrowDocument, sketch: SketchFeature): HoleFeature {
+  return {
+    id: newId(),
+    type: 'hole',
+    name: nextName(doc, 'hole'),
+    sketch: sketch.id,
+    kind: 'simple',
+    diameter: 5.5,
+    depth: 10,
+    through: true,
+    flip: false,
+    counterbore: { diameter: 10, depth: 5.5 },
+    countersink: { diameter: 11, angle: 90 },
+  };
 }

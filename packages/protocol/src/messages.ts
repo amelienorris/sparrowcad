@@ -66,6 +66,22 @@ export interface Axis2 {
 
 export type ExportFormat = 'step' | 'stl';
 
+/** A hole's cross-section, from where it starts inward. mm and degrees. */
+export interface HoleSpec {
+  diameter: number;
+  depth: number;
+  /** A wider, flat-bottomed recess at the start, for a bolt head. */
+  counterbore?: { diameter: number; depth: number };
+  /** A cone at the start, `diameter` across its top, `angle` degrees point to point. */
+  countersink?: { diameter: number; angle: number };
+}
+
+/** Where one hole goes, in plane (u, v) coordinates, and the tag its faces are named by. */
+export interface HoleCenter {
+  at: Vec2;
+  tag: string;
+}
+
 /** All requests, keyed by op. Add new ops here and in RequestResultMap. */
 export type GeometryRequest =
   | { op: 'hello'; clientVersion: number }
@@ -86,6 +102,23 @@ export type GeometryRequest =
    * faces (at least one) left open.
    */
   | { op: 'shell'; shape: ShapeId; thickness: number; faces: readonly string[]; name?: string }
+  /**
+   * Drills round holes into a shape, square to a plane. Each starts `start` mm
+   * along the plane normal and runs against the normal, or with it when
+   * `flip`. The drill reaches 1 mm back past the start so the entry is clean.
+   * Faces are named `<name>/side:<part>.<tag>`, part being bore, bottom,
+   * cbore, seat or csink.
+   */
+  | {
+      op: 'hole';
+      shape: ShapeId;
+      plane: PlaneId;
+      start: number;
+      flip?: boolean;
+      centers: readonly HoleCenter[];
+      hole: HoleSpec;
+      name?: string;
+    }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -150,6 +183,7 @@ export interface RequestResultMap {
   fillet: ShapeResult;
   chamfer: ShapeResult;
   shell: ShapeResult;
+  hole: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;
   export: ExportResult;

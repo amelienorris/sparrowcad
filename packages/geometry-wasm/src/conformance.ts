@@ -4,7 +4,12 @@
  * native.test.ts. Behaviour, volumes and generated names must match.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { GeometryServiceError, type GeometryClient } from '@sparrowcad/protocol';
+import {
+  GeometryServiceError,
+  type GeometryClient,
+  type HoleCenter,
+  type HoleSpec,
+} from '@sparrowcad/protocol';
 
 export function geometryConformance(label: string, start: () => Promise<GeometryClient>) {
   let client: GeometryClient;
@@ -459,6 +464,72 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         await expect(
           client.request({ op: 'shell', shape, thickness: 2, faces: ['e1/end:x'] }),
         ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
+      });
+
+      it('drills plain, counterbored and countersunk holes from the top', async () => {
+        const { shape } = await box(40, 20);
+        const drill = (
+          hole: Partial<HoleSpec>,
+          centers: HoleCenter[] = [{ at: [10, 10], tag: 'p1' }],
+        ) =>
+          client.request({
+            op: 'hole',
+            shape,
+            plane: 'XY',
+            start: 10,
+            centers,
+            hole: { diameter: 4, depth: 6, ...hole },
+            name: 'k1',
+          });
+        const plain = await drill({}, [
+          { at: [10, 10], tag: 'p1' },
+          { at: [30, 10], tag: 'p2' },
+        ]);
+        const pv = await client.request({ op: 'measure', shape: plain.shape });
+        expect(pv.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 6, 2);
+        const pm = await mesh(plain.shape);
+        expect(pm.faceNames).toContain('k1/side:bore.p1');
+        expect(pm.faceNames).toContain('k1/side:bottom.p2');
+        expect(pm.faceNames).toContain('e1/end:b');
+        expect(pm.faceNames.some((n) => n.includes('lead'))).toBe(false);
+
+        const cb = await drill({ counterbore: { diameter: 8, depth: 2 } });
+        const cbv = await client.request({ op: 'measure', shape: cb.shape });
+        expect(cbv.volume).toBeCloseTo(8000 - Math.PI * (16 * 2 + 4 * 4), 2);
+        const cbm = await mesh(cb.shape);
+        expect(cbm.faceNames).toEqual(
+          expect.arrayContaining(['k1/side:cbore.p1', 'k1/side:seat.p1']),
+        );
+
+        // A 90 degree countersink 8 across reaches 2 mm down.
+        const cs = await drill({ countersink: { diameter: 8, angle: 90 } });
+        const csv = await client.request({ op: 'measure', shape: cs.shape });
+        const cone = (Math.PI * 2 * (16 + 8 + 4)) / 3;
+        expect(csv.volume).toBeCloseTo(8000 - cone - Math.PI * 4 * 4, 2);
+        expect((await mesh(cs.shape)).faceNames).toContain('k1/side:csink.p1');
+        await expect(drill({ counterbore: { diameter: 3, depth: 2 } })).rejects.toMatchObject({
+          code: 'BAD_REQUEST',
+          message: 'hole.hole.counterbore must be wider than the hole',
+        });
+      });
+
+      it('drills with the plane normal when flipped, and through', async () => {
+        const { shape } = await box(40, 20);
+        const up = await client.request({
+          op: 'hole',
+          shape,
+          plane: 'XY',
+          start: 0,
+          flip: true,
+          centers: [{ at: [20, 10], tag: 'c' }],
+          hole: { diameter: 6, depth: 11 },
+          name: 'k2',
+        });
+        const v = await client.request({ op: 'measure', shape: up.shape });
+        expect(v.volume).toBeCloseTo(8000 - Math.PI * 9 * 10, 2);
+        const m = await mesh(up.shape);
+        expect(m.faceNames).toContain('k2/side:bore.c');
+        expect(m.faceNames).not.toContain('k2/side:bottom.c');
       });
 
       it('reports named edges that no longer exist', async () => {

@@ -4,6 +4,7 @@ import {
   chamfer as makeChamfer,
   shell as makeShell,
   cut as makeCut,
+  hole as makeHole,
   extrude as makeExtrude,
   revolve as makeRevolve,
   fillet as makeFillet,
@@ -156,6 +157,13 @@ export function Workspace({
         label: 'Cut',
         enabled: !!freeSketch && hasBody,
         act: () => freeSketch && add(makeCut(doc, freeSketch)),
+      },
+      {
+        id: 'hole',
+        icon: 'hole',
+        label: 'Hole',
+        enabled: !!freeSketch && hasBody,
+        act: () => freeSketch && add(makeHole(doc, freeSketch)),
       },
       {
         id: 'fillet',
