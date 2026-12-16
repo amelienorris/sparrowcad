@@ -172,7 +172,7 @@ export function FeatureTree({
                 />
               )}
               <div
-                className="tree-row"
+                className={on ? 'tree-row on' : 'tree-row'}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -188,6 +188,23 @@ export function FeatureTree({
                   aria-pressed={on}
                   onClick={() => onSelect(f.id)}
                   onDoubleClick={() => onEdit(f.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Delete' || e.key === 'Backspace') {
+                      e.preventDefault();
+                      onDelete(f.id);
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      const next = part.features[i + (e.key === 'ArrowDown' ? 1 : -1)];
+                      if (!next) return;
+                      onSelect(next.id);
+                      e.currentTarget
+                        .closest('[data-ui-id="tree"]')
+                        ?.querySelector<HTMLButtonElement>(
+                          `[data-ui-id="tree.feature:${CSS.escape(next.name)}"]`,
+                        )
+                        ?.focus();
+                    }
+                  }}
                   style={{
                     flex: 1,
                     minWidth: 0,
@@ -232,30 +249,30 @@ export function FeatureTree({
                     </span>
                   </span>
                 </button>
-                {on && (
-                  <span style={{ display: 'flex', paddingRight: 4 }}>
-                    <button
-                      type="button"
-                      className="btn ghost icon"
-                      style={{ width: 30, height: 30 }}
-                      aria-label={f.suppressed ? 'Unsuppress' : 'Suppress'}
-                      title={f.suppressed ? 'Unsuppress' : 'Suppress'}
-                      onClick={() => onSuppress(f.id, !f.suppressed)}
-                    >
-                      <Icon name={f.suppressed ? 'eyeOff' : 'eye'} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost icon"
-                      style={{ width: 30, height: 30 }}
-                      aria-label="Delete"
-                      title="Delete"
-                      onClick={() => onDelete(f.id)}
-                    >
-                      <Icon name="trash" />
-                    </button>
-                  </span>
-                )}
+                <span className="row-actions" style={{ display: 'flex', paddingRight: 4 }}>
+                  <button
+                    type="button"
+                    className="btn ghost icon"
+                    data-ui-id={`tree.suppress:${f.name}`}
+                    style={{ width: 30, height: 30 }}
+                    aria-label={f.suppressed ? `Unsuppress ${f.name}` : `Suppress ${f.name}`}
+                    title={f.suppressed ? 'Unsuppress' : 'Suppress'}
+                    onClick={() => onSuppress(f.id, !f.suppressed)}
+                  >
+                    <Icon name={f.suppressed ? 'eyeOff' : 'eye'} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost icon"
+                    style={{ width: 30, height: 30 }}
+                    data-ui-id={`tree.delete:${f.name}`}
+                    aria-label={`Delete ${f.name}`}
+                    title="Delete (Del)"
+                    onClick={() => onDelete(f.id)}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </span>
               </div>
               {gap(i + 1)}
             </div>
