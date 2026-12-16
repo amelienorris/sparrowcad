@@ -40,7 +40,7 @@ export function Workspace({
   onPrefs: (p: Partial<Prefs>) => void;
   onReopenWelcome: () => void;
 }) {
-  const { bus, doc, result, service, error, setError, run, open, rebuilder } =
+  const { bus, doc, shown, result, service, error, setError, run, open, rebuilder, setPreview } =
     useDocument(geometry);
   const [selected, setSelected] = useState<Id | null>(null);
   const [fitKey, setFitKey] = useState(0);
@@ -89,8 +89,8 @@ export function Workspace({
   }, [setError]);
   const part = doc.part;
   const feature = part.features.find((f) => f.id === selected) ?? null;
-  const status = result?.doc === doc ? result.status : undefined;
-  const building = service === 'ready' && result?.doc !== doc;
+  const status = result?.doc === shown ? result.status : undefined;
+  const building = service === 'ready' && result?.doc !== shown;
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
@@ -536,6 +536,12 @@ export function Workspace({
               ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
               : false
           }
+          onPreview={(params) =>
+            setPreview(
+              feature && params ? { type: 'feature.update', id: feature.id, params } : null,
+            )
+          }
+          measure={result?.body?.measure ?? null}
           onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
           editing={editing === feature?.id}
           onEditSketch={() => feature && setEditing(feature.id)}

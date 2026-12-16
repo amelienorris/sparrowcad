@@ -3,6 +3,7 @@ import {
   CommandBus,
   CommandError,
   Rebuilder,
+  applyCommand,
   createDocument,
   type Command,
   type RebuildResult,
@@ -27,8 +28,15 @@ export function useDocument(geometry: GeometryClient) {
   const [result, setResult] = useState<RebuildResult | null>(null);
   const [service, setService] = useState<ServiceState>('starting');
   const [error, setError] = useState<string | null>(null);
-  const latest = useRef(doc);
-  latest.current = doc;
+  /**
+   * An uncommitted edit, such as a slider being dragged. It is rebuilt and
+   * shown but never enters the document or the undo history.
+   */
+  const [preview, setPreviewDoc] = useState<SparrowDocument | null>(null);
+  const shown = preview ?? doc;
+  const latest = useRef(shown);
+  latest.current = shown;
+  const busy = useRef(false);
 
   useEffect(() => {
     geometry.hello().then(
@@ -40,15 +48,43 @@ export function useDocument(geometry: GeometryClient) {
   // Any change to the document (edit, undo, redo, open) makes an old error stale.
   useEffect(() => setError(null), [doc]);
 
+  // A committed change ends any preview.
+  useEffect(() => setPreviewDoc(null), [doc]);
+
+  // One rebuild at a time. While one runs, edits pile up and only the newest is
+  // rebuilt next, so dragging a slider never queues a backlog.
   useEffect(() => {
     if (service !== 'ready') return;
-    rebuilder.rebuild(doc).then(
-      (r) => {
-        if (r.doc === latest.current) setResult(r);
-      },
-      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
-    );
-  }, [doc, rebuilder, service]);
+    const kick = () => {
+      if (busy.current) return;
+      busy.current = true;
+      const target = latest.current;
+      rebuilder
+        .rebuild(target)
+        .then(
+          (r) => {
+            if (r.doc === latest.current) setResult(r);
+          },
+          (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+        )
+        .finally(() => {
+          busy.current = false;
+          if (latest.current !== target) kick();
+        });
+    };
+    kick();
+  }, [shown, rebuilder, service]);
+
+  /** Shows what a command would do without running it; null clears the preview. */
+  const setPreview = (cmd: Command | null) => {
+    if (!cmd) return setPreviewDoc(null);
+    try {
+      setPreviewDoc(applyCommand(bus.doc, cmd).doc);
+    } catch (e) {
+      if (!(e instanceof CommandError)) throw e;
+      setPreviewDoc(null);
+    }
+  };
 
   const run = (commands: Command | Command[], label?: string): boolean => {
     try {
@@ -69,5 +105,17 @@ export function useDocument(geometry: GeometryClient) {
     setResult(null);
   };
 
-  return { bus, doc, result, service, error, setError, run, open, rebuilder };
+  return {
+    bus,
+    doc,
+    shown,
+    result,
+    service,
+    error,
+    setError,
+    run,
+    open,
+    rebuilder,
+    setPreview,
+  };
 }
