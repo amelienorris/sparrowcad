@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
-import type { Feature, FeatureStatus } from '@sparrowcad/core';
+import { suggestFillet, type Feature, type FeatureStatus } from '@sparrowcad/core';
+import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
 
 interface Props {
@@ -8,6 +9,10 @@ interface Props {
   status: FeatureStatus | undefined;
   /** Returns false when the change was refused. */
   onChange: (params: Record<string, unknown>) => boolean;
+  /** Shows a change without committing it; null ends the preview. */
+  onPreview: (params: Record<string, unknown> | null) => void;
+  /** Size of the current body, for slider ranges. */
+  measure: MeasureResult | null;
   onRename: (name: string) => void;
   editing: boolean;
   onEditSketch: () => void;
@@ -21,6 +26,8 @@ export function Properties({
   feature,
   status,
   onChange,
+  onPreview,
+  measure,
   onRename,
   editing,
   onEditSketch,
@@ -130,9 +137,11 @@ export function Properties({
                   label="Depth"
                   unit="mm"
                   value={feature.depth}
-                  min={0.1}
-                  max={500}
+                  min={0.5}
+                  max={niceCeil(Math.max(20, feature.depth * 3))}
+                  step={0.5}
                   slider
+                  onPreview={(depth) => onPreview(depth === null ? null : { depth })}
                   onCommit={(depth) => onChange({ depth })}
                 />
                 <Select
@@ -154,9 +163,10 @@ export function Properties({
                   unit="mm"
                   value={feature.radius}
                   min={0.1}
-                  max={50}
+                  max={Math.max(feature.radius, measure ? suggestFillet(measure) : 10)}
                   step={0.1}
                   slider
+                  onPreview={(radius) => onPreview(radius === null ? null : { radius })}
                   onCommit={(radius) => onChange({ radius })}
                 />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
@@ -302,6 +312,12 @@ function NameField({ value, onCommit }: { value: string; onCommit: (v: string) =
  * A number with units. Typing commits on Enter or blur; the slider commits
  * when released, so each change is one undo step.
  */
+/** Rounds up to 1, 2 or 5 times a power of ten, for slider ends. */
+function niceCeil(n: number): number {
+  const p = 10 ** Math.floor(Math.log10(n));
+  return ([1, 2, 5, 10].find((m) => m * p >= n) ?? 10) * p;
+}
+
 function NumberField({
   label,
   unit,
@@ -310,6 +326,7 @@ function NumberField({
   max,
   step = 1,
   slider,
+  onPreview,
   onCommit,
 }: {
   label: string;
@@ -319,19 +336,34 @@ function NumberField({
   max: number;
   step?: number;
   slider?: boolean;
+  /** Live value while dragging or stepping with arrow keys; null when it ends. */
+  onPreview?: (v: number | null) => void;
   /** Returns false when the value was refused; the field then shows the last good value. */
   onCommit: (v: number) => boolean;
 }) {
   const [draft, setDraft] = useState(String(value));
+  // The range is fixed while the slider moves, so the thumb never jumps under the pointer.
+  const range = useRef(max);
   // True only after the person moves the slider. Focus alone (or a Tab keyup)
   // must not commit: the browser snaps the thumb to the step grid, which would
   // quietly change the value and add an undo step.
   const sliderMoved = useRef(false);
+  if (!sliderMoved.current) range.current = max;
   useEffect(() => setDraft(String(value)), [value]);
   const commit = (raw: string) => {
+    onPreview?.(null);
     const n = Number(raw);
     if (Number.isFinite(n) && n !== value && onCommit(n)) return;
     setDraft(String(value));
+  };
+  const decimals = (String(step).split('.')[1] ?? '').length;
+  const nudge = (dir: 1 | -1, big: boolean) => {
+    const base = Number(draft);
+    const from = Number.isFinite(base) ? base : value;
+    const next = Math.max(min, from + dir * step * (big ? 10 : 1));
+    const text = String(Number(next.toFixed(decimals)));
+    setDraft(text);
+    onPreview?.(Number(text));
   };
   const commitSlider = (raw: string) => {
     if (!sliderMoved.current) return;
@@ -360,7 +392,16 @@ function NumberField({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={(e) => commit(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              else if (e.key === 'Escape') {
+                onPreview?.(null);
+                setDraft(String(value));
+              } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                nudge(e.key === 'ArrowUp' ? 1 : -1, e.shiftKey);
+              }
+            }}
             style={{
               width: 72,
               height: 32,
@@ -380,12 +421,13 @@ function NumberField({
           type="range"
           aria-label={`${label} slider`}
           min={min}
-          max={max}
+          max={range.current}
           step={step}
           value={Number(draft) || 0}
           onChange={(e) => {
             sliderMoved.current = true;
             setDraft(e.target.value);
+            onPreview?.(Number(e.target.value));
           }}
           onPointerUp={(e) => commitSlider(e.currentTarget.value)}
           onKeyUp={(e) => commitSlider(e.currentTarget.value)}
