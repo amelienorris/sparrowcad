@@ -6,6 +6,7 @@ import {
   cut as makeCut,
   hole as makeHole,
   pattern as makePattern,
+  mirror as makeMirror,
   PATTERNABLE,
   extrude as makeExtrude,
   revolve as makeRevolve,
@@ -179,6 +180,13 @@ export function Workspace({
         label: 'Pattern',
         enabled: !!seed && hasBody,
         act: () => seed && add(makePattern(doc, [seed])),
+      },
+      {
+        id: 'mirror',
+        icon: 'mirror',
+        label: 'Mirror',
+        enabled: !!seed && hasBody,
+        act: () => seed && add(makeMirror(doc, [seed])),
       },
       {
         id: 'fillet',
@@ -649,7 +657,7 @@ export function Workspace({
           onCancelPick={() => setPicking(null)}
           axisLines={axisLines}
           patternSeeds={
-            feature?.type === 'pattern'
+            feature?.type === 'pattern' || feature?.type === 'mirror'
               ? feature.features.map(
                   (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
                 )

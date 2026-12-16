@@ -14,6 +14,7 @@ import {
   hole,
   holeCenters,
   pattern,
+  mirror,
   newId,
   nextName,
   readSpcad,
@@ -71,6 +72,13 @@ export type FeatureSpec =
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
   | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
   | { type: 'shell'; name?: string; thickness: number; faces: string[] }
+  | {
+      type: 'mirror';
+      name?: string;
+      /** Extrudes, cuts or holes to mirror, by name or id. */
+      features: string[];
+      across?: 'vertical' | 'horizontal';
+    }
   | {
       type: 'pattern';
       name?: string;
@@ -395,6 +403,13 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         radius: spec.radius,
         edges: edgeSelector(spec.edges ?? 'all'),
       };
+    case 'mirror': {
+      const base = mirror(
+        doc,
+        spec.features.map((r) => resolveFeature(doc, r)),
+      );
+      return { ...base, name, across: spec.across ?? base.across };
+    }
     case 'pattern': {
       const base = pattern(
         doc,
@@ -482,6 +497,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
   shell: ['name', 'suppressed', 'thickness', 'faces'],
+  mirror: ['name', 'suppressed', 'features', 'across'],
   pattern: ['name', 'suppressed', 'features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: [
     'name',
@@ -608,6 +624,12 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       };
     case 'shell':
       return { ...common, thickness: f.thickness, faces: f.faces };
+    case 'mirror':
+      return {
+        ...common,
+        features: f.features.map((id) => findFeature(doc, id)?.name ?? id),
+        across: f.across,
+      };
     case 'pattern':
       return {
         ...common,

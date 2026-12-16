@@ -8,6 +8,7 @@ import {
   type ShellFeature,
   type HoleFeature,
   type PatternFeature,
+  type MirrorFeature,
   type Feature,
   type FilletFeature,
   type SketchFeature,
@@ -131,5 +132,16 @@ export function pattern(doc: SparrowDocument, seeds: Feature[]): PatternFeature 
     spacing: 20,
     direction: 0,
     angle: 360,
+  };
+}
+
+/** A copy reflected across the sketch's vertical axis. */
+export function mirror(doc: SparrowDocument, seeds: Feature[]): MirrorFeature {
+  return {
+    id: newId(),
+    type: 'mirror',
+    name: nextName(doc, 'mirror'),
+    features: seeds.map((f) => f.id),
+    across: 'vertical',
   };
 }

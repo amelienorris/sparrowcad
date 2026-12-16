@@ -247,6 +247,20 @@ describe('AgentSession', () => {
     expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 1);
   });
 
+  it('mirrors a hole across the sketch axis', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'point', center: [-12, 4] }] });
+    await s.addFeature({ type: 'hole', sketch: 'Sketch 2', diameter: 4 });
+    await s.addFeature({ type: 'mirror', features: ['Hole 1'] });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[4]).toMatchObject({
+      name: 'Mirror 1',
+      params: { features: ['Hole 1'], across: 'vertical' },
+    });
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 1);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);
