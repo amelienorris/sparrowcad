@@ -756,7 +756,7 @@ export function Workspace({
                 ? 'Rebuilding…'
                 : failedCount
                   ? `${failedCount} ${failedCount === 1 ? 'feature needs' : 'features need'} attention`
-                  : result
+                  : result && part.features.length && !isLearner(prefs.experience)
                     ? `Rebuilt in ${Math.max(1, Math.round(result.ms))} ms`
                     : 'Ready'}
         </span>
@@ -766,13 +766,16 @@ export function Workspace({
             {(volume / 1000).toFixed(2)} cm³ · {((volume / 1000) * PLA_DENSITY).toFixed(1)} g PLA
           </span>
         )}
-        <span data-ui-id="status.engine" style={{ marginLeft: 'auto' }}>
-          {engineName === 'native'
-            ? 'Open CASCADE · native'
-            : engineName === 'wasm'
-              ? 'Open CASCADE · WebAssembly'
-              : 'Open CASCADE'}
-        </span>
+        {/* Engine details are for people who know what they mean. */}
+        {!isLearner(prefs.experience) && (
+          <span data-ui-id="status.engine" style={{ marginLeft: 'auto' }}>
+            {engineName === 'native'
+              ? 'Open CASCADE · native'
+              : engineName === 'wasm'
+                ? 'Open CASCADE · WebAssembly'
+                : 'Open CASCADE'}
+          </span>
+        )}
       </footer>
     </>
   );

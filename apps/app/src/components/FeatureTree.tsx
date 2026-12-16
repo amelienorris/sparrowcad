@@ -317,7 +317,7 @@ function RollbackBar({
       draggable
       data-ui-id="tree.rollback"
       aria-label="Rollback bar. Use arrow keys to move."
-      title="Drag to roll back"
+      title="Drag up to hide later features"
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', 'rollback');
