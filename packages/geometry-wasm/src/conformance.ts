@@ -431,6 +431,36 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.edgeNames).toContain('e1/end:b|k1/bevel:e1/end:b&e1/side:b');
       });
 
+      it('shells a box open at the top and names the inside', async () => {
+        const { shape } = await box(40, 20);
+        const s = await client.request({
+          op: 'shell',
+          shape,
+          thickness: 2,
+          faces: ['e1/end:b'],
+          name: 'h1',
+        });
+        const v = await client.request({ op: 'measure', shape: s.shape });
+        expect(v.volume).toBeCloseTo(8000 - 36 * 16 * 8, 3);
+        const m = await mesh(s.shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'e1/end:b',
+          'e1/side:b',
+          'e1/side:l',
+          'e1/side:r',
+          'e1/side:t',
+          'e1/start:b',
+          'h1/inner:e1/side:b',
+          'h1/inner:e1/side:l',
+          'h1/inner:e1/side:r',
+          'h1/inner:e1/side:t',
+          'h1/inner:e1/start:b',
+        ]);
+        await expect(
+          client.request({ op: 'shell', shape, thickness: 2, faces: ['e1/end:x'] }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
+      });
+
       it('reports named edges that no longer exist', async () => {
         const { shape } = await box(40, 20);
         await expect(

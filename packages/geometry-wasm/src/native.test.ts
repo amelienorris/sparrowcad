@@ -118,6 +118,37 @@ if (bin && modeling) {
       },
     } as const;
 
+    it('names a shell the same way', async () => {
+      const wasm = (await createNodeGeometryClient()).client;
+      const native = await start();
+      try {
+        const [a, b] = await Promise.all(
+          [wasm, native].map(async (c) => {
+            const { shape } = await c.request(knob);
+            const s = await c.request({
+              op: 'shell',
+              shape,
+              thickness: 0.5,
+              faces: ['v1/start:a', 'v1/end:a'],
+              name: 's1',
+            });
+            const mesh = await c.request({ op: 'tessellate', shape: s.shape });
+            const m = await c.request({ op: 'measure', shape: s.shape });
+            return {
+              faces: [...mesh.faceNames].sort(),
+              edges: [...mesh.edgeNames].sort(),
+              v: m.volume,
+            };
+          }),
+        );
+        expect(b!.faces).toEqual(a!.faces);
+        expect(b!.edges).toEqual(a!.edges);
+        expect(b!.v).toBeCloseTo(a!.v, 2);
+      } finally {
+        native.close();
+      }
+    });
+
     it('names a revolve the same way', async () => {
       const wasm = (await createNodeGeometryClient()).client;
       const native = await start();

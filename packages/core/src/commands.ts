@@ -128,6 +128,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   revolve: ['axis', 'angle'],
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
+  shell: ['thickness', 'faces'],
 };
 
 /** Writes params into a feature; returns the previous values for the inverse. */
@@ -182,6 +183,11 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
       return;
     }
+    case 'shell':
+      if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
     case 'fillet':
     case 'chamfer':
       if (f.type === 'fillet' && !positive(f.radius))

@@ -14,9 +14,12 @@ export type Engine = 'native' | 'wasm';
 
 const MODELING: GeometryOp[] = [
   'extrude',
+  'revolve',
   'fuse',
   'cut',
   'fillet',
+  'chamfer',
+  'shell',
   'tessellate',
   'measure',
   'export',

@@ -61,6 +61,14 @@ export function validateRequest(req: unknown): string | null {
         return `${r.op}.${size} must be a positive number`;
       return checkEdgeOp(r, r.op as string);
     }
+    case 'shell':
+      if (!isStr(r.shape)) return 'shell.shape must be a shape id';
+      if (!isNum(r.thickness) || r.thickness <= 0)
+        return 'shell.thickness must be a positive number';
+      if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
+        return 'shell.faces must list at least one face name';
+      if (!isOptName(r.name)) return 'shell.name must be a name without |, # or &';
+      return null;
     case 'tessellate':
       if (!isStr(r.shape)) return 'tessellate.shape must be a shape id';
       if (r.tolerance !== undefined && (!isNum(r.tolerance) || r.tolerance <= 0))

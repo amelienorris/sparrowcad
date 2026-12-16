@@ -27,6 +27,7 @@
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Tool.hxx>
@@ -41,6 +42,7 @@
 #include <Standard_Version.hxx>
 #include <StlAPI_Writer.hxx>
 #include <TopExp.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
 
@@ -364,6 +366,41 @@ json Kernel::edgeOp(const json& req) {
           }
       },
       name + "/corner");
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+json Kernel::shell(const json& req) {
+  const Kept& src = get(req["shape"]);
+  if (subShapes(src.shape, TopAbs_SOLID).Extent() == 0)
+    throw ServiceError("BAD_REQUEST", "shell needs a solid");
+  const std::string name = req.value("name", "shell");
+  const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  TopTools_ListOfShape openFaces;
+  for (int i : r.positions) openFaces.Append(faces(i + 1));
+  BRepOffsetAPI_MakeThickSolid mk;
+  mk.MakeThickSolidByJoin(src.shape, openFaces, -req["thickness"].get<double>(), 1e-6);
+  mk.Build();
+  if (!mk.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "shell failed");
+  const TopoDS_Shape result = mk.Shape();
+  // An open face becomes the rim and keeps its name; each wall gets an
+  // inside face named after it.
+  Names names = carryNames(
+      mk, result, {{src.shape, src.faces}},
+      [&](const TopTools_IndexedMapOfShape& out_faces, std::vector<std::optional<std::string>>& out) {
+        for (int i = 1; i <= faces.Extent(); ++i)
+          for (const auto& g : mk.Generated(faces(i))) {
+            const int pos = out_faces.FindIndex(g);
+            if (pos > 0 && !out[pos - 1])
+              out[pos - 1] = name + "/inner:" + replaceAll(src.faces[i - 1], '|', '&');
+          }
+      },
+      name + "/face");
   return {{"shape", keep(result, std::move(names))}};
 }
 

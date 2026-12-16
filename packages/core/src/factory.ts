@@ -5,6 +5,7 @@ import {
   type CutFeature,
   type ExtrudeFeature,
   type RevolveFeature,
+  type ShellFeature,
   type FilletFeature,
   type SketchFeature,
   type SparrowDocument,
@@ -92,4 +93,8 @@ export function revolve(doc: SparrowDocument, sketch: SketchFeature, angle = 360
     axis: line ? { kind: 'line', line: line.id } : { kind: 'vertical' },
     angle,
   };
+}
+
+export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
+  return { id: newId(), type: 'shell', name: nextName(doc, 'shell'), thickness, faces: [] };
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
   chamfer as makeChamfer,
+  shell as makeShell,
   cut as makeCut,
   extrude as makeExtrude,
   revolve as makeRevolve,
@@ -82,9 +83,10 @@ export function Workspace({
   useEffect(() => {
     void engine.then(setEngineName);
   }, [engine]);
-  /** Edge picking for a fillet or chamfer: shows the body it starts from. */
+  /** Edge or face picking for a feature: shows the body it starts from. */
   const [picking, setPicking] = useState<{
     id: Id;
+    kind: 'edges' | 'faces';
     picked: Set<string>;
     mesh: MeshData | null;
   } | null>(null);
@@ -163,6 +165,18 @@ export function Workspace({
         act: () => add(makeFillet(doc)),
       },
       {
+        id: 'shell',
+        icon: 'shell',
+        label: 'Shell',
+        enabled: hasBody,
+        act: () => {
+          const f = makeShell(doc);
+          add(f);
+          // A shell needs open faces, so start picking them straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -233,17 +247,29 @@ export function Workspace({
   }, [bus]);
 
   const startPicking = async (f: Feature) => {
-    if (!usesEdges(f)) return;
+    if (!usesEdges(f) && f.type !== 'shell') return;
+    const kind = f.type === 'shell' ? 'faces' : 'edges';
     const before = result?.before.get(f.id);
     if (!before) {
-      setError('There is no solid to pick edges on yet.');
+      setError(`There is no solid to pick ${kind} on yet.`);
       return;
     }
-    const picked = new Set(f.edges.kind === 'names' ? f.edges.names : []);
-    setPicking({ id: f.id, picked, mesh: null });
+    const picked = new Set(
+      f.type === 'shell' ? f.faces : f.edges.kind === 'names' ? f.edges.names : [],
+    );
+    setPicking({ id: f.id, kind, picked, mesh: null });
     const mesh = await rebuilder.mesh(before);
     setPicking((p) => (p?.id === f.id ? { ...p, mesh } : p));
   };
+  /** A feature to start picking for once its rebuild is in. */
+  const [pendingPick, setPendingPick] = useState<Id | null>(null);
+  useEffect(() => {
+    if (!pendingPick || result?.doc !== doc) return;
+    const f = part.features.find((x) => x.id === pendingPick);
+    setPendingPick(null);
+    if (f) void startPicking(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPick, result, doc]);
   const finishPicking = () => {
     const f = part.features.find((x) => x.id === picking?.id);
     if (f && picking?.picked.size)
@@ -251,7 +277,10 @@ export function Workspace({
         {
           type: 'feature.update',
           id: f.id,
-          params: { edges: { kind: 'names', names: [...picking.picked] } },
+          params:
+            picking.kind === 'faces'
+              ? { faces: [...picking.picked] }
+              : { edges: { kind: 'names', names: [...picking.picked] } },
         },
         `Edit ${f.name}`,
       );
@@ -432,6 +461,7 @@ export function Workspace({
             mesh={picking?.mesh ?? result?.body?.mesh ?? null}
             picking={
               picking && {
+                kind: picking.kind,
                 picked: picking.picked,
                 onToggle: (name) =>
                   setPicking((p) => {

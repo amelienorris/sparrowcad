@@ -14,6 +14,7 @@ import {
   sketch as emptySketchFeature,
   rectangleSketch,
   revolve,
+  shell,
   addLine,
   addRectangle,
   removeFromSketch,
@@ -399,6 +400,56 @@ describe('rebuild', () => {
       state: 'error',
       message: 'The outline crosses the axis.',
     });
+  });
+
+  it('hollows the body with the picked face open, and undoes it', async () => {
+    const { bus, ex } = startPart();
+    const rb = new Rebuilder(geometry);
+    const plain = await rb.rebuild(bus.doc);
+    const top = plain.body!.mesh.faceNames.find((n) => n.startsWith(`${ex.id}/end:`))!;
+    const h = { ...shell(bus.doc, 2), faces: [top] };
+    bus.execute({ type: 'feature.add', feature: h });
+    expect(h.name).toBe('Shell 1');
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 36 * 16 * 8, 2);
+    const side = plain.body!.mesh.faceNames.find((n) => n.startsWith(`${ex.id}/side:`))!;
+    bus.execute({ type: 'feature.update', id: h.id, params: { faces: [top, side] } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toEqual({ state: 'ok' });
+    bus.execute({ type: 'feature.update', id: h.id, params: { faces: [] } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toMatchObject({ message: 'Pick the faces to leave open.' });
+    bus.undo();
+    bus.undo();
+    expect(bus.doc.part.features[2]).toMatchObject({ faces: [top] });
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: h.id, params: { thickness: 0 } }),
+    ).toThrow('Thickness must be more than 0 mm.');
+  });
+
+  it('explains walls that are too thick and a picked face that is gone', async () => {
+    const { bus, ex } = startPart();
+    const h = { ...shell(bus.doc, 12), faces: [`${ex.id}/end:nope`] };
+    const top = (await new Rebuilder(geometry).rebuild(bus.doc)).body!.mesh.faceNames.find((n) =>
+      n.startsWith(`${ex.id}/end:`),
+    )!;
+    bus.execute({ type: 'feature.add', feature: h });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toMatchObject({
+      message: '1 picked face is gone.',
+      fix: { params: { faces: [] } },
+    });
+    bus.execute({ type: 'feature.update', id: h.id, params: { faces: [top] } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toMatchObject({
+      state: 'error',
+      message: 'The walls are too thick for this body.',
+      fix: { params: { thickness: 2 } },
+    });
+    bus.execute({ type: 'feature.update', id: h.id, params: { thickness: 2 } });
+    expect((await rb.rebuild(bus.doc)).failed).toBeNull();
   });
 
   it('explains an open sketch', async () => {

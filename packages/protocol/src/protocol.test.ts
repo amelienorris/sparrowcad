@@ -149,6 +149,19 @@ describe('validateRequest', () => {
     expect(validateRequest({ ...ok, profile: {} })).toMatch(/revolve.profile/);
   });
 
+  it('checks shell requests', () => {
+    expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: ['f'] })).toBeNull();
+    expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: [] })).toMatch(
+      /at least one face/,
+    );
+    expect(validateRequest({ op: 'shell', shape: 's1', thickness: 0, faces: ['f'] })).toMatch(
+      /thickness/,
+    );
+    expect(validateRequest({ op: 'shell', shape: 's1', thickness: 1, faces: [3] })).toMatch(
+      /at least one face name/,
+    );
+  });
+
   it('checks cut requests', () => {
     expect(validateRequest({ op: 'cut', shape: 's1', tools: ['s2'] })).toBeNull();
     expect(validateRequest({ op: 'cut', shape: 's1', tools: [] })).toMatch(/at least 1/);

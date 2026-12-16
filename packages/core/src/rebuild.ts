@@ -207,6 +207,23 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'shell': {
+        if (!body)
+          throw new FriendlyError('There is no solid to hollow yet.', 'Add an extrude above it.');
+        if (!f.faces.length)
+          throw new FriendlyError('Pick the faces to leave open.', 'Use Pick faces.');
+        const key = `shell:${body.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'shell',
+            shape: body.shape,
+            thickness: f.thickness,
+            faces: f.faces,
+            name: f.id,
+          }),
+        );
+        return { shape, key };
+      }
       case 'chamfer': {
         if (!body)
           throw new FriendlyError('There is no solid to bevel yet.', 'Add an extrude above it.');
@@ -361,7 +378,41 @@ export class Rebuilder {
           : undefined,
       };
     }
+    if (
+      e instanceof GeometryServiceError &&
+      e.code === 'NOT_FOUND' &&
+      f.type === 'shell' &&
+      e.message.startsWith('missing faces: ')
+    ) {
+      const missing = new Set(e.message.slice('missing faces: '.length).split(', '));
+      const kept = f.faces.filter((n) => !missing.has(n));
+      const count = f.faces.length - kept.length;
+      return {
+        state: 'error',
+        message: `${count === 1 ? '1 picked face is' : `${count} picked faces are`} gone.`,
+        hint: 'Skip them, or pick the faces again.',
+        fix: { label: 'Skip missing', params: { faces: kept } },
+      };
+    }
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'shell' && body) {
+        const m = await this.geometry
+          .request({ op: 'measure', shape: body.shape })
+          .catch(() => null);
+        const safe = m ? suggestShell(m) : undefined;
+        if (safe === undefined || safe >= f.thickness)
+          return {
+            state: 'error',
+            message: 'This body could not be hollowed.',
+            hint: 'Try thinner walls, or open different faces.',
+          };
+        return {
+          state: 'error',
+          message: 'The walls are too thick for this body.',
+          hint: `Try ${safe} mm or less.`,
+          fix: { label: `Use ${safe} mm`, params: { thickness: safe } },
+        };
+      }
       if (f.type === 'fillet' && body) {
         const m = await this.geometry
           .request({ op: 'measure', shape: body.shape })
@@ -432,6 +483,12 @@ class FriendlyError extends Error {
   ) {
     super(message);
   }
+}
+
+/** A safe wall thickness: a fifth of the thinnest dimension of the body. */
+export function suggestShell(m: MeasureResult): number {
+  const dims = [0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!);
+  return Math.max(0.1, Math.floor(Math.min(...dims) * 0.2 * 10) / 10);
 }
 
 /** A safe fillet size: a bit under half the thinnest dimension of the body. */

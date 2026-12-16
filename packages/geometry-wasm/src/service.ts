@@ -35,6 +35,7 @@ const OPS: GeometryOp[] = [
   'cut',
   'fillet',
   'chamfer',
+  'shell',
   'tessellate',
   'measure',
   'export',
@@ -127,6 +128,8 @@ export class OcctGeometryService {
         return { shape: this.edgeOp(req) };
       case 'chamfer':
         return { shape: this.edgeOp(req) };
+      case 'shell':
+        return { shape: this.shell(req) };
       case 'tessellate':
         return this.tessellate(req.shape, req.tolerance ?? 0.05);
       case 'measure': {
@@ -368,6 +371,43 @@ export class OcctGeometryService {
       return this.keep(ev.result, names);
     } finally {
       for (const e of edges) this.k.release(e);
+    }
+  }
+
+  private shell(req: Extract<GeometryRequest, { op: 'shell' }>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    if (this.k.subShapeCount(src, 'solid') === 0)
+      throw new ServiceError('BAD_REQUEST', 'shell needs a solid');
+    const name = req.name ?? 'shell';
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      const ev = this.k.shellWithHistory(
+        src,
+        positions.map((i) => faces[i]!),
+        req.thickness,
+        1e-6,
+        this.k.subShapeHashes(src, 'face', HASH_BOUND),
+        HASH_BOUND,
+      );
+      // An open face becomes the rim and keeps its name; each wall gets an
+      // inside face named after it.
+      const names = carryNames(
+        this.k,
+        ev,
+        [{ shape: src, names: srcNames }],
+        (out) => {
+          for (const g of historyGroups(ev.generatedIndexed))
+            for (const pos of g.faces)
+              out[pos] ??= `${name}/inner:${(srcNames[g.sub] ?? 'face').replaceAll('|', '&')}`;
+        },
+        `${name}/face`,
+      );
+      return this.keep(ev.result, names);
+    } finally {
+      for (const f of faces) this.k.release(f);
     }
   }
 

@@ -81,6 +81,11 @@ export type GeometryRequest =
   | { op: 'fillet'; shape: ShapeId; radius: number; edges: EdgeSelector; name?: string }
   /** Bevels edges by an equal setback on both faces. */
   | { op: 'chamfer'; shape: ShapeId; distance: number; edges: EdgeSelector; name?: string }
+  /**
+   * Hollows a solid: walls `thickness` thick, measured inward, with the named
+   * faces (at least one) left open.
+   */
+  | { op: 'shell'; shape: ShapeId; thickness: number; faces: readonly string[]; name?: string }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -144,6 +149,7 @@ export interface RequestResultMap {
   cut: ShapeResult;
   fillet: ShapeResult;
   chamfer: ShapeResult;
+  shell: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;
   export: ExportResult;
@@ -154,8 +160,9 @@ export type RequestOf<Op extends GeometryOp> = Extract<GeometryRequest, { op: Op
 export type ResultOf<Op extends GeometryOp> = RequestResultMap[Op];
 
 /**
- * NOT_FOUND also covers named edges that no longer exist; the message then
- * starts with "missing edges:" followed by the names, comma separated.
+ * NOT_FOUND also covers named edges or faces that no longer exist; the message
+ * then starts with "missing edges:" or "missing faces:" followed by the names,
+ * comma separated.
  */
 export type GeometryErrorCode =
   | 'BAD_REQUEST'
