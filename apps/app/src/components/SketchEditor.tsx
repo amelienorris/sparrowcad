@@ -40,6 +40,8 @@ export type SketchTool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
 interface Props {
   feature: SketchFeature;
   solver: SketchSolver;
+  /** Plain words instead of degrees-of-freedom jargon. */
+  learner: boolean;
   /** Commits a solved sketch as one undo step. Returns false if refused. */
   onCommit: (sketch: Sketch, label: string) => boolean;
   onDone: () => void;
@@ -63,7 +65,7 @@ const TOOLS: { id: SketchTool; label: string; key: string; path: string }[] = [
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
-export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: Props) {
+export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMessage }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState<Omit<View, 'w' | 'h'>>(() => initialView(feature.sketch));
@@ -498,12 +500,19 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
           ? 'var(--ink)'
           : 'var(--sel)';
 
-  const stateText =
-    result.state === 'over'
-      ? 'Over-defined. Remove the red constraint.'
+  const stateText = !committed.geometry.length
+    ? 'Draw a shape'
+    : result.state === 'over'
+      ? learner
+        ? 'Too many rules. Remove the red one.'
+        : 'Over-defined. Remove the red constraint.'
       : result.state === 'full'
-        ? 'Fully defined'
-        : `${result.dof} ${result.dof === 1 ? 'way' : 'ways'} left to move`;
+        ? learner
+          ? 'Locked in place'
+          : 'Fully defined'
+        : learner
+          ? 'Not locked yet: add sizes'
+          : `${result.dof} ${result.dof === 1 ? 'way' : 'ways'} left to move`;
 
   return (
     <div
