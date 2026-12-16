@@ -230,6 +230,23 @@ describe('AgentSession', () => {
     ).rejects.toThrow(/not both/);
   });
 
+  it('repeats a hole round the origin and edits the pattern', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'point', center: [8, 0] }] });
+    await s.addFeature({ type: 'hole', sketch: 'Sketch 2', diameter: 4 });
+    await s.addFeature({ type: 'pattern', features: ['Hole 1'], kind: 'circular', count: 4 });
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.features[4]).toMatchObject({
+      name: 'Pattern 1',
+      params: { features: ['Hole 1'], kind: 'circular', count: 4, angle: 360 },
+    });
+    expect(tree.body!.volume).toBeCloseTo(8000 - 4 * Math.PI * 4 * 10, 1);
+    await s.setParameter('Pattern 1', 'count', 2);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 1);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

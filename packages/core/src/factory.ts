@@ -7,6 +7,8 @@ import {
   type RevolveFeature,
   type ShellFeature,
   type HoleFeature,
+  type PatternFeature,
+  type Feature,
   type FilletFeature,
   type SketchFeature,
   type SparrowDocument,
@@ -114,5 +116,20 @@ export function hole(doc: SparrowDocument, sketch: SketchFeature): HoleFeature {
     flip: false,
     counterbore: { diameter: 10, depth: 5.5 },
     countersink: { diameter: 11, angle: 90 },
+  };
+}
+
+/** Three in a row, 20 mm apart along the sketch's horizontal axis. */
+export function pattern(doc: SparrowDocument, seeds: Feature[]): PatternFeature {
+  return {
+    id: newId(),
+    type: 'pattern',
+    name: nextName(doc, 'pattern'),
+    features: seeds.map((f) => f.id),
+    kind: 'linear',
+    count: 3,
+    spacing: 20,
+    direction: 0,
+    angle: 360,
   };
 }

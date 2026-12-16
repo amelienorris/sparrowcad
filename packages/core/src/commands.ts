@@ -4,6 +4,7 @@ import { checkSketch } from './sketch/check.js';
 import {
   activeFeatures,
   findFeature,
+  PATTERNABLE,
   usesSketch,
   type Feature,
   type Id,
@@ -66,6 +67,13 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       if (dependents.length)
         throw new CommandError(
           `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
+        );
+      const patterns = part.features.filter(
+        (f) => f.type === 'pattern' && f.features.includes(cmd.id),
+      );
+      if (patterns.length)
+        throw new CommandError(
+          `${patterns.map((d) => d.name).join(', ')} repeats this feature. Delete ${patterns.length > 1 ? 'those' : 'it'} first.`,
         );
       const [removed] = part.features.splice(index, 1);
       if (part.rollback !== null && index < part.rollback) part.rollback--;
@@ -130,6 +138,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
+  pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
 };
 
@@ -214,6 +223,29 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       const sketch = findFeature(doc, f.sketch);
       if (!sketch || sketch.type !== 'sketch')
         throw new CommandError('Hole needs a sketch with points to work from.');
+      return;
+    }
+    case 'pattern': {
+      if (f.kind !== 'linear' && f.kind !== 'circular')
+        throw new CommandError('Pick a linear or circular pattern.');
+      if (!(Number.isInteger(f.count) && f.count >= 2 && f.count <= 100))
+        throw new CommandError('Count must be a whole number from 2 to 100.');
+      if (!positive(f.spacing)) throw new CommandError('Spacing must be more than 0 mm.');
+      if (!(typeof f.direction === 'number' && Number.isFinite(f.direction)))
+        throw new CommandError('Direction is an angle in degrees.');
+      if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
+        throw new CommandError('Angle must be more than 0° and at most 360°.');
+      if (!Array.isArray(f.features) || !f.features.length)
+        throw new CommandError('Pick at least one feature to repeat.');
+      const at = doc.part.features.findIndex((x) => x.id === f.id);
+      for (const id of f.features) {
+        const i = doc.part.features.findIndex((x) => x.id === id);
+        const seed = doc.part.features[i];
+        if (!seed) throw new CommandError('A feature to repeat is missing.');
+        if (!PATTERNABLE.includes(seed.type))
+          throw new CommandError('Patterns repeat extrudes, cuts and holes.');
+        if (at >= 0 && i > at) throw new CommandError(`${seed.name} comes after the pattern.`);
+      }
       return;
     }
     case 'shell':

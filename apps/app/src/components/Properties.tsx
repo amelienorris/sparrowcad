@@ -6,6 +6,7 @@ import {
   type Feature,
   type FeatureStatus,
   type HoleFeature,
+  type PatternFeature,
 } from '@sparrowcad/core';
 import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
@@ -28,6 +29,8 @@ interface Props {
   onCancelPick: () => void;
   /** Lines a revolve can turn round, from its sketch. */
   axisLines: { id: string; label: string }[];
+  /** Names of the features the selected pattern repeats. */
+  patternSeeds: string[];
 }
 
 export function Properties({
@@ -43,6 +46,7 @@ export function Properties({
   onPickEdges,
   onCancelPick,
   axisLines,
+  patternSeeds,
 }: Props) {
   return (
     <aside
@@ -88,6 +92,7 @@ export function Properties({
                   chamfer: 'Chamfer',
                   shell: 'Shell',
                   hole: 'Hole',
+                  pattern: 'Pattern',
                 }[feature.type]
               }
             </span>
@@ -208,6 +213,14 @@ export function Properties({
                   }
                 />
               </>
+            )}
+            {feature.type === 'pattern' && (
+              <PatternFields
+                pattern={feature}
+                seedNames={patternSeeds}
+                onChange={onChange}
+                onPreview={onPreview}
+              />
             )}
             {feature.type === 'hole' && (
               <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
@@ -568,6 +581,87 @@ function NumberField({
         />
       )}
     </div>
+  );
+}
+
+function PatternFields({
+  pattern: f,
+  seedNames,
+  onChange,
+  onPreview,
+}: {
+  pattern: PatternFeature;
+  seedNames: string[];
+  onChange: Props['onChange'];
+  onPreview: Props['onPreview'];
+}) {
+  const live = (key: string) => ({
+    onPreview: (v: number | null) => onPreview(v === null ? null : { [key]: v }),
+    onCommit: (v: number) => onChange({ [key]: v }),
+  });
+  const ways: [string, string][] = [
+    ['0', 'Right'],
+    ['90', 'Up'],
+    ['180', 'Left'],
+    ['270', 'Down'],
+  ];
+  const dir = String(f.direction);
+  return (
+    <>
+      <span data-ui-id="properties.repeats" style={{ fontSize: 13 }}>
+        Repeats {seedNames.join(', ') || 'nothing'}
+      </span>
+      <Select
+        label="Type"
+        value={f.kind}
+        options={[
+          ['linear', 'In a row'],
+          ['circular', 'Round the origin'],
+        ]}
+        onChange={(kind) => onChange({ kind })}
+      />
+      <NumberField
+        label="Count"
+        unit="in all"
+        value={f.count}
+        min={2}
+        max={Math.max(12, f.count)}
+        step={1}
+        slider
+        {...live('count')}
+      />
+      {f.kind === 'linear' ? (
+        <>
+          <NumberField
+            label="Spacing"
+            unit="mm"
+            value={f.spacing}
+            min={0.5}
+            max={niceCeil(Math.max(50, f.spacing * 2))}
+            step={0.5}
+            slider
+            {...live('spacing')}
+          />
+          <Select
+            label="Direction"
+            value={dir}
+            options={ways.some(([v]) => v === dir) ? ways : [...ways, [dir, `${dir}°`]]}
+            onChange={(v) => onChange({ direction: Number(v) })}
+          />
+        </>
+      ) : (
+        <NumberField
+          label="Angle"
+          unit="°"
+          value={f.angle}
+          min={1}
+          max={360}
+          step={1}
+          slider
+          {...live('angle')}
+        />
+      )}
+    </>
   );
 }
 

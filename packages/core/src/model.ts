@@ -120,6 +120,28 @@ export interface HoleFeature extends FeatureBase {
   countersink: { diameter: number; angle: number };
 }
 
+/**
+ * Repeats sketch-based features (extrude, cut, hole) by moving their sketches:
+ * in a row, or round the sketch origin. Copies are counted with the original.
+ */
+export interface PatternFeature extends FeatureBase {
+  type: 'pattern';
+  /** The features to repeat, in tree order. */
+  features: Id[];
+  kind: 'linear' | 'circular';
+  /** How many in all, the original included. At least 2. */
+  count: number;
+  /** Linear: mm between copies. */
+  spacing: number;
+  /** Linear: the direction in the sketch, degrees from its horizontal axis. */
+  direction: number;
+  /** Circular: degrees the copies spread over; 360 spaces them evenly round. */
+  angle: number;
+}
+
+/** Features a pattern can repeat. */
+export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
+
 export type Feature =
   | SketchFeature
   | ExtrudeFeature
@@ -128,7 +150,8 @@ export type Feature =
   | FilletFeature
   | ChamferFeature
   | ShellFeature
-  | HoleFeature;
+  | HoleFeature
+  | PatternFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -146,7 +169,14 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
             ? { thickness?: number; faces?: string[] }
             : T extends 'hole'
               ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
-              : never;
+              : T extends 'pattern'
+                ? Partial<
+                    Pick<
+                      PatternFeature,
+                      'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+                    >
+                  >
+                : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -194,6 +224,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     chamfer: 'Chamfer',
     shell: 'Shell',
     hole: 'Hole',
+    pattern: 'Pattern',
   }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;

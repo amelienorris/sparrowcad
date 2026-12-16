@@ -18,6 +18,7 @@ const ICON: Record<Feature['type'], IconName> = {
   chamfer: 'chamfer',
   shell: 'shell',
   hole: 'hole',
+  pattern: 'pattern',
 };
 
 export function describeFeature(f: Feature): string {
@@ -41,6 +42,8 @@ export function describeFeature(f: Feature): string {
       return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
     case 'shell':
       return `Shell · ${fmt(f.thickness)} mm · ${f.faces.length} open`;
+    case 'pattern':
+      return `Pattern · ${f.count} ${f.kind === 'linear' ? 'in a row' : 'round'}`;
     case 'hole':
       return `Hole · ⌀${fmt(f.diameter)} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
     case 'chamfer':

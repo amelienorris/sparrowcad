@@ -14,7 +14,7 @@ import {
   type ShapeId,
 } from '@sparrowcad/protocol';
 import { sketchRegions } from './sketch/profile.js';
-import { curvePoints, pointOf, type SketchPoint } from './sketch/model.js';
+import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
   activeFeatures,
   type CutFeature,
@@ -24,8 +24,10 @@ import {
   type RevolveFeature,
   type SketchFeature,
   type Id,
+  type PatternFeature,
   type SparrowDocument,
   usesEdges,
+  usesSketch,
 } from './model.js';
 
 export type FeatureStatus =
@@ -264,6 +266,48 @@ export class Rebuilder {
           }),
         );
         return { shape, key };
+      }
+      case 'pattern': {
+        if (!body)
+          throw new FriendlyError('There is nothing to repeat yet.', 'Add an extrude above it.');
+        let out: Body | null = body;
+        for (let i = 1; i < f.count; i++) {
+          const move = patternMove(f, i);
+          for (const id of f.features) {
+            const seed = doc.part.features.find((x) => x.id === id);
+            if (!seed || !usesSketch(seed) || seed.type === 'revolve')
+              throw new FriendlyError('A repeated feature is gone.', 'Pick the features again.');
+            const st = status.get(seed.id);
+            if (st?.state !== 'ok')
+              throw new FriendlyError(
+                `${seed.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'not built'}.`,
+                `Fix or unsuppress ${seed.name}.`,
+              );
+            const sketch = doc.part.features.find((x) => x.id === seed.sketch);
+            if (sketch?.type !== 'sketch')
+              throw new FriendlyError('Its sketch is missing.', `Fix ${seed.name}.`);
+            // The copy is the seed again, on a moved sketch, under a name of its own.
+            const copyId = `${seed.id}.${f.id}.${i}`;
+            const moved: SketchFeature = {
+              ...sketch,
+              id: `${sketch.id}.${f.id}.${i}`,
+              sketch: moveSketch(sketch.sketch, move),
+            };
+            const view = { ...doc, part: { ...doc.part, features: [...doc.part.features, moved] } };
+            const copy = { ...seed, id: copyId, sketch: moved.id } as Feature;
+            status.set(moved.id, { state: 'ok' });
+            try {
+              out = await this.feature(view, copy, out, status);
+            } catch (e) {
+              if (e instanceof FriendlyError)
+                throw new FriendlyError(`Copy ${i + 1}: ${e.message}`, e.hint);
+              throw e;
+            } finally {
+              status.delete(moved.id);
+            }
+          }
+        }
+        return out;
       }
       case 'shell': {
         if (!body)
@@ -519,6 +563,12 @@ export class Rebuilder {
           message: 'This shape could not be revolved.',
           hint: 'Keep the outline off the axis, or try a smaller angle.',
         };
+      if (f.type === 'pattern')
+        return {
+          state: 'error',
+          message: 'These copies could not be built.',
+          hint: 'Try fewer copies, or space them so they do not just touch.',
+        };
       if (f.type === 'hole')
         return {
           state: 'error',
@@ -547,6 +597,44 @@ class FriendlyError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Where copy i of a pattern goes: a turn round the sketch origin, then a shift. */
+export function patternMove(
+  f: PatternFeature,
+  i: number,
+): { turn: number; shift: [number, number] } {
+  if (f.kind === 'circular') {
+    const step = f.angle >= 360 ? 360 / f.count : f.angle / (f.count - 1);
+    return { turn: (step * i * Math.PI) / 180, shift: [0, 0] };
+  }
+  const d = (f.direction * Math.PI) / 180;
+  return { turn: 0, shift: [Math.cos(d) * f.spacing * i, Math.sin(d) * f.spacing * i] };
+}
+
+/**
+ * A sketch with every point moved. Ids stay, so curve tags and generated names
+ * line up. The fixed origin cannot move, so curves on it get a moved copy.
+ */
+function moveSketch(s: Sketch, m: { turn: number; shift: [number, number] }): Sketch {
+  const [c, sn] = [Math.cos(m.turn), Math.sin(m.turn)];
+  const moved = `${ORIGIN}+`;
+  let used = false;
+  const swap = (id: string) => (id === ORIGIN ? ((used = true), moved) : id);
+  const geometry: Sketch['geometry'] = s.geometry.map((g) => {
+    switch (g.kind) {
+      case 'point':
+        return { ...g, x: c * g.x - sn * g.y + m.shift[0], y: sn * g.x + c * g.y + m.shift[1] };
+      case 'line':
+        return { ...g, a: swap(g.a), b: swap(g.b) };
+      case 'circle':
+        return { ...g, center: swap(g.center) };
+      case 'arc':
+        return { ...g, center: swap(g.center), start: swap(g.start), end: swap(g.end) };
+    }
+  });
+  if (used) geometry.push({ id: moved, kind: 'point', x: m.shift[0], y: m.shift[1] });
+  return { ...s, geometry };
 }
 
 /** The sketch a feature builds from, once it has built. */

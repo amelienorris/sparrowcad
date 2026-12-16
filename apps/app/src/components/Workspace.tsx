@@ -5,6 +5,8 @@ import {
   shell as makeShell,
   cut as makeCut,
   hole as makeHole,
+  pattern as makePattern,
+  PATTERNABLE,
   extrude as makeExtrude,
   revolve as makeRevolve,
   fillet as makeFillet,
@@ -123,6 +125,12 @@ export function Workspace({
         )
       : [];
 
+  // A pattern repeats the selected feature, or else the last one it can repeat.
+  const seed =
+    (feature && PATTERNABLE.includes(feature.type) && active.includes(feature)
+      ? feature
+      : undefined) ?? [...active].reverse().find((f) => PATTERNABLE.includes(f.type));
+
   const add = (f: Feature) => {
     if (!run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) return;
     setSelected(f.id);
@@ -164,6 +172,13 @@ export function Workspace({
         label: 'Hole',
         enabled: !!freeSketch && hasBody,
         act: () => freeSketch && add(makeHole(doc, freeSketch)),
+      },
+      {
+        id: 'pattern',
+        icon: 'pattern',
+        label: 'Pattern',
+        enabled: !!seed && hasBody,
+        act: () => seed && add(makePattern(doc, [seed])),
       },
       {
         id: 'fillet',
@@ -495,6 +510,10 @@ export function Workspace({
               top: 16,
               left: '50%',
               transform: 'translateX(-50%)',
+              // Leaves room for the view buttons on the right; scrolls when the window is narrow.
+              maxWidth: 'calc(100% - 120px)',
+              overflowX: 'auto',
+              scrollbarWidth: 'thin',
               display: 'flex',
               gap: 2,
               padding: 4,
@@ -507,15 +526,16 @@ export function Workspace({
             {tools.map((t) => (
               <button
                 key={t.id}
-                className="btn ghost"
+                className="btn ghost toolbar-tool"
                 data-ui-id={`toolbar.${t.id}`}
                 disabled={!t.enabled}
                 onClick={t.act}
                 aria-label={t.label}
                 title={t.label}
+                style={{ flex: 'none', whiteSpace: 'nowrap' }}
               >
                 <Icon name={t.icon} />
-                {prefs.experience !== 'expert' && t.label}
+                {prefs.experience !== 'expert' && <span className="toolbar-label">{t.label}</span>}
               </button>
             ))}
           </div>
@@ -628,6 +648,13 @@ export function Workspace({
           onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
           onCancelPick={() => setPicking(null)}
           axisLines={axisLines}
+          patternSeeds={
+            feature?.type === 'pattern'
+              ? feature.features.map(
+                  (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
+                )
+              : []
+          }
         />
       </div>
 

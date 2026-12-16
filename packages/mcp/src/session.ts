@@ -13,6 +13,7 @@ import {
   findFeature,
   hole,
   holeCenters,
+  pattern,
   newId,
   nextName,
   readSpcad,
@@ -70,6 +71,17 @@ export type FeatureSpec =
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
   | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
   | { type: 'shell'; name?: string; thickness: number; faces: string[] }
+  | {
+      type: 'pattern';
+      name?: string;
+      /** Extrudes, cuts or holes to repeat, by name or id. */
+      features: string[];
+      kind?: 'linear' | 'circular';
+      count: number;
+      spacing?: number;
+      direction?: number;
+      angle?: number;
+    }
   | {
       type: 'hole';
       name?: string;
@@ -383,6 +395,21 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         radius: spec.radius,
         edges: edgeSelector(spec.edges ?? 'all'),
       };
+    case 'pattern': {
+      const base = pattern(
+        doc,
+        spec.features.map((r) => resolveFeature(doc, r)),
+      );
+      return {
+        ...base,
+        name,
+        kind: spec.kind ?? 'linear',
+        count: spec.count,
+        spacing: spec.spacing ?? base.spacing,
+        direction: spec.direction ?? base.direction,
+        angle: spec.angle ?? base.angle,
+      };
+    }
     case 'hole': {
       const sketch = resolveFeature(doc, spec.sketch);
       if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
@@ -455,6 +482,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
   shell: ['name', 'suppressed', 'thickness', 'faces'],
+  pattern: ['name', 'suppressed', 'features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: [
     'name',
     'suppressed',
@@ -517,6 +545,14 @@ function parameterCommand(
         params: { [group]: { ...f[group], [key]: value } },
       };
     }
+    case 'features':
+      if (!(Array.isArray(value) && value.every((v) => typeof v === 'string')))
+        throw new CommandError('features is a list of feature names.');
+      return {
+        type: 'feature.update',
+        id: f.id,
+        params: { features: value.map((r) => resolveFeature(doc, r).id) },
+      };
     case 'faces':
       if (!(Array.isArray(value) && value.length && value.every((v) => typeof v === 'string')))
         throw new CommandError('faces is a list of face names from get_tree.');
@@ -572,6 +608,16 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       };
     case 'shell':
       return { ...common, thickness: f.thickness, faces: f.faces };
+    case 'pattern':
+      return {
+        ...common,
+        features: f.features.map((id) => findFeature(doc, id)?.name ?? id),
+        kind: f.kind,
+        count: f.count,
+        ...(f.kind === 'linear'
+          ? { spacing: f.spacing, direction: f.direction }
+          : { angle: f.angle }),
+      };
     case 'hole':
       return {
         ...common,
