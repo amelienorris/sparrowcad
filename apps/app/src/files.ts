@@ -21,12 +21,11 @@ export function safeName(name: string) {
   return name.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'part';
 }
 
-export function saveDocument(doc: SparrowDocument, history: HistoryEntry[]) {
-  download(
-    writeSpcad(doc, history, 'sparrowcad-app'),
-    safeName(doc.name) + SPCAD_EXTENSION,
-    'application/zip',
-  );
+/** Downloads the document and returns the file name it was saved as. */
+export function saveDocument(doc: SparrowDocument, history: HistoryEntry[]): string {
+  const name = safeName(doc.name) + SPCAD_EXTENSION;
+  download(writeSpcad(doc, history, 'sparrowcad-app'), name, 'application/zip');
+  return name;
 }
 
 export function pickDocument(): Promise<ReturnType<typeof readSpcad> | null> {
