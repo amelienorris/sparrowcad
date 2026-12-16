@@ -31,7 +31,8 @@ export function describeFeature(f: Feature): string {
         ...(n ? [`${n} ${n === 1 ? 'curve' : 'curves'}`] : []),
         ...(p ? [`${p} ${p === 1 ? 'point' : 'points'}`] : []),
       ];
-      return `Sketch · ${PLANE_NAMES[f.plane]} · ${parts.join(' · ') || 'empty'}`;
+      const at = f.offset ? ` ${f.offset > 0 ? '+' : ''}${fmt(f.offset)} mm` : '';
+      return `Sketch · ${PLANE_NAMES[f.plane]}${at} · ${parts.join(' · ') || 'empty'}`;
     }
     case 'extrude':
       return `Extrude · ${fmt(f.depth)} mm`;

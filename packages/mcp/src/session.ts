@@ -54,7 +54,14 @@ export type SketchShape =
   | { kind: 'point'; center: [number, number] };
 
 export type FeatureSpec =
-  | { type: 'sketch'; name?: string; plane?: PlaneName; shapes: SketchShape[] }
+  | {
+      type: 'sketch';
+      name?: string;
+      plane?: PlaneName;
+      /** mm along the plane normal: 10 puts a top sketch on a 10 mm tall part. */
+      offset?: number;
+      shapes: SketchShape[];
+    }
   | {
       type: 'extrude' | 'cut';
       name?: string;
@@ -367,6 +374,7 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         type: 'sketch',
         name,
         plane: PLANES[spec.plane ?? 'top'],
+        ...(spec.offset ? { offset: spec.offset } : {}),
         sketch: buildSketch(spec.shapes),
       };
     }
@@ -490,7 +498,7 @@ function edgeSelector(edges: 'all' | string[]): EdgeSelector {
 
 /** Parameters an assistant can set, per feature type. */
 export const PARAMETERS: Record<Feature['type'], string[]> = {
-  sketch: ['name', 'suppressed', 'plane'],
+  sketch: ['name', 'suppressed', 'plane', 'offset'],
   extrude: ['name', 'suppressed', 'depth', 'direction'],
   cut: ['name', 'suppressed', 'depth', 'direction'],
   revolve: ['name', 'suppressed', 'angle', 'axis'],
@@ -595,6 +603,7 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       return {
         ...common,
         plane: PLANE_NAMES[f.plane],
+        offset: f.offset ?? 0,
         lines: count('line'),
         circles: count('circle'),
         points: holeCenters(f).length,

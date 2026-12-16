@@ -39,6 +39,8 @@ interface FeatureBase {
 export interface SketchFeature extends FeatureBase {
   type: 'sketch';
   plane: PlaneId;
+  /** mm along the plane normal, so a sketch can sit on top of a part. 0 when left out. */
+  offset?: number;
   sketch: Sketch;
 }
 
@@ -166,7 +168,7 @@ export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
 export type FeatureParams<T extends FeatureType> = T extends 'sketch'
-  ? { plane?: PlaneId }
+  ? { plane?: PlaneId; offset?: number }
   : T extends 'extrude' | 'cut'
     ? { depth?: number; direction?: ExtrudeDirection }
     : T extends 'revolve'

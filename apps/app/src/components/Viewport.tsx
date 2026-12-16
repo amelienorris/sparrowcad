@@ -4,7 +4,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { planeToWorld, type MeshData, type PolygonProfile } from '@sparrowcad/protocol';
+import {
+  PLANE_FRAMES,
+  planeToWorld,
+  type MeshData,
+  type PolygonProfile,
+} from '@sparrowcad/protocol';
 import type { MousePreset, Theme } from '../prefs';
 
 interface Props {
@@ -238,7 +243,12 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     if (!v) return;
     clear(v.sketches);
     for (const p of profiles) {
-      const pts = p.points.map((pt) => new THREE.Vector3(...planeToWorld(p.plane, pt)));
+      const n = PLANE_FRAMES[p.plane].normal;
+      const k = p.offset ?? 0;
+      const pts = p.points.map((pt) => {
+        const [x, y, z] = planeToWorld(p.plane, pt);
+        return new THREE.Vector3(x + n[0] * k, y + n[1] * k, z + n[2] * k);
+      });
       v.sketches.add(
         new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), v.materials.sketch),
       );

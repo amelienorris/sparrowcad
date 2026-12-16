@@ -116,6 +116,39 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.bbox.max[0]).toBeCloseTo(10, 4);
       });
 
+      it('extrudes and revolves on an offset plane', async () => {
+        const up = await client.request({
+          op: 'extrude',
+          profile: { ...rect(40, 20), offset: 5 },
+          depth: 10,
+          direction: 'one',
+        });
+        const a = await client.request({ op: 'measure', shape: up.shape });
+        expect(a.volume).toBeCloseTo(8000, 3);
+        expect(a.bbox.min[2]).toBeCloseTo(5, 6);
+        expect(a.bbox.max[2]).toBeCloseTo(15, 6);
+        // Front's normal is -Y, so an offset of 3 moves the ring to y = -3.
+        const ring = await client.request({
+          op: 'revolve',
+          profile: {
+            kind: 'polygon',
+            plane: 'XZ',
+            offset: 3,
+            points: [
+              [10, 0],
+              [20, 0],
+              [20, 5],
+              [10, 5],
+            ],
+          },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 360,
+        });
+        const b = await client.request({ op: 'measure', shape: ring.shape });
+        expect(b.volume).toBeCloseTo(Math.PI * 300 * 5, 1);
+        expect((b.bbox.min[1] + b.bbox.max[1]) / 2).toBeCloseTo(-3, 4);
+      });
+
       it('revolves a rectangle into a ring', async () => {
         const { shape } = await client.request({
           op: 'revolve',

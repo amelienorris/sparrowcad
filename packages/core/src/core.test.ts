@@ -619,6 +619,36 @@ describe('rebuild', () => {
     expect(bus.doc.part.features.at(-1)).toMatchObject({ across: 'vertical' });
   });
 
+  it('sketches on an offset plane to build on top of the part, and undoes it', async () => {
+    const { bus } = startPart();
+    const top = { ...circleSketch(bus, 0, 0, 5), offset: 10 };
+    bus.execute({ type: 'feature.add', feature: top });
+    const boss = extrude(bus.doc, top, 5);
+    bus.execute({ type: 'feature.add', feature: boss });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.failed).toBeNull();
+    expect(r.body!.measure.volume).toBeCloseTo(8000 + Math.PI * 25 * 5, 1);
+    expect(r.body!.measure.bbox.max[2]).toBeCloseTo(15, 6);
+
+    // A pocket cut down from the top face.
+    bus.execute({ type: 'feature.update', id: top.id, params: { offset: 10 } });
+    bus.execute({ type: 'feature.remove', id: boss.id });
+    const pocket = { ...cut(bus.doc, top, 4), direction: 'reverse' as const };
+    bus.execute({ type: 'feature.add', feature: pocket });
+    r = await rb.rebuild(bus.doc);
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - Math.PI * 25 * 4, 1);
+
+    bus.execute({ type: 'feature.update', id: top.id, params: { offset: 30 } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(pocket.id)).toMatchObject({ message: 'The cut misses the body.' });
+    bus.undo();
+    expect(bus.doc.part.features[2]).toMatchObject({ offset: 10 });
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: top.id, params: { offset: 'up' } }),
+    ).toThrow('Offset is a distance in mm.');
+  });
+
   it('explains walls that are too thick and a picked face that is gone', async () => {
     const { bus, ex } = startPart();
     const h = { ...shell(bus.doc, 12), faces: [`${ex.id}/end:nope`] };

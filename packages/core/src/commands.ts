@@ -131,7 +131,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
 }
 
 const EDITABLE: Record<Feature['type'], string[]> = {
-  sketch: ['plane'],
+  sketch: ['plane', 'offset'],
   extrude: ['depth', 'direction'],
   cut: ['depth', 'direction'],
   revolve: ['axis', 'angle'],
@@ -178,6 +178,8 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
     case 'sketch':
       if (!['XY', 'XZ', 'YZ'].includes(f.plane))
         throw new CommandError('Pick Top, Front or Right.');
+      if (f.offset !== undefined && !(typeof f.offset === 'number' && Number.isFinite(f.offset)))
+        throw new CommandError('Offset is a distance in mm.');
       {
         const problem = checkSketch(f.sketch);
         if (problem) throw new CommandError(problem);

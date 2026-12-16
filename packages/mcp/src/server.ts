@@ -76,6 +76,12 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
         ]),
         name: z.string().optional().describe('Defaults to the next free name, such as Sketch 2'),
         plane: plane.optional().describe('sketch only, default top'),
+        offset: z
+          .number()
+          .optional()
+          .describe(
+            'sketch only: mm along the plane normal, e.g. the part height to sketch on top',
+          ),
         shapes: z.array(shape).optional().describe('sketch only'),
         sketch: z.string().optional().describe('extrude, revolve, cut or hole: the sketch to use'),
         diameter: z.number().optional().describe('hole only, mm'),
@@ -133,6 +139,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             type: 'sketch',
             name: args.name,
             plane: args.plane,
+            offset: args.offset,
             shapes: need(args.shapes, 'shapes'),
           };
         else if (args.type === 'extrude' || args.type === 'cut')
@@ -214,7 +221,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across.',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane, offset. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across.',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),

@@ -58,6 +58,7 @@ Err checkProfile(const json& p, const std::string& op) {
   const json& plane = at(p, "plane");
   if (plane != "XY" && plane != "XZ" && plane != "YZ")
     return op + ".profile.plane must be XY, XZ or YZ";
+  if (has(p, "offset") && !isNum(p["offset"])) return op + ".profile.offset must be a number";
   if (at(p, "kind") == "polygon") {
     const json& pts = at(p, "points");
     bool ok = pts.is_array() && pts.size() >= 3;

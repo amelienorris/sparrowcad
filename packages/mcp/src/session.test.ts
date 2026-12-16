@@ -261,6 +261,22 @@ describe('AgentSession', () => {
     expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 1);
   });
 
+  it('sketches on top of the part with an offset', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({
+      type: 'sketch',
+      offset: 10,
+      shapes: [{ kind: 'circle', radius: 5 }],
+    });
+    await s.addFeature({ type: 'extrude', sketch: 'Sketch 2', depth: 5 });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({ params: { offset: 10 } });
+    expect(tree.body!.volume).toBeCloseTo(8000 + Math.PI * 25 * 5, 1);
+    await s.setParameter('Sketch 2', 'offset', 0);
+    expect((await s.applyChanges()).tree.body!.volume).toBeCloseTo(8000, 1);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

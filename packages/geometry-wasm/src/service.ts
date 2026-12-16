@@ -171,7 +171,7 @@ export class OcctGeometryService {
   }
 
   private extrude(req: Extract<GeometryRequest, { op: 'extrude' }>): ShapeId {
-    const frame = PLANE_FRAMES[req.profile.plane];
+    const frame = profileFrame(req.profile);
     const n = frame.normal;
     let dist = req.depth;
     let shift = 0;
@@ -195,18 +195,14 @@ export class OcctGeometryService {
   }
 
   private revolve(req: Extract<GeometryRequest, { op: 'revolve' }>): ShapeId {
-    const { plane } = req.profile;
-    const point = planeToWorld(plane, req.axis.origin);
-    const tip = planeToWorld(plane, [
-      req.axis.origin[0] + req.axis.direction[0],
-      req.axis.origin[1] + req.axis.direction[1],
-    ]);
-    const direction: Vec3 = [tip[0] - point[0], tip[1] - point[1], tip[2] - point[2]];
-    const out = this.sweep(
-      loopsOf(req.profile),
-      PLANE_FRAMES[plane],
-      req.name ?? 'revolve',
-      (face) => this.turn(face, point, direction, req.angle),
+    const frame = profileFrame(req.profile);
+    const { u, v } = frame;
+    const [ox, oy] = req.axis.origin;
+    const [dx, dy] = req.axis.direction;
+    const point = add(add(frame.origin, u, ox), v, oy);
+    const direction = add(scale(u, dx), v, dy);
+    const out = this.sweep(loopsOf(req.profile), frame, req.name ?? 'revolve', (face) =>
+      this.turn(face, point, direction, req.angle),
     );
     return this.keep(out.shape, out.names);
   }
@@ -530,6 +526,12 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [
 interface Named {
   shape: ShapeHandle;
   names: string[];
+}
+
+/** A profile's plane, moved `offset` along its normal. */
+function profileFrame(profile: Profile): PlaneFrame {
+  const f = PLANE_FRAMES[profile.plane];
+  return { ...f, origin: add(f.origin, f.normal, profile.offset ?? 0) };
 }
 
 /** A profile's outlines, outer first. A polygon becomes lines tagged e0, e1, ... */
