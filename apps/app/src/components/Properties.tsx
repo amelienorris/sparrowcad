@@ -564,7 +564,11 @@ function NumberField({
           onPointerUp={(e) => commitSlider(e.currentTarget.value)}
           onKeyUp={(e) => commitSlider(e.currentTarget.value)}
           onBlur={(e) => commitSlider(e.currentTarget.value)}
-          style={{ accentColor: 'var(--brand)', width: '100%' }}
+          className="slider"
+          style={{
+            width: '100%',
+            ['--fill' as string]: `${(((Number(draft) || 0) - min) / (range.current - min)) * 100}%`,
+          }}
         />
       )}
     </div>
