@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Experience, MousePreset, Prefs, Theme } from '../prefs';
 import { Logo, ThemeToggle } from './ThemeToggle';
 
@@ -61,6 +61,14 @@ export function Welcome({
   const [mouse, setMouse] = useState<MousePreset>(prefs.mouse);
   const pro = level === 'comfy' || level === 'expert';
   const finish = () => onDone({ experience: level ?? 'new', mouse });
+  // Opened again from settings: Close keeps the current choices.
+  const reopened = prefs.experience !== null;
+  useEffect(() => {
+    if (!reopened) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onDone({});
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reopened, onDone]);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -75,9 +83,10 @@ export function Welcome({
           className="btn ghost"
           style={{ marginLeft: 'auto' }}
           data-ui-id="welcome.skip"
-          onClick={() => onDone({ experience: level ?? 'new', mouse })}
+          title={reopened ? 'Close (Esc)' : undefined}
+          onClick={() => (reopened ? onDone({}) : onDone({ experience: level ?? 'new', mouse }))}
         >
-          Skip
+          {reopened ? 'Close' : 'Skip'}
         </button>
         <ThemeToggle theme={prefs.theme} onChange={onTheme} />
       </header>
