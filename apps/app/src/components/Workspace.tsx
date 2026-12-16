@@ -46,6 +46,24 @@ export function Workspace({
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!exportRef.current?.contains(e.target as Node)) setExportOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setExportOpen(false);
+      exportRef.current?.querySelector<HTMLButtonElement>('[data-ui-id="header.export"]')?.focus();
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
   const [editing, setEditing] = useState<Id | null>(null);
   const [solver, setSolver] = useState<SketchSolver | null>(null);
   const [engineName, setEngineName] = useState<Engine | null>(null);
@@ -286,7 +304,7 @@ export function Workspace({
           >
             <Icon name="save" /> Save
           </button>
-          <div style={{ position: 'relative' }}>
+          <div ref={exportRef} style={{ position: 'relative' }}>
             <button
               className="btn cta"
               data-ui-id="header.export"
