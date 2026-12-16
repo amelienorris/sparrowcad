@@ -125,6 +125,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   sketch: ['plane'],
   extrude: ['depth', 'direction'],
   cut: ['depth', 'direction'],
+  revolve: ['axis', 'angle'],
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
 };
@@ -164,6 +165,21 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError(
           `${f.type === 'cut' ? 'Cut' : 'Extrude'} needs a sketch to work from.`,
         );
+      return;
+    }
+    case 'revolve': {
+      if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
+        throw new CommandError('Angle must be more than 0° and at most 360°.');
+      const sketch = findFeature(doc, f.sketch);
+      if (!sketch || sketch.type !== 'sketch')
+        throw new CommandError('Revolve needs a sketch to work from.');
+      const axis = f.axis as { kind?: unknown; line?: unknown } | undefined;
+      if (axis?.kind === 'line') {
+        const line = sketch.sketch.geometry.find((g) => g.id === axis.line);
+        if (!line || line.kind !== 'line')
+          throw new CommandError(`Pick a line in ${sketch.name} as the axis.`);
+      } else if (axis?.kind !== 'horizontal' && axis?.kind !== 'vertical')
+        throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
       return;
     }
     case 'fillet':

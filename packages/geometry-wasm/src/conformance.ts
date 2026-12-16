@@ -111,6 +111,39 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.bbox.max[0]).toBeCloseTo(10, 4);
       });
 
+      it('revolves a rectangle into a ring', async () => {
+        const { shape } = await client.request({
+          op: 'revolve',
+          profile: {
+            kind: 'polygon',
+            plane: 'XZ',
+            points: [
+              [10, 0],
+              [20, 0],
+              [20, 5],
+              [10, 5],
+            ],
+          },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 360,
+        });
+        const m = await client.request({ op: 'measure', shape });
+        expect(m.volume).toBeCloseTo(Math.PI * (400 - 100) * 5, 1);
+        expect(m.bbox.min[0]).toBeCloseTo(-20, 4);
+        expect(m.bbox.max[2]).toBeCloseTo(5, 4);
+      });
+
+      it('rejects a revolve with no angle', async () => {
+        await expect(
+          client.request({
+            op: 'revolve',
+            profile: rect(5, 5),
+            axis: { origin: [0, 0], direction: [0, 1] },
+            angle: 0,
+          }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
       it('fuses two solids into one body', async () => {
         const a = await client.request({
           op: 'extrude',
@@ -329,6 +362,37 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect([...m.faceNames].sort()).toEqual(['e2/end:c', 'e2/side:c', 'e2/start:c']);
         expect(m.edgeNames).toContain('e2/side:c|seam');
         expect(m.edgeNames).toContain('e2/end:c|e2/side:c');
+      });
+
+      it('names a partial revolve after its curves and caps', async () => {
+        const { shape } = await client.request({
+          op: 'revolve',
+          profile: { ...tagged(10, 5, 10), plane: 'XZ' },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 90,
+          name: 'r1',
+        });
+        const v = await client.request({ op: 'measure', shape });
+        expect(v.volume).toBeCloseTo((Math.PI * (400 - 100) * 5) / 4, 1);
+        const m = await mesh(shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'r1/end:b',
+          'r1/side:b',
+          'r1/side:l',
+          'r1/side:r',
+          'r1/side:t',
+          'r1/start:b',
+        ]);
+        const full = await client.request({
+          op: 'revolve',
+          profile: { ...tagged(10, 5, 10), plane: 'XZ' },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 360,
+          name: 'r2',
+        });
+        const ring = await mesh(full.shape);
+        expect(ring.faceNames.some((n) => n.includes('start') || n.includes('end'))).toBe(false);
+        expect(ring.faceNames.filter((n) => n.startsWith('r2/side:'))).toHaveLength(4);
       });
 
       it('fillets only the named edges', async () => {

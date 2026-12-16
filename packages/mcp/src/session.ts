@@ -56,6 +56,13 @@ export type FeatureSpec =
       depth: number;
       direction?: ExtrudeDirection;
     }
+  | {
+      type: 'revolve';
+      name?: string;
+      sketch: string;
+      angle?: number;
+      axis?: 'horizontal' | 'vertical';
+    }
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
   | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] };
 
@@ -337,6 +344,18 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         direction: spec.direction ?? 'one',
       };
     }
+    case 'revolve': {
+      const sketch = resolveFeature(doc, spec.sketch);
+      if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
+      return {
+        id: newId(),
+        type: 'revolve',
+        name,
+        sketch: sketch.id,
+        axis: { kind: spec.axis ?? 'vertical' },
+        angle: spec.angle ?? 360,
+      };
+    }
     case 'fillet':
       return {
         id: newId(),
@@ -389,6 +408,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   sketch: ['name', 'suppressed', 'plane'],
   extrude: ['name', 'suppressed', 'depth', 'direction'],
   cut: ['name', 'suppressed', 'depth', 'direction'],
+  revolve: ['name', 'suppressed', 'angle', 'axis'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
 };
@@ -421,6 +441,10 @@ function parameterCommand(
       if (!plane) throw new CommandError('Plane is top, front or right.');
       return { type: 'feature.update', id: f.id, params: { plane } };
     }
+    case 'axis':
+      if (value !== 'horizontal' && value !== 'vertical')
+        throw new CommandError('axis is "horizontal" or "vertical" (the sketch\'s own axes).');
+      return { type: 'feature.update', id: f.id, params: { axis: { kind: value } } };
     case 'edges':
       if (value !== 'all' && !(Array.isArray(value) && value.every((v) => typeof v === 'string')))
         throw new CommandError('edges is "all" or a list of edge names from get_tree.');
@@ -455,6 +479,13 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
         sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
         depth: f.depth,
         direction: f.direction,
+      };
+    case 'revolve':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        angle: f.angle,
+        axis: f.axis.kind === 'line' ? 'sketch line' : f.axis.kind,
       };
     case 'fillet':
       return {

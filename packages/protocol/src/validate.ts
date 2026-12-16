@@ -23,26 +23,25 @@ export function validateRequest(req: unknown): string | null {
     case 'hello':
       return isNum(r.clientVersion) ? null : 'hello.clientVersion must be a number';
     case 'extrude': {
-      const p = r.profile;
-      if (!isObj(p) || (p.kind !== 'polygon' && p.kind !== 'region'))
-        return 'extrude.profile must be a polygon or a region';
-      if (!PLANES.has(p.plane as string)) return 'extrude.profile.plane must be XY, XZ or YZ';
-      if (p.kind === 'polygon') {
-        if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
-          return 'extrude.profile.points must hold at least 3 [u, v] pairs';
-      } else {
-        const bad = checkLoop(p.outer, 'outer');
-        if (bad) return bad;
-        if (!Array.isArray(p.holes)) return 'extrude.profile.holes must be a list';
-        for (const h of p.holes) {
-          const badHole = checkLoop(h, 'holes[]');
-          if (badHole) return badHole;
-        }
-      }
+      const bad = checkProfile(r.profile, 'extrude');
+      if (bad) return bad;
       if (!isNum(r.depth) || r.depth <= 0) return 'extrude.depth must be a positive number';
       if (!DIRECTIONS.has(r.direction as string))
         return 'extrude.direction must be one, symmetric or reverse';
       if (!isOptName(r.name)) return 'extrude.name must be a name without |, # or &';
+      return null;
+    }
+    case 'revolve': {
+      const bad = checkProfile(r.profile, 'revolve');
+      if (bad) return bad;
+      const a = r.axis;
+      if (!isObj(a) || !isVec2(a.origin) || !isVec2(a.direction))
+        return 'revolve.axis needs an origin and a direction';
+      const [dx, dy] = a.direction as [number, number];
+      if (Math.hypot(dx, dy) < 1e-9) return 'revolve.axis.direction must not be zero';
+      if (!isNum(r.angle) || r.angle <= 0 || r.angle > 360)
+        return 'revolve.angle must be more than 0 and at most 360 degrees';
+      if (!isOptName(r.name)) return 'revolve.name must be a name without |, # or &';
       return null;
     }
     case 'fuse':
@@ -92,8 +91,26 @@ function checkEdgeOp(r: Record<string, unknown>, op: string): string | null {
   return null;
 }
 
-function checkLoop(loop: unknown, where: string): string | null {
-  const at = `extrude.profile.${where}`;
+function checkProfile(p: unknown, op: string): string | null {
+  if (!isObj(p) || (p.kind !== 'polygon' && p.kind !== 'region'))
+    return `${op}.profile must be a polygon or a region`;
+  if (!PLANES.has(p.plane as string)) return `${op}.profile.plane must be XY, XZ or YZ`;
+  if (p.kind === 'polygon') {
+    if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
+      return `${op}.profile.points must hold at least 3 [u, v] pairs`;
+    return null;
+  }
+  const bad = checkLoop(p.outer, `${op}.profile.outer`);
+  if (bad) return bad;
+  if (!Array.isArray(p.holes)) return `${op}.profile.holes must be a list`;
+  for (const h of p.holes) {
+    const badHole = checkLoop(h, `${op}.profile.holes[]`);
+    if (badHole) return badHole;
+  }
+  return null;
+}
+
+function checkLoop(loop: unknown, at: string): string | null {
   if (!isObj(loop)) return `${at} must be a loop`;
   if (!isOptName(loop.tag)) return `${at}.tag must be a name without |, # or &`;
   if (loop.kind === 'circle')

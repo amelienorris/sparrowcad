@@ -4,6 +4,7 @@ import {
   chamfer as makeChamfer,
   cut as makeCut,
   extrude as makeExtrude,
+  revolve as makeRevolve,
   fillet as makeFillet,
   pointOf,
   sketch as makeSketch,
@@ -102,6 +103,22 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+  const revolveSketch =
+    feature?.type === 'revolve' ? part.features.find((f) => f.id === feature.sketch) : undefined;
+  let lineCount = 0;
+  const axisLines =
+    revolveSketch?.type === 'sketch'
+      ? revolveSketch.sketch.geometry.flatMap((g) =>
+          g.kind === 'line'
+            ? [
+                {
+                  id: g.id,
+                  label: `${g.construction ? 'Construction line' : 'Line'} ${++lineCount}`,
+                },
+              ]
+            : [],
+        )
+      : [];
 
   const add = (f: Feature) => {
     if (!run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) return;
@@ -123,6 +140,13 @@ export function Workspace({
         label: 'Extrude',
         enabled: !!freeSketch,
         act: () => freeSketch && add(makeExtrude(doc, freeSketch)),
+      },
+      {
+        id: 'revolve',
+        icon: 'revolve',
+        label: 'Revolve',
+        enabled: !!freeSketch,
+        act: () => freeSketch && add(makeRevolve(doc, freeSketch)),
       },
       {
         id: 'cut',
@@ -565,6 +589,7 @@ export function Workspace({
           picking={picking && picking.id === feature?.id ? picking.picked.size : null}
           onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
           onCancelPick={() => setPicking(null)}
+          axisLines={axisLines}
         />
       </div>
 

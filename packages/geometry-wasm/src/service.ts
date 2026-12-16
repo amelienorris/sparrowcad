@@ -1,4 +1,11 @@
-import { BooleanOp, OcctError, OcctErrorCode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
+import {
+  BooleanOp,
+  OcctError,
+  OcctErrorCode,
+  type EvolutionData,
+  type OcctKernel,
+  type ShapeHandle,
+} from 'occt-wasm';
 import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
 import {
   PROTOCOL_VERSION,
@@ -9,6 +16,7 @@ import {
   type GeometryOp,
   type GeometryRequest,
   type PlaneId,
+  type Profile,
   type ProfileLoop,
   type Vec2,
   type RequestEnvelope,
@@ -22,6 +30,7 @@ import {
 const OPS: GeometryOp[] = [
   'hello',
   'extrude',
+  'revolve',
   'fuse',
   'cut',
   'fillet',
@@ -88,6 +97,8 @@ export class OcctGeometryService {
         };
       case 'extrude':
         return { shape: this.extrude(req) };
+      case 'revolve':
+        return { shape: this.revolve(req) };
       case 'fuse': {
         const ids = req.shapes;
         let acc = { shape: this.get(ids[0]!), names: this.names(ids[0]!) };
@@ -154,12 +165,55 @@ export class OcctGeometryService {
 
   private extrude(req: Extract<GeometryRequest, { op: 'extrude' }>): ShapeId {
     const { plane } = req.profile;
-    const name = req.name ?? 'extrude';
     const n = PLANE_FRAMES[plane].normal;
     let dist = req.depth;
     let shift = 0;
     if (req.direction === 'reverse') dist = -req.depth;
     if (req.direction === 'symmetric') shift = -req.depth / 2;
+    return this.sweep(req.profile, req.name ?? 'extrude', shift, (face) =>
+      this.k.extrudeWithHistory(
+        face,
+        n[0] * dist,
+        n[1] * dist,
+        n[2] * dist,
+        this.k.subShapeHashes(face, 'face', HASH_BOUND),
+        HASH_BOUND,
+      ),
+    );
+  }
+
+  private revolve(req: Extract<GeometryRequest, { op: 'revolve' }>): ShapeId {
+    const { plane } = req.profile;
+    const point = planeToWorld(plane, req.axis.origin);
+    const tip = planeToWorld(plane, [
+      req.axis.origin[0] + req.axis.direction[0],
+      req.axis.origin[1] + req.axis.direction[1],
+    ]);
+    const direction: Vec3 = [tip[0] - point[0], tip[1] - point[1], tip[2] - point[2]];
+    return this.sweep(req.profile, req.name ?? 'revolve', 0, (face) =>
+      this.k.revolveWithHistory(
+        face,
+        { point: xyz(point), direction: xyz(direction) },
+        (req.angle * Math.PI) / 180,
+        this.k.subShapeHashes(face, 'face', HASH_BOUND),
+        HASH_BOUND,
+      ),
+    );
+  }
+
+  /**
+   * Makes a face from a profile, moved `shift` along the plane normal, sweeps
+   * it with `make` and names the result: sides after the curves that made
+   * them, caps after the outline's first tag.
+   */
+  private sweep(
+    profile: Profile,
+    name: string,
+    shift: number,
+    make: (face: ShapeHandle) => EvolutionData,
+  ): ShapeId {
+    const { plane } = profile;
+    const n = PLANE_FRAMES[plane].normal;
     const at = (p: Vec2) => {
       const w = planeToWorld(plane, p);
       return { x: w[0] + n[0] * shift, y: w[1] + n[1] * shift, z: w[2] + n[2] * shift };
@@ -171,11 +225,11 @@ export class OcctGeometryService {
     const tagged: { edge: ShapeHandle; tag: string; loop: number }[] = [];
     try {
       const loops: ProfileLoop[] =
-        req.profile.kind === 'polygon'
+        profile.kind === 'polygon'
           ? [
               {
                 kind: 'segments',
-                segments: req.profile.points.map((p, i, pts) => ({
+                segments: profile.points.map((p, i, pts) => ({
                   kind: 'line',
                   from: p,
                   to: pts[(i + 1) % pts.length]!,
@@ -183,7 +237,7 @@ export class OcctGeometryService {
                 })),
               },
             ]
-          : [req.profile.outer, ...req.profile.holes];
+          : [profile.outer, ...profile.holes];
       const wires = loops.map((loop, li) => this.wire(plane, loop, at, t, tagged, li));
       let face = t(this.k.makeFace(wires[0]!));
       if (wires.length > 1) face = t(this.k.addHolesInFace(face, wires.slice(1)));
@@ -204,14 +258,7 @@ export class OcctGeometryService {
       const outerTags = tagged.filter((x) => x.loop === 0).map((x) => x.tag);
       const cap = [...outerTags].sort()[0] ?? 'profile';
 
-      const ev = this.k.extrudeWithHistory(
-        face,
-        n[0] * dist,
-        n[1] * dist,
-        n[2] * dist,
-        this.k.subShapeHashes(face, 'face', HASH_BOUND),
-        HASH_BOUND,
-      );
+      const ev = make(face);
       const names = carryNames(
         this.k,
         ev,

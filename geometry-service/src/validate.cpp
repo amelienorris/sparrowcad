@@ -30,8 +30,7 @@ bool isShapeList(const json& x, std::size_t min) {
   return true;
 }
 
-Err checkLoop(const json& loop, const std::string& where) {
-  const std::string pre = "extrude.profile." + where;
+Err checkLoop(const json& loop, const std::string& pre) {
   if (!loop.is_object()) return pre + " must be a loop";
   if (!isOptName(loop, "tag")) return pre + ".tag must be a name without |, # or &";
   if (at(loop, "kind") == "circle")
@@ -52,6 +51,27 @@ Err checkLoop(const json& loop, const std::string& where) {
   return {};
 }
 
+Err checkProfile(const json& p, const std::string& op) {
+  if (!p.is_object() || (at(p, "kind") != "polygon" && at(p, "kind") != "region"))
+    return op + ".profile must be a polygon or a region";
+  const json& plane = at(p, "plane");
+  if (plane != "XY" && plane != "XZ" && plane != "YZ")
+    return op + ".profile.plane must be XY, XZ or YZ";
+  if (at(p, "kind") == "polygon") {
+    const json& pts = at(p, "points");
+    bool ok = pts.is_array() && pts.size() >= 3;
+    if (ok)
+      for (const auto& pt : pts) ok = ok && isVec2(pt);
+    if (!ok) return op + ".profile.points must hold at least 3 [u, v] pairs";
+    return {};
+  }
+  if (auto bad = checkLoop(at(p, "outer"), op + ".profile.outer")) return bad;
+  if (!at(p, "holes").is_array()) return op + ".profile.holes must be a list";
+  for (const auto& h : p["holes"])
+    if (auto bad = checkLoop(h, op + ".profile.holes[]")) return bad;
+  return {};
+}
+
 }  // namespace
 
 std::optional<std::string> validateRequest(const json& r) {
@@ -61,29 +81,25 @@ std::optional<std::string> validateRequest(const json& r) {
   if (op == "hello")
     return isNum(at(r, "clientVersion")) ? Err{} : Err{"hello.clientVersion must be a number"};
   if (op == "extrude") {
-    const json& p = at(r, "profile");
-    if (!p.is_object() || (at(p, "kind") != "polygon" && at(p, "kind") != "region"))
-      return "extrude.profile must be a polygon or a region";
-    const json& plane = at(p, "plane");
-    if (plane != "XY" && plane != "XZ" && plane != "YZ")
-      return "extrude.profile.plane must be XY, XZ or YZ";
-    if (at(p, "kind") == "polygon") {
-      const json& pts = at(p, "points");
-      bool ok = pts.is_array() && pts.size() >= 3;
-      if (ok)
-        for (const auto& pt : pts) ok = ok && isVec2(pt);
-      if (!ok) return "extrude.profile.points must hold at least 3 [u, v] pairs";
-    } else {
-      if (auto bad = checkLoop(at(p, "outer"), "outer")) return bad;
-      if (!at(p, "holes").is_array()) return "extrude.profile.holes must be a list";
-      for (const auto& h : p["holes"])
-        if (auto bad = checkLoop(h, "holes[]")) return bad;
-    }
+    if (auto bad = checkProfile(at(r, "profile"), op)) return bad;
     if (!positive(at(r, "depth"))) return "extrude.depth must be a positive number";
     const json& d = at(r, "direction");
     if (d != "one" && d != "symmetric" && d != "reverse")
       return "extrude.direction must be one, symmetric or reverse";
     if (!isOptName(r, "name")) return "extrude.name must be a name without |, # or &";
+    return {};
+  }
+  if (op == "revolve") {
+    if (auto bad = checkProfile(at(r, "profile"), op)) return bad;
+    const json& a = at(r, "axis");
+    if (!a.is_object() || !isVec2(at(a, "origin")) || !isVec2(at(a, "direction")))
+      return "revolve.axis needs an origin and a direction";
+    if (std::hypot(a["direction"][0].get<double>(), a["direction"][1].get<double>()) < 1e-9)
+      return "revolve.axis.direction must not be zero";
+    const json& angle = at(r, "angle");
+    if (!positive(angle) || angle.get<double>() > 360)
+      return "revolve.angle must be more than 0 and at most 360 degrees";
+    if (!isOptName(r, "name")) return "revolve.name must be a name without |, # or &";
     return {};
   }
   if (op == "fuse")

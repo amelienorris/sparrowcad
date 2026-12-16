@@ -59,13 +59,18 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. Fillets and chamfers take "all" edges or edge names from get_tree.',
+        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch\'s horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. Fillets and chamfers take "all" edges or edge names from get_tree.',
       inputSchema: {
-        type: z.enum(['sketch', 'extrude', 'cut', 'fillet', 'chamfer']),
+        type: z.enum(['sketch', 'extrude', 'revolve', 'cut', 'fillet', 'chamfer']),
         name: z.string().optional().describe('Defaults to the next free name, such as Sketch 2'),
         plane: plane.optional().describe('sketch only, default top'),
         shapes: z.array(shape).optional().describe('sketch only'),
-        sketch: z.string().optional().describe('extrude or cut: the sketch to use'),
+        sketch: z.string().optional().describe('extrude, revolve or cut: the sketch to use'),
+        angle: z.number().optional().describe('revolve only, degrees, default 360'),
+        axis: z
+          .enum(['horizontal', 'vertical'])
+          .optional()
+          .describe('revolve only, default vertical'),
         depth: z.number().optional().describe('extrude or cut, mm'),
         direction: direction.optional().describe('extrude or cut, default one'),
         radius: z.number().optional().describe('fillet only, mm'),
@@ -101,6 +106,14 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             depth: need(args.depth, 'a depth'),
             direction: args.direction,
           };
+        else if (args.type === 'revolve')
+          spec = {
+            type: 'revolve',
+            name: args.name,
+            sketch: need(args.sketch, 'a sketch'),
+            angle: args.angle,
+            axis: args.axis,
+          };
         else if (args.type === 'chamfer')
           spec = {
             type: 'chamfer',
@@ -124,7 +137,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude and cut: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges.',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges.',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),
