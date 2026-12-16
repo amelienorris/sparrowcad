@@ -506,8 +506,9 @@ export function Workspace({
           feature={feature}
           status={feature ? status?.get(feature.id) : undefined}
           onChange={(params) =>
-            feature &&
-            run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+            feature
+              ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+              : false
           }
           onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
           editing={editing === feature?.id}
