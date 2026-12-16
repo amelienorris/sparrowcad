@@ -44,6 +44,8 @@ interface Scene {
   };
   /** Thick overlays for picked and hovered edges. */
   highlights: THREE.Group;
+  /** A camera move in progress, eased in the render loop. */
+  move: CameraMove | null;
   /** One object per named edge, for picking. */
   edges: THREE.LineSegments[];
   /** The body, and the face name of each of its triangles, for face picking. */
@@ -110,6 +112,10 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.12;
+    // Grabbing the view cancels any camera move in progress.
+    controls.addEventListener('start', () => {
+      if (s.current) s.current.move = null;
+    });
 
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = el;
@@ -129,6 +135,8 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     let frame = 0;
     const loop = () => {
       frame = requestAnimationFrame(loop);
+      const v = s.current;
+      if (v?.move) step(v, performance.now());
       controls.update();
       renderer.render(scene, camera);
     };
@@ -147,6 +155,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       body: null,
       faceOfTriangle: [],
       highlights,
+      move: null,
     };
     return () => {
       cancelAnimationFrame(frame);
@@ -309,7 +318,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
   useEffect(() => {
     const v = s.current;
     if (!v || fitKey === 0) return;
-    fit(v, v.model.children.length ? v.model : v.sketches);
+    fit(v, v.model.children.length ? v.model : v.sketches, { keepView: true, animate: true });
   }, [fitKey]);
 
   return (
@@ -387,14 +396,54 @@ function clear(g: THREE.Group) {
 }
 
 /** Frames an object from an isometric-ish direction. */
-function fit(v: Scene, obj: THREE.Object3D) {
+interface CameraMove {
+  t0: number;
+  fromPos: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  toPos: THREE.Vector3;
+  toTarget: THREE.Vector3;
+}
+
+const MOVE_MS = 350;
+const ISO = new THREE.Vector3(1, -1.3, 0.9).normalize();
+
+/**
+ * Frames an object. The first fit uses the default iso view; later fits keep
+ * the direction the person is looking from and ease the camera there.
+ */
+function fit(v: Scene, obj: THREE.Object3D, opts: { keepView?: boolean; animate?: boolean } = {}) {
   const box = new THREE.Box3().setFromObject(obj);
   if (box.isEmpty()) return;
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 5);
   const dist = (radius / Math.sin(THREE.MathUtils.degToRad(v.camera.fov / 2))) * 1.5;
-  const dir = new THREE.Vector3(1, -1.3, 0.9).normalize();
-  v.camera.position.copy(center).addScaledVector(dir, dist);
+  const dir = opts.keepView
+    ? v.camera.position.clone().sub(v.controls.target).normalize()
+    : ISO.clone();
+  if (!Number.isFinite(dir.x) || dir.lengthSq() === 0) dir.copy(ISO);
+  const toPos = center.clone().addScaledVector(dir, dist);
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (opts.animate && !reduce) {
+    v.move = {
+      t0: performance.now(),
+      fromPos: v.camera.position.clone(),
+      fromTarget: v.controls.target.clone(),
+      toPos,
+      toTarget: center,
+    };
+    return;
+  }
+  v.move = null;
+  v.camera.position.copy(toPos);
   v.controls.target.copy(center);
   v.controls.update();
+}
+
+function step(v: Scene, now: number) {
+  const m = v.move!;
+  const t = Math.min(1, (now - m.t0) / MOVE_MS);
+  const e = 1 - (1 - t) ** 3;
+  v.camera.position.lerpVectors(m.fromPos, m.toPos, e);
+  v.controls.target.lerpVectors(m.fromTarget, m.toTarget, e);
+  if (t === 1) v.move = null;
 }
