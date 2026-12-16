@@ -1,5 +1,5 @@
 /* Brand palette: 05668D 028090 00A896 02C39A F0F3BD. Tokens match the UI mockups. */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap');
+/* Fonts are bundled from @fontsource (OFL-1.1) in main.tsx, so nothing loads from a third party. */
 
 :root {
   --brand: #02c39a;
