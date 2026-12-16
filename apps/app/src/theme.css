@@ -179,6 +179,29 @@ button:disabled {
   animation: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+/* Rebuild feedback. The viewport fades only when a rebuild runs long, so quick
+   ones don't flicker. */
+.viewport {
+  transition: opacity 0.15s;
+}
+.viewport.stale {
+  opacity: 0.6;
+  transition: opacity 0.2s 0.3s;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--chip);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -15,6 +15,8 @@ interface Props {
   mouse: MousePreset;
   /** Changes to this value re-fit the camera. */
   fitKey: number;
+  /** The shown body is out of date while a rebuild runs. */
+  stale?: boolean;
   /** When set, edges can be clicked to pick them by generated name. */
   picking?: { picked: ReadonlySet<string>; onToggle: (name: string) => void } | null;
 }
@@ -41,7 +43,7 @@ interface Scene {
 }
 
 /** three.js viewport. Z is up, units are mm. */
-export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking }: Props) {
+export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene | null>(null);
   const hasFit = useRef(false);
@@ -283,7 +285,14 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking }: Prop
     fit(v, v.model.children.length ? v.model : v.sketches);
   }, [fitKey]);
 
-  return <div ref={host} data-ui-id="viewport" style={{ position: 'absolute', inset: 0 }} />;
+  return (
+    <div
+      ref={host}
+      data-ui-id="viewport"
+      className={stale ? 'viewport stale' : 'viewport'}
+      style={{ position: 'absolute', inset: 0 }}
+    />
+  );
 }
 
 /** Draws thick lines over the picked edges and the hovered one. */
