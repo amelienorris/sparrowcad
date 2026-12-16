@@ -259,7 +259,7 @@ function Card({
         minHeight: 150,
         textAlign: 'left',
         borderRadius: 16,
-        border: `1.5px solid ${on ? 'var(--brand)' : 'var(--line)'}`,
+        border: `1.5px solid ${on ? 'var(--brand-strong)' : 'var(--line)'}`,
         background: on ? 'var(--minttint)' : 'var(--surface)',
       }}
     >

@@ -102,7 +102,7 @@ export function FeatureTree({
         height: dragging ? 10 : 2,
         margin: '0 8px',
         borderRadius: 2,
-        background: over === pos ? 'var(--brand)' : 'transparent',
+        background: over === pos ? 'var(--brand-strong)' : 'transparent',
       }}
     />
   );

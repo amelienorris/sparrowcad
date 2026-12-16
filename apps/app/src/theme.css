@@ -34,6 +34,9 @@
   --redtint: #fdf0ee;
   --redtext: #8f1c14;
   --red: #c2261c;
+  /* Brand green for thin strokes and borders: #02c39a is only 2.3:1 on white. */
+  --brand-strong: #00856b;
+  --axis: #7e8a88;
   /* Disabled text: about 3:1 on surface and soft, readable but clearly off. */
   --disabled: #808b89;
   --model: #c9d3d1;
@@ -65,6 +68,8 @@
   --redtint: #3a1f1d;
   --redtext: #f3a49c;
   --red: #f0645a;
+  --brand-strong: #02c39a;
+  --axis: #64737f;
   --disabled: #75868f;
   --model: #5d6d7a;
   --model-edge: #8fa3ae;
