@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
   chamfer as makeChamfer,
@@ -29,6 +29,7 @@ import { arcAngles } from './sketchMath';
 import { useDocument } from '../useDocument';
 import { download, pickDocument, safeName, saveDocument } from '../files';
 import { isLearner, type Prefs } from '../prefs';
+import { CoachMark } from './CoachMark';
 import { FeatureTree } from './FeatureTree';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
@@ -37,6 +38,8 @@ import { Viewport } from './Viewport';
 import { readAutosave, writeAutosave } from '../autosave';
 
 const PLA_DENSITY = 1.24; // g/cm³
+
+const COACH_KEY = 'sparrowcad.coach.done';
 
 export function Workspace({
   geometry,
@@ -370,6 +373,42 @@ export function Workspace({
     (f): f is SketchFeature => f.id === editing && f.type === 'sketch',
   );
 
+  // First-run coach marks: one next step at a time, for brand-new learners only.
+  const [coachDone, setCoachDone] = useState(() => {
+    try {
+      return localStorage.getItem(COACH_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const endCoach = useCallback(() => {
+    setCoachDone(true);
+    try {
+      localStorage.setItem(COACH_KEY, '1');
+    } catch {
+      // Private mode: the tips just come back next time.
+    }
+  }, []);
+  let coach: { target: string; text: string } | null = null;
+  if (prefs.experience === 'new' && !coachDone) {
+    if (editingSketch) {
+      coach = editingSketch.sketch.geometry.length
+        ? { target: 'sketch.done', text: 'Done? Finish the sketch' }
+        : { target: 'sketch.tool.rect', text: 'Pick Rectangle, then click two corners' };
+    } else if (part.features.length === 0) {
+      coach = { target: 'toolbar.sketch', text: 'Start here: draw a sketch' };
+    } else if (freeSketch && !hasBody) {
+      coach = { target: 'toolbar.extrude', text: 'Extrude it into 3D' };
+    } else if (hasBody && !part.features.some((f) => f.type === 'fillet')) {
+      coach = { target: 'toolbar.fillet', text: 'Round the edges' };
+    }
+  }
+  // Finishing the last step ends the tour.
+  useEffect(() => {
+    if (prefs.experience === 'new' && !coachDone && part.features.some((f) => f.type === 'fillet'))
+      endCoach();
+  }, [prefs.experience, coachDone, part, endCoach]);
+
   const volume = result?.body?.measure.volume;
   const failedCount = status ? [...status.values()].filter((s) => s.state === 'error').length : 0;
 
@@ -591,7 +630,7 @@ export function Workspace({
               <Icon name="fit" />
             </button>
           </div>
-          {part.features.length === 0 && isLearner(prefs.experience) && (
+          {part.features.length === 0 && isLearner(prefs.experience) && !coach && (
             <div
               className="pop"
               style={{
@@ -618,6 +657,7 @@ export function Workspace({
               </p>
             </div>
           )}
+          {coach && <CoachMark key={coach.target} {...coach} onDismiss={endCoach} />}
           {editingSketch && solver && (
             <SketchEditor
               key={editingSketch.id}

@@ -302,6 +302,23 @@ button:disabled {
   opacity: 1;
 }
 
+/* Coach mark: a soft pulsing ring around the control a tip points at. */
+@keyframes coach-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+.coach-ring {
+  z-index: 29;
+  border-radius: 12px;
+  border: 2px solid var(--brand-strong);
+  pointer-events: none;
+  animation: coach-pulse 1.4s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
