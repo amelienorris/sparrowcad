@@ -353,6 +353,7 @@ function SketchHelp() {
   const rows: [string, string][] = [
     ['Click', 'Place points'],
     ['Esc', 'Stop the current shape'],
+    ['Enter', 'Finish the sketch'],
     ['Drag', 'Move a point'],
     ['Shift + click', 'Select more'],
     ['Double-click', 'Change a dimension'],

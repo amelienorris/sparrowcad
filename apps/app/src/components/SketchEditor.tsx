@@ -468,6 +468,15 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return keys.current.remove();
+      // Enter finishes the sketch, unless a shape is half drawn.
+      if (
+        e.key === 'Enter' &&
+        !pendingRef.current.length &&
+        !(e.target instanceof HTMLButtonElement)
+      ) {
+        e.preventDefault();
+        return keys.current.onDone();
+      }
       const t = TOOLS.find((t) => t.key === k);
       // A handled shortcut must not also type its letter: an action such as
       // Dimension opens an input that takes focus before keypress fires.
@@ -612,6 +621,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         <button
           className="btn cta"
           data-ui-id="sketch.done"
+          title="Done (Enter)"
           style={{ marginLeft: 'auto', flex: 'none', position: 'sticky', right: 0 }}
           onClick={onDone}
         >
