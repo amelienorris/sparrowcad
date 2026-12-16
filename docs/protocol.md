@@ -14,6 +14,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `fuse`       | `shapes` (2 or more)                       | `shape`                                       |
 | `cut`        | `shape`, `tools` (1 or more)               | `shape`                                       |
 | `fillet`     | `shape`, `radius`, `edges` selector        | `shape`                                       |
+| `shell`      | `shape`, `thickness`, `faces` to open      | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector      | `shape`                                       |
 | `tessellate` | `shape`, optional `tolerance`              | `positions`, `normals`, `indices`, `edges`    |
 | `measure`    | `shape`                                    | `volume` (mm³), `bbox` (mm)                   |
@@ -50,6 +51,7 @@ using OCCT's shape history:
 | Far cap                     | `<name>/end:<first tag>`                   |
 | Round made from an edge     | `<name>/round:<edge>`                      |
 | Bevel made from an edge     | `<name>/bevel:<edge>`                      |
+| Inside wall of a shell      | `<name>/inner:<face>`                      |
 | Wall or floor left by a cut | the cutting tool's own face name           |
 | Anything else made by an op | `<name>/face`, `<name>/corner`, `fuse/new` |
 

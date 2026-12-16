@@ -6,6 +6,7 @@ const PATHS = {
   revolve: 'M12 3v18M6 10a6 2.5 0 1 0 12 0M15.5 6.8l2.5 3.2-3.8.9',
   cut: 'M4 14l8-4 8 4-8 4zM12 3v9M9 9l3 3 3-3',
   fillet: 'M5 19V11a6 6 0 0 1 6-6h8',
+  shell: 'M4 7l8-4 8 4v10l-8 4-8-4zM8 9l4-2 4 2v6l-4 2-4-2z',
   chamfer: 'M5 19v-8l6-6h8',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',

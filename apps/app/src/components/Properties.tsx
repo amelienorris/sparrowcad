@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
-import { suggestFillet, type Feature, type FeatureStatus } from '@sparrowcad/core';
+import { suggestFillet, suggestShell, type Feature, type FeatureStatus } from '@sparrowcad/core';
 import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
 
@@ -80,6 +80,7 @@ export function Properties({
                   cut: 'Cut',
                   fillet: 'Fillet',
                   chamfer: 'Chamfer',
+                  shell: 'Shell',
                 }[feature.type]
               }
             </span>
@@ -199,6 +200,63 @@ export function Properties({
                     })
                   }
                 />
+              </>
+            )}
+            {feature.type === 'shell' && (
+              <>
+                <NumberField
+                  label="Thickness"
+                  unit="mm"
+                  value={feature.thickness}
+                  min={0.1}
+                  max={Math.max(feature.thickness, measure ? suggestShell(measure) * 2 : 10)}
+                  step={0.1}
+                  slider
+                  onPreview={(thickness) => onPreview(thickness === null ? null : { thickness })}
+                  onCommit={(thickness) => onChange({ thickness })}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                  <span style={{ fontWeight: 500 }}>Open faces</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span data-ui-id="properties.faces" style={{ flex: 1 }}>
+                      {picking === null
+                        ? `${feature.faces.length} picked`
+                        : picking === 0
+                          ? 'Click faces in the view'
+                          : `${picking} picked`}
+                    </span>
+                    {picking === null ? (
+                      <button
+                        type="button"
+                        className="btn cta"
+                        data-ui-id="properties.pickFaces"
+                        onClick={() => onPickEdges(true)}
+                      >
+                        Pick faces
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn"
+                          data-ui-id="properties.cancelPick"
+                          onClick={onCancelPick}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="btn cta"
+                          data-ui-id="properties.donePick"
+                          disabled={picking === 0}
+                          onClick={() => onPickEdges(false)}
+                        >
+                          Done
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
               </>
             )}
             {(feature.type === 'fillet' || feature.type === 'chamfer') && (

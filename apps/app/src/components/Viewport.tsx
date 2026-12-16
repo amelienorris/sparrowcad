@@ -17,8 +17,12 @@ interface Props {
   fitKey: number;
   /** The shown body is out of date while a rebuild runs. */
   stale?: boolean;
-  /** When set, edges can be clicked to pick them by generated name. */
-  picking?: { picked: ReadonlySet<string>; onToggle: (name: string) => void } | null;
+  /** When set, edges or faces can be clicked to pick them by generated name. */
+  picking?: {
+    kind: 'edges' | 'faces';
+    picked: ReadonlySet<string>;
+    onToggle: (name: string) => void;
+  } | null;
 }
 
 interface Scene {
@@ -35,11 +39,16 @@ interface Scene {
     sketch: THREE.LineBasicMaterial;
     hover: LineMaterial;
     picked: LineMaterial;
+    faceHover: THREE.MeshBasicMaterial;
+    facePicked: THREE.MeshBasicMaterial;
   };
   /** Thick overlays for picked and hovered edges. */
   highlights: THREE.Group;
   /** One object per named edge, for picking. */
   edges: THREE.LineSegments[];
+  /** The body, and the face name of each of its triangles, for face picking. */
+  body: THREE.Mesh | null;
+  faceOfTriangle: string[];
 }
 
 /** three.js viewport. Z is up, units are mm. */
@@ -89,6 +98,8 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       sketch: new THREE.LineBasicMaterial(),
       hover: new LineMaterial({ linewidth: 3 }),
       picked: new LineMaterial({ linewidth: 4 }),
+      faceHover: overlay(0.35),
+      facePicked: overlay(0.6),
     };
     const highlights = new THREE.Group();
     scene.add(highlights);
@@ -133,6 +144,8 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       grid,
       materials,
       edges: [],
+      body: null,
+      faceOfTriangle: [],
       highlights,
     };
     return () => {
@@ -156,6 +169,8 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     v.materials.sketch.color = c('--sel');
     v.materials.hover.color = c('--sel');
     v.materials.picked.color = c('--brand');
+    v.materials.faceHover.color = c('--sel');
+    v.materials.facePicked.color = c('--brand');
     const gridMat = v.grid.material as THREE.LineBasicMaterial;
     gridMat.color = c('--grid');
     gridMat.transparent = true;
@@ -181,7 +196,14 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
       g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-      v.model.add(new THREE.Mesh(g, v.materials.face));
+      v.body = new THREE.Mesh(g, v.materials.face);
+      v.model.add(v.body);
+      v.faceOfTriangle = [];
+      for (let i = 0; i < mesh.faceNames.length; i++) {
+        const first = mesh.faceRanges[i * 2]! / 3;
+        const count = mesh.faceRanges[i * 2 + 1]! / 3;
+        for (let t = 0; t < count; t++) v.faceOfTriangle[first + t] = mesh.faceNames[i]!;
+      }
       v.edges = [];
       for (let i = 0; i < mesh.edgeNames.length; i++) {
         const first = mesh.edgeRanges[i * 2]!;
@@ -221,7 +243,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
   useEffect(() => {
     const v = s.current;
     if (!v) return;
-    highlight(v, picking ? picking.picked : new Set(), null);
+    highlight(v, picking ?? null, null);
     host.current!.dataset.picking = picking ? 'on' : 'off';
   }, [picking, mesh]);
   useEffect(() => {
@@ -229,7 +251,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     const el = host.current;
     if (!v || !el) return;
     const ray = new THREE.Raycaster();
-    const hit = (e: PointerEvent): THREE.LineSegments | null => {
+    const hit = (e: PointerEvent): string | null => {
       const r = el.getBoundingClientRect();
       const ndc = new THREE.Vector2(
         ((e.clientX - r.left) / r.width) * 2 - 1,
@@ -240,16 +262,21 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       const dist = v.camera.position.distanceTo(v.controls.target);
       const px = (2 * dist * Math.tan(THREE.MathUtils.degToRad(v.camera.fov / 2))) / r.height;
       ray.params.Line = { threshold: px * 6 };
+      if (pickRef.current?.kind === 'faces') {
+        const h = v.body ? ray.intersectObject(v.body, false)[0] : undefined;
+        return h?.faceIndex != null ? (v.faceOfTriangle[h.faceIndex] ?? null) : null;
+      }
       const hits = ray.intersectObjects(v.edges, false);
-      return (hits[0]?.object as THREE.LineSegments | undefined) ?? null;
+      return (hits[0]?.object.userData.name as string | undefined) ?? null;
     };
-    let hovered: THREE.LineSegments | null = null;
+    let hovered: string | null = null;
     let down: { x: number; y: number } | null = null;
     const paint = () => {
       const p = pickRef.current;
-      highlight(v, p ? p.picked : new Set(), p ? hovered : null);
+      highlight(v, p ?? null, p ? hovered : null);
       el.style.cursor = p && hovered ? 'pointer' : '';
-      el.dataset.hoverEdge = (hovered?.userData.name as string | undefined) ?? '';
+      el.dataset.hoverEdge = p?.kind === 'edges' ? (hovered ?? '') : '';
+      el.dataset.hoverFace = p?.kind === 'faces' ? (hovered ?? '') : '';
     };
     const onMove = (e: PointerEvent) => {
       if (!pickRef.current) return;
@@ -267,7 +294,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       if (!p || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       down = null;
       const h = hit(e);
-      if (h) p.onToggle(h.userData.name as string);
+      if (h) p.onToggle(h);
     };
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerdown', onDown);
@@ -295,12 +322,56 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
   );
 }
 
-/** Draws thick lines over the picked edges and the hovered one. */
-function highlight(v: Scene, picked: ReadonlySet<string>, hovered: THREE.LineSegments | null) {
+/** A see-through colour laid over picked or hovered faces. */
+function overlay(opacity: number) {
+  return new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+}
+
+/** Marks the picked edges or faces and the hovered one. */
+function highlight(
+  v: Scene,
+  picking: { kind: 'edges' | 'faces'; picked: ReadonlySet<string> } | null,
+  hovered: string | null,
+) {
   clear(v.highlights);
+  if (!picking) return;
+  const { picked } = picking;
+  if (picking.kind === 'faces') {
+    if (!v.body) return;
+    const geo = v.body.geometry;
+    const index = geo.getIndex()!;
+    for (const [mat, want] of [
+      [v.materials.facePicked, (n: string) => picked.has(n)],
+      [v.materials.faceHover, (n: string) => n === hovered && !picked.has(n)],
+    ] as const) {
+      // Own copy of the positions: disposing a shared attribute would drop the body's buffer.
+      const pos = geo.getAttribute('position');
+      const out: number[] = [];
+      v.faceOfTriangle.forEach((n, t) => {
+        if (!want(n)) return;
+        for (let k = 0; k < 3; k++) {
+          const i = index.getX(t * 3 + k);
+          out.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+        }
+      });
+      if (!out.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+      v.highlights.add(new THREE.Mesh(g, mat));
+    }
+    return;
+  }
   for (const e of v.edges) {
-    const isPicked = picked.has(e.userData.name as string);
-    if (!isPicked && e !== hovered) continue;
+    const name = e.userData.name as string;
+    const isPicked = picked.has(name);
+    if (!isPicked && name !== hovered) continue;
     const g = new LineSegmentsGeometry().setPositions(
       e.geometry.getAttribute('position').array as Float32Array,
     );

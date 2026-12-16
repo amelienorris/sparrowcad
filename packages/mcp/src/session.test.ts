@@ -179,6 +179,20 @@ describe('AgentSession', () => {
     await expect(s.setParameter('Revolve 1', 'axis', 'diagonal')).rejects.toThrow(/horizontal/);
   });
 
+  it('shells the body open at the faces get_tree lists', async () => {
+    const s = await open();
+    await box(s);
+    const tree = (await s.applyChanges()).tree;
+    const top = tree.body!.faces.find((f) => f.includes('/end:'))!;
+    await s.addFeature({ type: 'shell', thickness: 2, faces: [top] });
+    const after = (await s.applyChanges()).tree;
+    expect(after.features[2]).toMatchObject({ name: 'Shell 1', params: { thickness: 2 } });
+    expect(after.body!.volume).toBeCloseTo(8000 - 36 * 16 * 8, 1);
+    await expect(s.addFeature({ type: 'shell', thickness: 1, faces: [] })).rejects.toThrow(
+      /at least one face/,
+    );
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

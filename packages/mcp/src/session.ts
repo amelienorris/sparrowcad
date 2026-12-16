@@ -64,7 +64,8 @@ export type FeatureSpec =
       axis?: 'horizontal' | 'vertical';
     }
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
-  | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] };
+  | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
+  | { type: 'shell'; name?: string; thickness: number; faces: string[] };
 
 /** A change waiting for apply_changes. */
 export interface PendingChange {
@@ -83,6 +84,8 @@ export interface FeatureView {
 export interface BodyView {
   volume: number;
   bbox: { min: readonly number[]; max: readonly number[] };
+  /** Generated face names, for shells. */
+  faces: string[];
   edges: string[];
 }
 
@@ -297,6 +300,7 @@ function bodyView(r: RebuildResult): BodyView | null {
   return {
     volume: round(volume),
     bbox: { min: bbox.min.map(round), max: bbox.max.map(round) },
+    faces: [...new Set(r.body.mesh.faceNames)],
     edges: r.body.mesh.edgeNames,
   };
 }
@@ -364,6 +368,10 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         radius: spec.radius,
         edges: edgeSelector(spec.edges ?? 'all'),
       };
+    case 'shell':
+      if (!spec.faces.length)
+        throw new CommandError('Pick at least one face to leave open, by a name from get_tree.');
+      return { id: newId(), type: 'shell', name, thickness: spec.thickness, faces: spec.faces };
     case 'chamfer':
       return {
         id: newId(),
@@ -411,6 +419,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   revolve: ['name', 'suppressed', 'angle', 'axis'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
+  shell: ['name', 'suppressed', 'thickness', 'faces'],
 };
 
 function parameterCommand(
@@ -445,6 +454,10 @@ function parameterCommand(
       if (value !== 'horizontal' && value !== 'vertical')
         throw new CommandError('axis is "horizontal" or "vertical" (the sketch\'s own axes).');
       return { type: 'feature.update', id: f.id, params: { axis: { kind: value } } };
+    case 'faces':
+      if (!(Array.isArray(value) && value.length && value.every((v) => typeof v === 'string')))
+        throw new CommandError('faces is a list of face names from get_tree.');
+      return { type: 'feature.update', id: f.id, params: { faces: value } };
     case 'edges':
       if (value !== 'all' && !(Array.isArray(value) && value.every((v) => typeof v === 'string')))
         throw new CommandError('edges is "all" or a list of edge names from get_tree.');
@@ -493,6 +506,8 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
         radius: f.radius,
         edges: f.edges.kind === 'all' ? 'all' : f.edges.names,
       };
+    case 'shell':
+      return { ...common, thickness: f.thickness, faces: f.faces };
     case 'chamfer':
       return {
         ...common,

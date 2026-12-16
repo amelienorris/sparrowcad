@@ -124,6 +124,13 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return op + ".name must be a name without |, # or &";
     return {};
   }
+  if (op == "shell") {
+    if (!isStr(at(r, "shape"))) return "shell.shape must be a shape id";
+    if (!positive(at(r, "thickness"))) return "shell.thickness must be a positive number";
+    if (!isShapeList(at(r, "faces"), 1)) return "shell.faces must list at least one face name";
+    if (!isOptName(r, "name")) return "shell.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "tessellate") {
     if (!isStr(at(r, "shape"))) return "tessellate.shape must be a shape id";
     if (has(r, "tolerance") && !positive(r["tolerance"]))

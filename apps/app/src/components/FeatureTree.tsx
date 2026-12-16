@@ -10,6 +10,7 @@ const ICON: Record<Feature['type'], IconName> = {
   cut: 'cut',
   fillet: 'fillet',
   chamfer: 'chamfer',
+  shell: 'shell',
 };
 
 export function describeFeature(f: Feature): string {
@@ -26,6 +27,8 @@ export function describeFeature(f: Feature): string {
       return `Revolve · ${fmt(f.angle)}°`;
     case 'fillet':
       return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
+    case 'shell':
+      return `Shell · ${fmt(f.thickness)} mm · ${f.faces.length} open`;
     case 'chamfer':
       return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }

@@ -8,7 +8,7 @@ modeling core runs on the desktop and in the browser, and every action is a
 typed, undoable command that people, scripts and AI agents share.
 
 > Early days. This is the MVP foundation: sketch a rectangle, extrude or revolve it,
-> cut holes and pockets, round or bevel its edges, edit anything in the tree, undo, save `.spcad`, and export
+> cut holes and pockets, round or bevel its edges, hollow it out, edit anything in the tree, undo, save `.spcad`, and export
 > STEP or STL.
 
 ## Try it

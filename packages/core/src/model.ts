@@ -90,8 +90,23 @@ export interface ChamferFeature extends FeatureBase {
   edges: EdgeSelector;
 }
 
+/** Hollows the body, leaving the named faces open. */
+export interface ShellFeature extends FeatureBase {
+  type: 'shell';
+  /** Wall thickness, measured inward. */
+  thickness: number;
+  /** Faces to leave open, by generated name (never by index). Empty until picked. */
+  faces: string[];
+}
+
 export type Feature =
-  SketchFeature | ExtrudeFeature | RevolveFeature | CutFeature | FilletFeature | ChamferFeature;
+  | SketchFeature
+  | ExtrudeFeature
+  | RevolveFeature
+  | CutFeature
+  | FilletFeature
+  | ChamferFeature
+  | ShellFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -105,7 +120,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
         ? { radius?: number; edges?: EdgeSelector }
         : T extends 'chamfer'
           ? { distance?: number; edges?: EdgeSelector }
-          : never;
+          : T extends 'shell'
+            ? { thickness?: number; faces?: string[] }
+            : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -149,6 +166,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',
+    shell: 'Shell',
   }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
