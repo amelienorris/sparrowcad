@@ -61,6 +61,13 @@ Frame frameOf(const std::string& plane) {
   return {o, gp_Vec(1, 0, 0), gp_Vec(0, 1, 0), gp_Vec(0, 0, 1)};
 }
 
+/// A profile's plane, moved `offset` along its normal.
+Frame profileFrame(const json& profile) {
+  Frame f = frameOf(profile["plane"]);
+  f.o = f.o.Translated(f.n * profile.value("offset", 0.0));
+  return f;
+}
+
 /// A profile's outlines, outer first. A polygon becomes lines tagged e0, e1,
 /// ...
 std::vector<json> loopsOf(const json& profile) {
@@ -141,7 +148,7 @@ std::string Kernel::keep(TopoDS_Shape shape, Names faces) {
 }
 
 json Kernel::extrude(const json& req) {
-  const Frame f = frameOf(req["profile"]["plane"]);
+  const Frame f = profileFrame(req["profile"]);
   const double depth = req["depth"];
   const std::string direction = req["direction"];
   const double dist = direction == "reverse" ? -depth : depth;
@@ -156,10 +163,10 @@ json Kernel::extrude(const json& req) {
 }
 
 json Kernel::revolve(const json& req) {
-  const Frame f = frameOf(req["profile"]["plane"]);
+  const Frame f = profileFrame(req["profile"]);
   const auto& o = req["axis"]["origin"];
   const auto& d = req["axis"]["direction"];
-  const gp_Pnt point((f.u * o[0].get<double>() + f.v * o[1].get<double>()).XYZ());
+  const gp_Pnt point = f.o.Translated(f.u * o[0].get<double>() + f.v * o[1].get<double>());
   const gp_Dir dir(f.u * d[0].get<double>() + f.v * d[1].get<double>());
   const double angle = req["angle"].get<double>() * M_PI / 180;
   Kept out =

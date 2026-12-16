@@ -370,7 +370,8 @@ export class Rebuilder {
     status: Map<Id, FeatureStatus>,
   ): Promise<{ key: string; solid: ShapeId }[]> {
     const sketch = sketchOf(doc, f, status);
-    const { regions } = sketchRegions(sketch.sketch, sketch.plane);
+    const { regions: flat } = sketchRegions(sketch.sketch, sketch.plane);
+    const regions = sketch.offset ? flat.map((r) => ({ ...r, offset: sketch.offset })) : flat;
     if (!regions.length)
       throw new FriendlyError(
         `${sketch.name} has no closed outline.`,

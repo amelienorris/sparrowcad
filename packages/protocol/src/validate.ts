@@ -148,6 +148,7 @@ function checkProfile(p: unknown, op: string): string | null {
   if (!isObj(p) || (p.kind !== 'polygon' && p.kind !== 'region'))
     return `${op}.profile must be a polygon or a region`;
   if (!PLANES.has(p.plane as string)) return `${op}.profile.plane must be XY, XZ or YZ`;
+  if (p.offset !== undefined && !isNum(p.offset)) return `${op}.profile.offset must be a number`;
   if (p.kind === 'polygon') {
     if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
       return `${op}.profile.points must hold at least 3 [u, v] pairs`;

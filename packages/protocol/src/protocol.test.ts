@@ -149,6 +149,10 @@ describe('validateRequest', () => {
       /must not be zero/,
     );
     expect(validateRequest({ ...ok, profile: {} })).toMatch(/revolve.profile/);
+    expect(validateRequest({ ...ok, profile: { ...ok.profile, offset: 5 } })).toBeNull();
+    expect(validateRequest({ ...ok, profile: { ...ok.profile, offset: 'up' } })).toMatch(
+      /offset must be a number/,
+    );
   });
 
   it('checks shell requests', () => {

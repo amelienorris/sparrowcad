@@ -32,6 +32,8 @@ export type PlaneId = 'XY' | 'XZ' | 'YZ';
 export interface PolygonProfile {
   kind: 'polygon';
   plane: PlaneId;
+  /** mm along the plane normal; 0 when left out. */
+  offset?: number;
   points: readonly Vec2[];
 }
 
@@ -50,6 +52,8 @@ export type ProfileLoop =
 export interface RegionProfile {
   kind: 'region';
   plane: PlaneId;
+  /** mm along the plane normal; 0 when left out. */
+  offset?: number;
   outer: ProfileLoop;
   holes: readonly ProfileLoop[];
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
+import { PLANE_FRAMES, PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
 import {
   suggestFillet,
   suggestShell,
@@ -143,6 +143,27 @@ export function Properties({
                   options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [p, PLANE_NAMES[p]])}
                   onChange={(plane) => onChange({ plane })}
                 />
+                <NumberField
+                  label="Offset"
+                  unit="mm"
+                  value={feature.offset ?? 0}
+                  min={-1000}
+                  max={1000}
+                  step={0.5}
+                  onPreview={(offset) => onPreview(offset === null ? null : { offset })}
+                  onCommit={(offset) => onChange({ offset })}
+                />
+                {measure && partTop(measure, feature.plane) !== (feature.offset ?? 0) && (
+                  <button
+                    type="button"
+                    className="btn"
+                    data-ui-id="properties.offsetToPart"
+                    onClick={() => onChange({ offset: partTop(measure, feature.plane) })}
+                    style={{ alignSelf: 'flex-start' }}
+                  >
+                    Move onto the part
+                  </button>
+                )}
                 {!editing && (
                   <button
                     type="button"
@@ -386,6 +407,16 @@ export function Properties({
       )}
     </aside>
   );
+}
+
+/** How far along a plane's normal the part reaches: where a sketch sits on its top face. */
+function partTop(m: MeasureResult, plane: PlaneId): number {
+  const n = PLANE_FRAMES[plane].normal;
+  const top = [0, 1, 2].reduce(
+    (a, i) => a + Math.max(m.bbox.min[i]! * n[i]!, m.bbox.max[i]! * n[i]!),
+    0,
+  );
+  return Math.round(top * 1000) / 1000;
 }
 
 /** Short reference while sketching. */

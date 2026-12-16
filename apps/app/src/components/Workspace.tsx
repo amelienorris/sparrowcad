@@ -6,6 +6,7 @@ import {
   cut as makeCut,
   hole as makeHole,
   pattern as makePattern,
+  holeCenters,
   mirror as makeMirror,
   PATTERNABLE,
   extrude as makeExtrude,
@@ -805,7 +806,24 @@ function sketchOutlines(f: SketchFeature): PolygonProfile[] {
         return [c.x + r * Math.cos(t), c.y + r * Math.sin(t)] as Vec2;
       });
     }
-    if (points.length) out.push({ kind: 'polygon', plane: f.plane, points });
+    if (points.length) out.push({ kind: 'polygon', plane: f.plane, offset: f.offset, points });
+  }
+  // Lone points (hole centers) show as small crosses.
+  for (const {
+    at: [x, y],
+  } of holeCenters(f)) {
+    const d = 1.5;
+    for (const points of [
+      [
+        [x - d, y],
+        [x + d, y],
+      ],
+      [
+        [x, y - d],
+        [x, y + d],
+      ],
+    ] as Vec2[][])
+      out.push({ kind: 'polygon', plane: f.plane, offset: f.offset, points });
   }
   return out;
 }

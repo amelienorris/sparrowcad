@@ -34,7 +34,8 @@ Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
   `{from, to}` and three-point arcs `{from, mid, to}`, joined end to start) or a
   full `circle {center, radius}`.
 
-Both are additive in version 1. `revolve` takes the same profiles and turns them
+Both take an optional `offset`: mm along the plane normal, so a profile can
+sit above the origin (a sketch on top of a part). Both are additive in version 1. `revolve` takes the same profiles and turns them
 round `axis` (`origin` and `direction` in plane coordinates) by `angle` degrees;
 a full turn has no start or end caps. To remove material, extrude the profile as a
 tool and pass it to `cut`.
