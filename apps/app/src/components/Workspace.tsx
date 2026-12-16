@@ -217,6 +217,47 @@ export function Workspace({
       },
     ];
 
+  // Context bar: the few tools that make sense for what is selected, next to it.
+  const byId = (id: string) => tools.find((t) => t.id === id)!;
+  const context: typeof tools =
+    !feature || editing || picking || feature.suppressed || !active.includes(feature)
+      ? []
+      : feature.type === 'sketch'
+        ? [
+            {
+              id: 'editSketch',
+              icon: 'sketch',
+              label: 'Edit',
+              enabled: true,
+              act: () => setEditing(feature.id),
+            },
+            { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
+            { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
+            ...(hasBody
+              ? [
+                  { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
+                  ...(holeCenters(feature).length
+                    ? [{ ...byId('hole'), enabled: true, act: () => add(makeHole(doc, feature)) }]
+                    : []),
+                ]
+              : []),
+          ]
+        : PATTERNABLE.includes(feature.type) || feature.type === 'revolve'
+          ? [
+              ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
+              byId('fillet'),
+              byId('chamfer'),
+              byId('shell'),
+            ].filter((t) => t.enabled)
+          : [];
+  const anchor = useMemo(() => {
+    if (!feature) return null;
+    if (feature.type === 'sketch') return { sketches: true as const };
+    const id = feature.id;
+    // A feature's faces are named "<id>/…"; a pattern's or mirror's copies "<seed>.<id>.<n>/…".
+    return { faces: (n: string) => n.startsWith(`${id}/`) || n.includes(`.${id}.`) };
+  }, [feature]);
+
   // Sketch outlines to show: the selected sketch, and sketches nothing uses yet.
   const profiles = useMemo(
     () =>
@@ -518,6 +559,31 @@ export function Workspace({
             mouse={prefs.mouse}
             fitKey={fitKey}
             stale={building}
+            anchor={context.length ? anchor : null}
+            contextBar={
+              context.length > 0 && (
+                <div
+                  role="toolbar"
+                  aria-label="Next steps"
+                  data-ui-id="context"
+                  className="context-bar"
+                >
+                  {context.map((t) => (
+                    <button
+                      key={t.id}
+                      className="btn ghost toolbar-tool"
+                      data-ui-id={`context.${t.id}`}
+                      onClick={t.act}
+                      title={t.label}
+                      aria-label={t.label}
+                    >
+                      <Icon name={t.icon} />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )
+            }
           />
           <div
             role="toolbar"

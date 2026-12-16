@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -28,6 +28,13 @@ interface Props {
     picked: ReadonlySet<string>;
     onToggle: (name: string) => void;
   } | null;
+  /**
+   * What the context bar sits over: faces whose generated names match, or the
+   * drawn sketches. Null hides the bar.
+   */
+  anchor?: { faces: (name: string) => boolean } | { sketches: true } | null;
+  /** The context bar: kept just above the anchor as the view moves. */
+  contextBar?: ReactNode;
 }
 
 interface Scene {
@@ -56,11 +63,24 @@ interface Scene {
   /** The body, and the face name of each of its triangles, for face picking. */
   body: THREE.Mesh | null;
   faceOfTriangle: string[];
+  /** World box the context bar follows. */
+  anchorBox: THREE.Box3 | null;
 }
 
 /** three.js viewport. Z is up, units are mm. */
-export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale }: Props) {
+export function Viewport({
+  mesh,
+  profiles,
+  theme,
+  mouse,
+  fitKey,
+  picking,
+  stale,
+  anchor,
+  contextBar,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const s = useRef<Scene | null>(null);
   const hasFit = useRef(false);
 
@@ -144,6 +164,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       if (v?.move) step(v, performance.now());
       controls.update();
       renderer.render(scene, camera);
+      if (v) placeBar(v, bar.current, el);
     };
     loop();
 
@@ -161,6 +182,7 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       faceOfTriangle: [],
       highlights,
       move: null,
+      anchorBox: null,
     };
     return () => {
       cancelAnimationFrame(frame);
@@ -331,14 +353,91 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     fit(v, v.model.children.length ? v.model : v.sketches, { keepView: true, animate: true });
   }, [fitKey]);
 
+  // The context bar follows the selected feature's faces, or the drawn sketch.
+  useEffect(() => {
+    const v = s.current;
+    if (!v) return;
+    v.anchorBox = null;
+    if (!anchor) return;
+    if ('sketches' in anchor) {
+      const box = new THREE.Box3().setFromObject(v.sketches);
+      v.anchorBox = box.isEmpty() ? null : box;
+      return;
+    }
+    if (!v.body) return;
+    const geo = v.body.geometry;
+    const index = geo.getIndex()!;
+    const pos = geo.getAttribute('position');
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    v.faceOfTriangle.forEach((n, t) => {
+      if (!anchor.faces(n)) return;
+      for (let k = 0; k < 3; k++)
+        box.expandByPoint(p.fromBufferAttribute(pos, index.getX(t * 3 + k)));
+    });
+    v.anchorBox = box.isEmpty() ? new THREE.Box3().setFromObject(v.body) : box;
+  }, [anchor, mesh, profiles]);
+
   return (
     <div
       ref={host}
       data-ui-id="viewport"
       className={stale ? 'viewport stale' : 'viewport'}
       style={{ position: 'absolute', inset: 0 }}
-    />
+    >
+      {contextBar && (
+        <div
+          ref={bar}
+          style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', zIndex: 2 }}
+        >
+          {contextBar}
+        </div>
+      )}
+    </div>
   );
+}
+
+/**
+ * Puts the context bar just above the anchor's top on screen, kept inside the
+ * view. Hidden when there is no anchor or it is behind the camera.
+ */
+function placeBar(v: Scene, bar: HTMLDivElement | null, host: HTMLElement) {
+  if (!bar) return;
+  const box = v.anchorBox;
+  if (!box) {
+    bar.style.visibility = 'hidden';
+    return;
+  }
+  // Project the box's corners and sit centred over the highest one on screen.
+  let top = Infinity;
+  let left = Infinity;
+  let right = -Infinity;
+  const p = new THREE.Vector3();
+  for (let i = 0; i < 8; i++) {
+    p.set(
+      i & 1 ? box.max.x : box.min.x,
+      i & 2 ? box.max.y : box.min.y,
+      i & 4 ? box.max.z : box.min.z,
+    );
+    p.project(v.camera);
+    if (p.z > 1) continue;
+    const x = ((p.x + 1) / 2) * host.clientWidth;
+    const y = ((1 - p.y) / 2) * host.clientHeight;
+    top = Math.min(top, y);
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+  }
+  if (!Number.isFinite(top)) {
+    bar.style.visibility = 'hidden';
+    return;
+  }
+  const w = bar.offsetWidth;
+  const h = bar.offsetHeight;
+  const x = Math.min(Math.max((left + right) / 2 - w / 2, 8), host.clientWidth - w - 8);
+  // Below the floating toolbar, above the anchor.
+  const y = Math.min(Math.max(top - h - 12, 72), host.clientHeight - h - 8);
+  bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  bar.style.visibility = 'visible';
 }
 
 /** A see-through colour laid over picked or hovered faces. */
