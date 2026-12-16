@@ -6,11 +6,14 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 #include <BRepPrimAPI_MakeSweep.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Vec.hxx>
 
 #include "naming.hpp"
 
@@ -23,6 +26,16 @@ struct ServiceError : std::runtime_error {
       : std::runtime_error(message), code(std::move(c)) {}
 };
 
+/// How far a hole's drill reaches back past its start (HOLE_LEAD in the
+/// protocol).
+constexpr double kHoleLead = 1;
+
+/// A placed 2D frame: origin, in-plane u and v, and normal.
+struct Frame {
+  gp_Pnt o;
+  gp_Vec u, v, n;
+};
+
 class Kernel {
  public:
   nlohmann::json extrude(const nlohmann::json& req);
@@ -32,6 +45,7 @@ class Kernel {
   nlohmann::json fillet(const nlohmann::json& req);
   nlohmann::json chamfer(const nlohmann::json& req);
   nlohmann::json shell(const nlohmann::json& req);
+  nlohmann::json hole(const nlohmann::json& req);
   nlohmann::json tessellate(const nlohmann::json& req);
   nlohmann::json measure(const nlohmann::json& req);
   nlohmann::json exportShape(const nlohmann::json& req);
@@ -43,9 +57,9 @@ class Kernel {
     TopoDS_Shape shape;
     Names faces;
   };
-  nlohmann::json sweep(
-      const nlohmann::json& profile, const std::string& name, double shift,
-      const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>& make);
+  Kept sweep(const std::vector<nlohmann::json>& loops, const Frame& frame, const std::string& name,
+             const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>& make);
+  Kept cutAll(const Kept& body, const std::vector<Kept>& tools);
   nlohmann::json edgeOp(const nlohmann::json& req);
   const Kept& get(const nlohmann::json& id) const;
   std::string keep(TopoDS_Shape shape, Names faces);

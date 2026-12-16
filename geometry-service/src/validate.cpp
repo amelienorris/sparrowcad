@@ -1,6 +1,7 @@
 #include "validate.hpp"
 
 #include <cmath>
+#include <set>
 #include <string_view>
 
 namespace sparrow {
@@ -72,7 +73,60 @@ Err checkProfile(const json& p, const std::string& op) {
   return {};
 }
 
+Err checkHole(const json& r) {
+  if (!isStr(at(r, "shape"))) return "hole.shape must be a shape id";
+  const json& plane = at(r, "plane");
+  if (plane != "XY" && plane != "XZ" && plane != "YZ") return "hole.plane must be XY, XZ or YZ";
+  if (!isNum(at(r, "start"))) return "hole.start must be a number";
+  if (has(r, "flip") && !r["flip"].is_boolean()) return "hole.flip must be true or false";
+  if (!isOptName(r, "name")) return "hole.name must be a name without |, # or &";
+  const json& c = at(r, "centers");
+  if (!c.is_array() || c.empty()) return "hole.centers must list at least one center";
+  std::set<std::string> tags;
+  for (const auto& x : c) {
+    if (!x.is_object() || !isVec2(at(x, "at")) || !isStr(at(x, "tag")) || !isOptName(x, "tag"))
+      return "hole.centers need a point and a tag without |, # or &";
+    tags.insert(x["tag"].get<std::string>());
+  }
+  if (tags.size() != c.size()) return "hole.centers tags must be unique";
+  const json& h = at(r, "hole");
+  if (!h.is_object()) return "hole.hole must describe the hole";
+  if (!positive(at(h, "diameter"))) return "hole.hole.diameter must be a positive number";
+  if (!positive(at(h, "depth"))) return "hole.hole.depth must be a positive number";
+  const double d = h["diameter"].get<double>();
+  const double depth = h["depth"].get<double>();
+  if (has(h, "counterbore") && has(h, "countersink"))
+    return "hole.hole takes a counterbore or a countersink, not both";
+  if (has(h, "counterbore")) {
+    const json& cb = h["counterbore"];
+    if (!cb.is_object() || !positive(at(cb, "diameter")) || !positive(at(cb, "depth")))
+      return "hole.hole.counterbore needs a positive diameter and depth";
+    if (cb["diameter"].get<double>() <= d)
+      return "hole.hole.counterbore must be wider than the hole";
+    if (cb["depth"].get<double>() >= depth)
+      return "hole.hole.counterbore must be shallower than the hole";
+  }
+  if (has(h, "countersink")) {
+    const json& cs = h["countersink"];
+    const json& angle = at(cs, "angle");
+    if (!cs.is_object() || !positive(at(cs, "diameter")) || !positive(angle) ||
+        angle.get<double>() >= 180)
+      return "hole.hole.countersink needs a positive diameter and an angle "
+             "between 0 and 180";
+    if (cs["diameter"].get<double>() <= d)
+      return "hole.hole.countersink must be wider than the hole";
+    if (countersinkDepth(d, cs["diameter"].get<double>(), angle.get<double>()) >= depth)
+      return "hole.hole.countersink must be shallower than the hole";
+  }
+  return {};
+}
+
 }  // namespace
+
+double countersinkDepth(double diameter, double top, double angle) {
+  constexpr double kPi = 3.14159265358979323846;
+  return (top - diameter) / 2 / std::tan(angle * kPi / 360);
+}
 
 std::optional<std::string> validateRequest(const json& r) {
   if (!r.is_object() || !has(r, "op") || !r["op"].is_string())
@@ -131,13 +185,15 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "shell.name must be a name without |, # or &";
     return {};
   }
+  if (op == "hole") return checkHole(r);
   if (op == "tessellate") {
     if (!isStr(at(r, "shape"))) return "tessellate.shape must be a shape id";
     if (has(r, "tolerance") && !positive(r["tolerance"]))
       return "tessellate.tolerance must be a positive number";
     return {};
   }
-  if (op == "measure") return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
+  if (op == "measure")
+    return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
   if (op == "export") {
     if (!isStr(at(r, "shape"))) return "export.shape must be a shape id";
     const json& f = at(r, "format");

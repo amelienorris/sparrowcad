@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { PLANE_NAMES, type EdgeSelector } from '@sparrowcad/protocol';
-import type { Feature, FeatureStatus, Id, Part } from '@sparrowcad/core';
+import {
+  holeCenters,
+  type Feature,
+  type FeatureStatus,
+  type Id,
+  type Part,
+} from '@sparrowcad/core';
 import { Icon, type IconName } from './Icon';
 
 const ICON: Record<Feature['type'], IconName> = {
@@ -11,13 +17,19 @@ const ICON: Record<Feature['type'], IconName> = {
   fillet: 'fillet',
   chamfer: 'chamfer',
   shell: 'shell',
+  hole: 'hole',
 };
 
 export function describeFeature(f: Feature): string {
   switch (f.type) {
     case 'sketch': {
       const n = f.sketch.geometry.filter((g) => g.kind !== 'point').length;
-      return `Sketch · ${PLANE_NAMES[f.plane]} · ${n === 0 ? 'empty' : `${n} ${n === 1 ? 'curve' : 'curves'}`}`;
+      const p = holeCenters(f).length;
+      const parts = [
+        ...(n ? [`${n} ${n === 1 ? 'curve' : 'curves'}`] : []),
+        ...(p ? [`${p} ${p === 1 ? 'point' : 'points'}`] : []),
+      ];
+      return `Sketch · ${PLANE_NAMES[f.plane]} · ${parts.join(' · ') || 'empty'}`;
     }
     case 'extrude':
       return `Extrude · ${fmt(f.depth)} mm`;
@@ -29,6 +41,8 @@ export function describeFeature(f: Feature): string {
       return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
     case 'shell':
       return `Shell · ${fmt(f.thickness)} mm · ${f.faces.length} open`;
+    case 'hole':
+      return `Hole · ⌀${fmt(f.diameter)} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
     case 'chamfer':
       return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countersinkDepth,
+  holeOutline,
   decodeBinary,
   GeometryClient,
   GeometryServiceError,
@@ -160,6 +162,54 @@ describe('validateRequest', () => {
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 1, faces: [3] })).toMatch(
       /at least one face name/,
     );
+  });
+
+  it('checks hole requests', () => {
+    const ok = {
+      op: 'hole',
+      shape: 's1',
+      plane: 'XY',
+      start: 10,
+      centers: [{ at: [0, 0], tag: 'p1' }],
+      hole: { diameter: 5, depth: 8 },
+    };
+    expect(validateRequest(ok)).toBeNull();
+    const cb = { ...ok.hole, counterbore: { diameter: 9, depth: 3 } };
+    expect(validateRequest({ ...ok, hole: cb })).toBeNull();
+    const cs = { ...ok.hole, countersink: { diameter: 10, angle: 90 } };
+    expect(validateRequest({ ...ok, hole: cs })).toBeNull();
+    expect(validateRequest({ ...ok, centers: [] })).toMatch(/at least one center/);
+    expect(validateRequest({ ...ok, centers: [ok.centers[0], { at: [1, 1], tag: 'p1' }] })).toMatch(
+      /unique/,
+    );
+    expect(validateRequest({ ...ok, centers: [{ at: [0, 0], tag: 'a|b' }] })).toMatch(/tag/);
+    expect(validateRequest({ ...ok, hole: { ...ok.hole, diameter: 0 } })).toMatch(/diameter/);
+    expect(
+      validateRequest({ ...ok, hole: { ...cb, counterbore: { diameter: 4, depth: 3 } } }),
+    ).toMatch(/wider/);
+    expect(
+      validateRequest({ ...ok, hole: { ...cb, counterbore: { diameter: 9, depth: 8 } } }),
+    ).toMatch(/shallower/);
+    expect(
+      validateRequest({ ...ok, hole: { ...cs, countersink: { diameter: 30, angle: 60 } } }),
+    ).toMatch(/shallower/);
+    expect(validateRequest({ ...ok, hole: { ...cb, countersink: cs.countersink } })).toMatch(
+      /not both/,
+    );
+  });
+
+  it('outlines holes as a closed chain', () => {
+    for (const h of [
+      { diameter: 4, depth: 6 },
+      { diameter: 4, depth: 6, counterbore: { diameter: 8, depth: 2 } },
+      { diameter: 4, depth: 6, countersink: { diameter: 8, angle: 90 } },
+    ]) {
+      const segs = holeOutline(h);
+      segs.forEach((s, i) => expect(s.to).toEqual(segs[(i + 1) % segs.length]!.from));
+      expect(segs.at(-1)!.tag).toBe('axis');
+      expect(segs.map((s) => s.tag)).toContain('bore');
+    }
+    expect(countersinkDepth(4, 8, 90)).toBeCloseTo(2);
   });
 
   it('checks cut requests', () => {

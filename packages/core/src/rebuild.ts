@@ -1,5 +1,10 @@
 import {
   GeometryServiceError,
+  HOLE_LEAD,
+  PLANE_FRAMES,
+  countersinkDepth,
+  type HoleCenter,
+  type HoleSpec,
   type Axis2,
   type Profile,
   type Vec2,
@@ -9,7 +14,7 @@ import {
   type ShapeId,
 } from '@sparrowcad/protocol';
 import { sketchRegions } from './sketch/profile.js';
-import { pointOf } from './sketch/model.js';
+import { curvePoints, pointOf, type SketchPoint } from './sketch/model.js';
 import {
   activeFeatures,
   type CutFeature,
@@ -207,6 +212,59 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'hole': {
+        if (!body)
+          throw new FriendlyError('There is no solid to drill yet.', 'Add an extrude above it.');
+        const sketch = sketchOf(doc, f, status);
+        const centers = holeCenters(sketch);
+        if (!centers.length)
+          throw new FriendlyError(
+            `${sketch.name} has no points.`,
+            'Add a point to the sketch for each hole.',
+          );
+        const m = await this.geometry.request({ op: 'measure', shape: body.shape });
+        const n = PLANE_FRAMES[sketch.plane].normal;
+        const along = [0, 1, 2].map((i) => {
+          const lo = m.bbox.min[i]! * n[i]!;
+          const hi = m.bbox.max[i]! * n[i]!;
+          return [Math.min(lo, hi), Math.max(lo, hi)];
+        });
+        const lo = along.reduce((a, [l]) => a + l!, 0);
+        const hi = along.reduce((a, [, h]) => a + h!, 0);
+        const depth = f.through ? hi - lo + HOLE_LEAD : f.depth;
+        const spec: HoleSpec = { diameter: f.diameter, depth };
+        if (f.kind === 'counterbore') spec.counterbore = f.counterbore;
+        if (f.kind === 'countersink') spec.countersink = f.countersink;
+        const head =
+          f.kind === 'counterbore'
+            ? f.counterbore.depth
+            : f.kind === 'countersink'
+              ? countersinkDepth(f.diameter, f.countersink.diameter, f.countersink.angle)
+              : 0;
+        if (head >= depth)
+          throw new FriendlyError(
+            `The ${f.kind} goes deeper than the body.`,
+            `Make the ${f.kind} smaller.`,
+          );
+        const req = {
+          op: 'hole' as const,
+          shape: body.shape,
+          plane: sketch.plane,
+          start: f.flip ? lo : hi,
+          flip: f.flip,
+          centers,
+          hole: spec,
+          name: f.id,
+        };
+        const key = `hole:${body.key}|${JSON.stringify({ ...req, shape: undefined })}`;
+        const shape = await this.cached(key, () =>
+          this.checkRemoval(body.shape, this.geometry.request(req), {
+            all: ['The holes remove the whole body.', 'Make them smaller.'],
+            none: ['The hole misses the body.', 'Move the points over the body, or flip it.'],
+          }),
+        );
+        return { shape, key };
+      }
       case 'shell': {
         if (!body)
           throw new FriendlyError('There is no solid to hollow yet.', 'Add an extrude above it.');
@@ -248,15 +306,7 @@ export class Rebuilder {
     f: ExtrudeFeature | RevolveFeature | CutFeature,
     status: Map<Id, FeatureStatus>,
   ): Promise<{ key: string; solid: ShapeId }[]> {
-    const sketch = doc.part.features.find((s) => s.id === f.sketch);
-    const st = sketch && status.get(sketch.id);
-    if (!sketch || sketch.type !== 'sketch')
-      throw new FriendlyError('Its sketch is missing.', `Pick a sketch to ${f.type}.`);
-    if (!st || st.state !== 'ok')
-      throw new FriendlyError(
-        `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
-        st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
-      );
+    const sketch = sketchOf(doc, f, status);
     const { regions } = sketchRegions(sketch.sketch, sketch.plane);
     if (!regions.length)
       throw new FriendlyError(
@@ -307,21 +357,29 @@ export class Rebuilder {
    * Cuts the tools out of a body. A cut that removes nothing or everything
    * fails, so the person hears about it instead of seeing no change.
    */
-  private async cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
-    const result = await this.geometry.request({ op: 'cut', shape, tools });
+  private cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
+    return this.checkRemoval(shape, this.geometry.request({ op: 'cut', shape, tools }), {
+      all: ['The cut removes the whole body.', 'Make the sketch smaller.'],
+      none: ['The cut misses the body.', 'Flip the direction or move the sketch over the body.'],
+    });
+  }
+
+  /** Fails when an operation that removes material removed none, or all of it. */
+  private async checkRemoval(
+    shape: ShapeId,
+    run: Promise<{ shape: ShapeId }>,
+    say: { all: [string, string]; none: [string, string] },
+  ): Promise<{ shape: ShapeId }> {
+    const result = await run;
     const [before, after] = await Promise.all([
       this.geometry.request({ op: 'measure', shape }),
       // Nothing left has no bounding box, so measuring it fails.
       this.geometry.request({ op: 'measure', shape: result.shape }).catch(() => null),
     ]);
     let problem: FriendlyError | null = null;
-    if (!after || after.volume < 1e-9)
-      problem = new FriendlyError('The cut removes the whole body.', 'Make the sketch smaller.');
+    if (!after || after.volume < 1e-9) problem = new FriendlyError(...say.all);
     else if (Math.abs(before.volume - after.volume) <= 1e-9 * Math.max(1, before.volume))
-      problem = new FriendlyError(
-        'The cut misses the body.',
-        'Flip the direction or move the sketch over the body.',
-      );
+      problem = new FriendlyError(...say.none);
     if (problem) {
       await this.geometry.request({ op: 'release', shapes: [result.shape] });
       throw problem;
@@ -461,6 +519,12 @@ export class Rebuilder {
           message: 'This shape could not be revolved.',
           hint: 'Keep the outline off the axis, or try a smaller angle.',
         };
+      if (f.type === 'hole')
+        return {
+          state: 'error',
+          message: 'These holes could not be drilled.',
+          hint: 'Try a smaller size, or move the points off the edges.',
+        };
       if (f.type === 'cut')
         return {
           state: 'error',
@@ -483,6 +547,34 @@ class FriendlyError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The sketch a feature builds from, once it has built. */
+function sketchOf(
+  doc: SparrowDocument,
+  f: { type: string; sketch: Id },
+  status: Map<Id, FeatureStatus>,
+): SketchFeature {
+  const sketch = doc.part.features.find((s) => s.id === f.sketch);
+  const st = sketch && status.get(sketch.id);
+  if (!sketch || sketch.type !== 'sketch')
+    throw new FriendlyError('Its sketch is missing.', `Pick a sketch to ${f.type}.`);
+  if (!st || st.state !== 'ok')
+    throw new FriendlyError(
+      `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
+      st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
+    );
+  return sketch;
+}
+
+/** Points in a sketch that no curve uses: where holes go. */
+export function holeCenters(sketch: SketchFeature): HoleCenter[] {
+  const used = new Set<string>();
+  for (const g of sketch.sketch.geometry)
+    if (g.kind !== 'point') curvePoints(g).forEach((p) => used.add(p));
+  return sketch.sketch.geometry
+    .filter((g): g is SketchPoint => g.kind === 'point' && !used.has(g.id))
+    .map((p) => ({ at: [p.x, p.y], tag: p.id }));
 }
 
 /** A safe wall thickness: a fifth of the thinnest dimension of the body. */

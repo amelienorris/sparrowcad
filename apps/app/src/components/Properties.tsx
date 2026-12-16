@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
-import { suggestFillet, suggestShell, type Feature, type FeatureStatus } from '@sparrowcad/core';
+import {
+  suggestFillet,
+  suggestShell,
+  type Feature,
+  type FeatureStatus,
+  type HoleFeature,
+} from '@sparrowcad/core';
 import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
 
@@ -81,6 +87,7 @@ export function Properties({
                   fillet: 'Fillet',
                   chamfer: 'Chamfer',
                   shell: 'Shell',
+                  hole: 'Hole',
                 }[feature.type]
               }
             </span>
@@ -201,6 +208,9 @@ export function Properties({
                   }
                 />
               </>
+            )}
+            {feature.type === 'hole' && (
+              <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
             )}
             {feature.type === 'shell' && (
               <>
@@ -437,6 +447,7 @@ function niceCeil(n: number): number {
 
 function NumberField({
   label,
+  uiId,
   unit,
   value,
   min,
@@ -447,6 +458,8 @@ function NumberField({
   onCommit,
 }: {
   label: string;
+  /** data-ui-id suffix, when the label is not one word. */
+  uiId?: string;
   unit: string;
   value: number;
   min: number;
@@ -487,7 +500,8 @@ function NumberField({
     sliderMoved.current = false;
     commit(raw);
   };
-  const id = `field-${label.toLowerCase()}`;
+  const key = uiId ?? label.toLowerCase();
+  const id = `field-${key}`;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <label
@@ -504,7 +518,7 @@ function NumberField({
         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <input
             id={id}
-            data-ui-id={`properties.${label.toLowerCase()}`}
+            data-ui-id={`properties.${key}`}
             inputMode="decimal"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -553,6 +567,137 @@ function NumberField({
         />
       )}
     </div>
+  );
+}
+
+function HoleFields({
+  hole: f,
+  onChange,
+  onPreview,
+}: {
+  hole: HoleFeature;
+  onChange: Props['onChange'];
+  onPreview: Props['onPreview'];
+}) {
+  const live = (key: string, make: (v: number) => unknown) => ({
+    onPreview: (v: number | null) => onPreview(v === null ? null : { [key]: make(v) }),
+    onCommit: (v: number) => onChange({ [key]: make(v) }),
+  });
+  const head = f.kind === 'counterbore' ? f.counterbore : f.countersink;
+  return (
+    <>
+      <Select
+        label="Type"
+        value={f.kind}
+        options={[
+          ['simple', 'Simple'],
+          ['counterbore', 'Counterbore'],
+          ['countersink', 'Countersink'],
+        ]}
+        onChange={(kind) => onChange({ kind })}
+      />
+      <NumberField
+        label="Diameter"
+        unit="mm"
+        value={f.diameter}
+        min={0.5}
+        max={niceCeil(Math.max(20, f.diameter * 3))}
+        step={0.1}
+        slider
+        {...live('diameter', (v) => v)}
+      />
+      <Check
+        label="Through all"
+        uiId="through"
+        checked={f.through}
+        onChange={(through) => onChange({ through })}
+      />
+      {!f.through && (
+        <NumberField
+          label="Depth"
+          unit="mm"
+          value={f.depth}
+          min={0.5}
+          max={niceCeil(Math.max(20, f.depth * 3))}
+          step={0.5}
+          slider
+          {...live('depth', (v) => v)}
+        />
+      )}
+      {f.kind !== 'simple' && (
+        <NumberField
+          label="Head width"
+          uiId="headDiameter"
+          unit="mm"
+          value={head.diameter}
+          min={0.5}
+          max={niceCeil(Math.max(20, head.diameter * 2))}
+          step={0.1}
+          slider
+          {...live(f.kind, (diameter) => ({ ...head, diameter }))}
+        />
+      )}
+      {f.kind === 'counterbore' && (
+        <NumberField
+          label="Head depth"
+          uiId="headDepth"
+          unit="mm"
+          value={f.counterbore.depth}
+          min={0.5}
+          max={niceCeil(Math.max(10, f.counterbore.depth * 2))}
+          step={0.5}
+          slider
+          {...live('counterbore', (depth) => ({ ...f.counterbore, depth }))}
+        />
+      )}
+      {f.kind === 'countersink' && (
+        <Select
+          label="Angle"
+          value={String(f.countersink.angle)}
+          options={[
+            ['82', '82°'],
+            ['90', '90°'],
+            ['100', '100°'],
+            ['120', '120°'],
+            ...(['82', '90', '100', '120'].includes(String(f.countersink.angle))
+              ? []
+              : [[String(f.countersink.angle), `${f.countersink.angle}°`] as [string, string]]),
+          ]}
+          onChange={(a) => onChange({ countersink: { ...f.countersink, angle: Number(a) } })}
+        />
+      )}
+      <Check
+        label="Drill from the back"
+        uiId="flip"
+        checked={f.flip}
+        onChange={(flip) => onChange({ flip })}
+      />
+    </>
+  );
+}
+
+function Check({
+  label,
+  uiId,
+  checked,
+  onChange,
+}: {
+  label: string;
+  uiId: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 500 }}>
+      <input
+        type="checkbox"
+        data-ui-id={`properties.${uiId}`}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        style={{ accentColor: 'var(--brand)', width: 16, height: 16, margin: 0 }}
+      />
+      {label}
+    </label>
   );
 }
 

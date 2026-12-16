@@ -193,6 +193,43 @@ describe('AgentSession', () => {
     );
   });
 
+  it('drills counterbored holes at sketch points and edits them', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({
+      type: 'sketch',
+      shapes: [
+        { kind: 'point', center: [-10, 0] },
+        { kind: 'point', center: [10, 0] },
+      ],
+    });
+    await s.addFeature({
+      type: 'hole',
+      sketch: 'Sketch 2',
+      diameter: 4,
+      counterbore: { diameter: 8, depth: 2 },
+    });
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({ params: { points: 2 } });
+    expect(tree.features[3]).toMatchObject({
+      name: 'Hole 1',
+      params: { kind: 'counterbore', depth: 'through', counterbore: { diameter: 8, depth: 2 } },
+    });
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * (16 * 2 + 4 * 8), 1);
+    await s.setParameter('Hole 1', 'counterboreDepth', 3);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * (16 * 3 + 4 * 7), 1);
+    await expect(
+      s.addFeature({
+        type: 'hole',
+        sketch: 'Sketch 2',
+        diameter: 4,
+        counterbore: { diameter: 8, depth: 2 },
+        countersink: { diameter: 8, angle: 90 },
+      }),
+    ).rejects.toThrow(/not both/);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

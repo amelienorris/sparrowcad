@@ -1,4 +1,5 @@
 import type { GeometryRequest, RequestEnvelope } from './messages.js';
+import { countersinkDepth } from './holes.js';
 
 const PLANES = new Set(['XY', 'XZ', 'YZ']);
 const DIRECTIONS = new Set(['one', 'symmetric', 'reverse']);
@@ -69,6 +70,8 @@ export function validateRequest(req: unknown): string | null {
         return 'shell.faces must list at least one face name';
       if (!isOptName(r.name)) return 'shell.name must be a name without |, # or &';
       return null;
+    case 'hole':
+      return checkHole(r);
     case 'tessellate':
       if (!isStr(r.shape)) return 'tessellate.shape must be a shape id';
       if (r.tolerance !== undefined && (!isNum(r.tolerance) || r.tolerance <= 0))
@@ -86,6 +89,48 @@ export function validateRequest(req: unknown): string | null {
     default:
       return `unknown op "${String(r.op)}"`;
   }
+}
+
+function checkHole(r: Record<string, unknown>): string | null {
+  if (!isStr(r.shape)) return 'hole.shape must be a shape id';
+  if (!PLANES.has(r.plane as string)) return 'hole.plane must be XY, XZ or YZ';
+  if (!isNum(r.start)) return 'hole.start must be a number';
+  if (r.flip !== undefined && typeof r.flip !== 'boolean') return 'hole.flip must be true or false';
+  if (!isOptName(r.name)) return 'hole.name must be a name without |, # or &';
+  const c = r.centers;
+  if (!Array.isArray(c) || !c.length) return 'hole.centers must list at least one center';
+  const tags = new Set<unknown>();
+  for (const x of c) {
+    if (!isObj(x) || !isVec2(x.at) || !isStr(x.tag) || !isOptName(x.tag))
+      return 'hole.centers need a point and a tag without |, # or &';
+    tags.add(x.tag);
+  }
+  if (tags.size !== c.length) return 'hole.centers tags must be unique';
+  const h = r.hole;
+  if (!isObj(h)) return 'hole.hole must describe the hole';
+  const pos = (x: unknown) => isNum(x) && x > 0;
+  if (!pos(h.diameter)) return 'hole.hole.diameter must be a positive number';
+  if (!pos(h.depth)) return 'hole.hole.depth must be a positive number';
+  const d = h.diameter as number;
+  if (h.counterbore !== undefined && h.countersink !== undefined)
+    return 'hole.hole takes a counterbore or a countersink, not both';
+  if (h.counterbore !== undefined) {
+    const cb = h.counterbore;
+    if (!isObj(cb) || !pos(cb.diameter) || !pos(cb.depth))
+      return 'hole.hole.counterbore needs a positive diameter and depth';
+    if ((cb.diameter as number) <= d) return 'hole.hole.counterbore must be wider than the hole';
+    if ((cb.depth as number) >= (h.depth as number))
+      return 'hole.hole.counterbore must be shallower than the hole';
+  }
+  if (h.countersink !== undefined) {
+    const cs = h.countersink;
+    if (!isObj(cs) || !pos(cs.diameter) || !isNum(cs.angle) || cs.angle <= 0 || cs.angle >= 180)
+      return 'hole.hole.countersink needs a positive diameter and an angle between 0 and 180';
+    if ((cs.diameter as number) <= d) return 'hole.hole.countersink must be wider than the hole';
+    if (countersinkDepth(d, cs.diameter as number, cs.angle) >= (h.depth as number))
+      return 'hole.hole.countersink must be shallower than the hole';
+  }
+  return null;
 }
 
 /** Shape, edge selector and name, shared by the edge operations. */

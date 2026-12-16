@@ -20,6 +20,7 @@ const MODELING: GeometryOp[] = [
   'fillet',
   'chamfer',
   'shell',
+  'hole',
   'tessellate',
   'measure',
   'export',

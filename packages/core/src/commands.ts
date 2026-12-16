@@ -1,3 +1,4 @@
+import { countersinkDepth } from '@sparrowcad/protocol';
 import type { Sketch } from './sketch/model.js';
 import { checkSketch } from './sketch/check.js';
 import {
@@ -129,6 +130,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
+  hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
 };
 
 /** Writes params into a feature; returns the previous values for the inverse. */
@@ -181,6 +183,37 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
           throw new CommandError(`Pick a line in ${sketch.name} as the axis.`);
       } else if (axis?.kind !== 'horizontal' && axis?.kind !== 'vertical')
         throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
+      return;
+    }
+    case 'hole': {
+      if (!['simple', 'counterbore', 'countersink'].includes(f.kind))
+        throw new CommandError('Pick a simple, counterbored or countersunk hole.');
+      if (!positive(f.diameter)) throw new CommandError('Diameter must be more than 0 mm.');
+      if (!f.through && !positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
+      if (typeof f.through !== 'boolean' || typeof f.flip !== 'boolean')
+        throw new CommandError('Through and flip are on or off.');
+      const deep = (d: number) => !f.through && d >= f.depth;
+      if (f.kind === 'counterbore') {
+        const cb = f.counterbore;
+        if (!cb || !positive(cb.diameter) || !positive(cb.depth))
+          throw new CommandError('Counterbore size must be more than 0 mm.');
+        if (cb.diameter <= f.diameter)
+          throw new CommandError('The counterbore must be wider than the hole.');
+        if (deep(cb.depth))
+          throw new CommandError('The counterbore must be shallower than the hole.');
+      }
+      if (f.kind === 'countersink') {
+        const cs = f.countersink;
+        if (!cs || !positive(cs.diameter) || !positive(cs.angle) || cs.angle >= 180)
+          throw new CommandError('Countersink angle must be between 0° and 180°.');
+        if (cs.diameter <= f.diameter)
+          throw new CommandError('The countersink must be wider than the hole.');
+        if (deep(countersinkDepth(f.diameter, cs.diameter, cs.angle)))
+          throw new CommandError('The countersink must be shallower than the hole.');
+      }
+      const sketch = findFeature(doc, f.sketch);
+      if (!sketch || sketch.type !== 'sketch')
+        throw new CommandError('Hole needs a sketch with points to work from.');
       return;
     }
     case 'shell':
