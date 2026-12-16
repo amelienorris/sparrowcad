@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
   chamfer as makeChamfer,
@@ -35,6 +35,7 @@ import { Properties } from './Properties';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { readAutosave, writeAutosave } from '../autosave';
+import { ExplainCard, hasExplain } from './Explain';
 
 const PLA_DENSITY = 1.24; // g/cm³
 
@@ -217,6 +218,31 @@ export function Workspace({
         act: () => add(makeChamfer(doc)),
       },
     ];
+
+  // Explain mode: hovering a tool shows what it does, for everyone but experts.
+  const explainOn = prefs.experience !== 'expert';
+  const [explain, setExplain] = useState<{ id: string; at: DOMRect; blocked: boolean } | null>(
+    null,
+  );
+  const explainTimer = useRef(0);
+  const explainProps = (id: string, blocked = false) =>
+    explainOn && hasExplain(id)
+      ? {
+          onMouseEnter: (e: MouseEvent<HTMLElement>) => {
+            const at = e.currentTarget.getBoundingClientRect();
+            window.clearTimeout(explainTimer.current);
+            explainTimer.current = window.setTimeout(() => setExplain({ id, at, blocked }), 400);
+          },
+          onFocus: (e: FocusEvent<HTMLElement>) =>
+            setExplain({ id, at: e.currentTarget.getBoundingClientRect(), blocked }),
+          onMouseLeave: () => {
+            window.clearTimeout(explainTimer.current);
+            setExplain(null);
+          },
+          onBlur: () => setExplain(null),
+        }
+      : { title: undefined };
+  useEffect(() => () => window.clearTimeout(explainTimer.current), []);
 
   // Context bar: the few tools that make sense for what is selected, next to it.
   const byId = (id: string) => tools.find((t) => t.id === id)!;
@@ -595,9 +621,10 @@ export function Workspace({
                       key={t.id}
                       className="btn ghost toolbar-tool"
                       data-ui-id={`context.${t.id}`}
-                      onClick={t.act}
-                      title={t.label}
+                      onClick={() => (setExplain(null), t.act())}
+                      title={explainOn ? undefined : t.label}
                       aria-label={t.label}
+                      {...explainProps(t.id)}
                     >
                       <Icon name={t.icon} />
                       <span>{t.label}</span>
@@ -631,19 +658,27 @@ export function Workspace({
             }}
           >
             {tools.map((t) => (
-              <button
+              // The wrapper takes the hover, so disabled tools explain themselves too.
+              <span
                 key={t.id}
-                className="btn ghost toolbar-tool"
-                data-ui-id={`toolbar.${t.id}`}
-                disabled={!t.enabled}
-                onClick={t.act}
-                aria-label={t.label}
-                title={t.label}
-                style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                style={{ display: 'flex', flex: 'none' }}
+                {...explainProps(t.id, !t.enabled)}
               >
-                <Icon name={t.icon} />
-                {prefs.experience !== 'expert' && <span className="toolbar-label">{t.label}</span>}
-              </button>
+                <button
+                  className="btn ghost toolbar-tool"
+                  data-ui-id={`toolbar.${t.id}`}
+                  disabled={!t.enabled}
+                  onClick={() => (setExplain(null), t.act())}
+                  aria-label={t.label}
+                  title={explainOn ? undefined : t.label}
+                  style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                >
+                  <Icon name={t.icon} />
+                  {prefs.experience !== 'expert' && (
+                    <span className="toolbar-label">{t.label}</span>
+                  )}
+                </button>
+              </span>
             ))}
           </div>
           <div style={{ position: 'absolute', right: 16, top: 16 }}>
@@ -867,6 +902,7 @@ export function Workspace({
           </span>
         )}
       </footer>
+      {explain && <ExplainCard {...explain} />}
     </>
   );
 }
