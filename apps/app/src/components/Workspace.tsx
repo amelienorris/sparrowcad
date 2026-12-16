@@ -229,8 +229,15 @@ export function Workspace({
     [doc, selected],
   );
 
+  /** A short confirmation, such as a finished save. Clears itself. */
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2500);
+    return () => clearTimeout(t);
+  }, [notice]);
   const save = () => {
-    saveDocument(doc, bus.history);
+    setNotice(`Saved ${saveDocument(doc, bus.history)}`);
     setSavedDoc(doc);
   };
   const openFile = async () => {
@@ -249,7 +256,9 @@ export function Workspace({
     setExportOpen(false);
     if (!result?.body) return;
     const r = await geometry.request({ op: 'export', shape: result.body.shape, format });
-    download(r.data, `${safeName(doc.name)}.${format === 'step' ? 'step' : 'stl'}`, r.mimeType);
+    const name = `${safeName(doc.name)}.${format === 'step' ? 'step' : 'stl'}`;
+    download(r.data, name, r.mimeType);
+    setNotice(`Exported ${name}`);
   };
 
   const keys = useRef({ save, openFile });
@@ -607,9 +616,13 @@ export function Workspace({
               className="pop"
               style={{
                 position: 'absolute',
-                left: '50%',
+                // Centred without a transform, which the pop animation would override.
+                left: 0,
+                right: 0,
+                width: 'max-content',
+                maxWidth: 'calc(100% - 32px)',
+                margin: '0 auto',
                 bottom: 20,
-                transform: 'translateX(-50%)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 12,
@@ -632,6 +645,37 @@ export function Workspace({
                   Dismiss
                 </button>
               )}
+            </div>
+          )}
+          {notice && !error && service !== 'failed' && (
+            <div
+              role="status"
+              data-ui-id="notice"
+              className="pop"
+              style={{
+                position: 'absolute',
+                // Centred without a transform, which the pop animation would override.
+                left: 0,
+                right: 0,
+                width: 'max-content',
+                maxWidth: 'calc(100% - 32px)',
+                margin: '0 auto',
+                bottom: 20,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 12,
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+                boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+                fontSize: 13,
+              }}
+            >
+              <span style={{ color: 'var(--brand-strong)', display: 'flex' }}>
+                <Icon name="download" />
+              </span>
+              {notice}
             </div>
           )}
         </main>
