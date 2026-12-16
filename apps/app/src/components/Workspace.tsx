@@ -277,6 +277,18 @@ export function Workspace({
 
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
+  // Below 1000 px the side panels slide over the viewport instead of squeezing it.
+  const [treeOpen, setTreeOpen] = useState(false);
+  const propsDrawer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!treeOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setTreeOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [treeOpen]);
+  useEffect(() => {
+    if (editing) setTreeOpen(false);
+  }, [editing]);
 
   // Autosave: restore the last session once at start, unless work has begun,
   // then keep the browser's copy current a moment after each change.
@@ -475,6 +487,7 @@ export function Workspace({
             fontSize: 17,
             letterSpacing: '-.01em',
           }}
+          className="hdr-label"
         >
           SparrowCAD
         </span>
@@ -512,16 +525,18 @@ export function Workspace({
             data-ui-id="header.open"
             onClick={openFile}
             title="Open (Ctrl+O)"
+            aria-label="Open"
           >
-            <Icon name="open" /> Open
+            <Icon name="open" /> <span className="hdr-label">Open</span>
           </button>
           <button
             className="btn ghost"
             data-ui-id="header.save"
             onClick={save}
             title="Save (Ctrl+S)"
+            aria-label="Save"
           >
-            <Icon name="save" /> Save
+            <Icon name="save" /> <span className="hdr-label">Save</span>
           </button>
           <div ref={exportRef} style={{ position: 'relative' }}>
             <button
@@ -578,21 +593,24 @@ export function Workspace({
         </div>
       </header>
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        <FeatureTree
-          part={part}
-          status={status}
-          selected={selected}
-          onSelect={setSelected}
-          onRollback={(position) => run({ type: 'part.rollback', position })}
-          onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
-          onDelete={(id) => run({ type: 'feature.remove', id })}
-          onEdit={(id) => {
-            setSelected(id);
-            if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
-          }}
-        />
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+        <div className="drawer drawer-left" data-open={treeOpen}>
+          <FeatureTree
+            part={part}
+            status={status}
+            selected={selected}
+            onSelect={setSelected}
+            onRollback={(position) => run({ type: 'part.rollback', position })}
+            onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
+            onDelete={(id) => run({ type: 'feature.remove', id })}
+            onEdit={(id) => {
+              setSelected(id);
+              if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
+            }}
+          />
+        </div>
         <main
+          className={feature && !editingSketch ? 'props-open' : undefined}
           style={{
             flex: 1,
             position: 'relative',
@@ -645,11 +663,28 @@ export function Workspace({
                 </div>
               )
             }
-            onEmptyClick={() => !picking && setSelected(null)}
+            cover={propsDrawer}
+            onEmptyClick={() => {
+              if (picking) return;
+              setSelected(null);
+              setTreeOpen(false);
+            }}
           />
+          <button
+            className="btn icon narrow-only"
+            data-ui-id="viewport.tree"
+            aria-label={treeOpen ? 'Hide features' : 'Show features'}
+            aria-expanded={treeOpen}
+            title="Features"
+            onClick={() => setTreeOpen((o) => !o)}
+            style={{ position: 'absolute', left: 16, top: 16, zIndex: 1 }}
+          >
+            <Icon name="list" />
+          </button>
           <div
             role="toolbar"
             aria-label="Tools"
+            className="vp-toolbar"
             data-ui-id="toolbar"
             style={{
               position: 'absolute',
@@ -685,7 +720,7 @@ export function Workspace({
               </button>
             ))}
           </div>
-          <div style={{ position: 'absolute', right: 16, top: 16 }}>
+          <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
             <button
               className="btn icon"
               data-ui-id="viewport.fit"
@@ -809,35 +844,50 @@ export function Workspace({
             </div>
           )}
         </main>
-        <Properties
-          feature={feature}
-          status={feature ? status?.get(feature.id) : undefined}
-          onChange={(params) =>
-            feature
-              ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
-              : false
-          }
-          onPreview={(params) =>
-            setPreview(
-              feature && params ? { type: 'feature.update', id: feature.id, params } : null,
-            )
-          }
-          measure={result?.body?.measure ?? null}
-          onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
-          editing={editing === feature?.id}
-          onEditSketch={() => feature && setEditing(feature.id)}
-          picking={picking && picking.id === feature?.id ? picking.picked.size : null}
-          onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
-          onCancelPick={() => setPicking(null)}
-          axisLines={axisLines}
-          patternSeeds={
-            feature?.type === 'pattern' || feature?.type === 'mirror'
-              ? feature.features.map(
-                  (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
-                )
-              : []
-          }
-        />
+        <div
+          ref={propsDrawer}
+          className="drawer drawer-right"
+          data-open={!!feature && !editingSketch}
+        >
+          <button
+            className="btn ghost icon narrow-only drawer-close"
+            data-ui-id="properties.close"
+            aria-label="Close properties"
+            title="Close"
+            onClick={() => setSelected(null)}
+          >
+            <Icon name="close" />
+          </button>
+          <Properties
+            feature={feature}
+            status={feature ? status?.get(feature.id) : undefined}
+            onChange={(params) =>
+              feature
+                ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+                : false
+            }
+            onPreview={(params) =>
+              setPreview(
+                feature && params ? { type: 'feature.update', id: feature.id, params } : null,
+              )
+            }
+            measure={result?.body?.measure ?? null}
+            onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
+            editing={editing === feature?.id}
+            onEditSketch={() => feature && setEditing(feature.id)}
+            picking={picking && picking.id === feature?.id ? picking.picked.size : null}
+            onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
+            onCancelPick={() => setPicking(null)}
+            axisLines={axisLines}
+            patternSeeds={
+              feature?.type === 'pattern' || feature?.type === 'mirror'
+                ? feature.features.map(
+                    (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
+                  )
+                : []
+            }
+          />
+        </div>
       </div>
 
       <footer
