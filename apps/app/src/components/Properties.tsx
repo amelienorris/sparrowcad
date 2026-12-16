@@ -16,7 +16,7 @@ interface Props {
   onRename: (name: string) => void;
   editing: boolean;
   onEditSketch: () => void;
-  /** Edge picking for the selected fillet: how many are picked, or null when not picking. */
+  /** Edge picking for the selected fillet or chamfer: how many are picked, or null when not picking. */
   picking: number | null;
   onPickEdges: (on: boolean) => void;
   onCancelPick: () => void;
@@ -69,7 +69,15 @@ export function Properties({
             }}
           >
             <span className="eyebrow" style={{ fontSize: 11 }}>
-              {{ sketch: 'Sketch', extrude: 'Extrude', cut: 'Cut', fillet: 'Fillet' }[feature.type]}
+              {
+                {
+                  sketch: 'Sketch',
+                  extrude: 'Extrude',
+                  cut: 'Cut',
+                  fillet: 'Fillet',
+                  chamfer: 'Chamfer',
+                }[feature.type]
+              }
             </span>
             <NameField key={feature.id} value={feature.name} onCommit={onRename} />
           </div>
@@ -156,19 +164,33 @@ export function Properties({
                 />
               </>
             )}
-            {feature.type === 'fillet' && (
+            {(feature.type === 'fillet' || feature.type === 'chamfer') && (
               <>
-                <NumberField
-                  label="Radius"
-                  unit="mm"
-                  value={feature.radius}
-                  min={0.1}
-                  max={Math.max(feature.radius, measure ? suggestFillet(measure) : 10)}
-                  step={0.1}
-                  slider
-                  onPreview={(radius) => onPreview(radius === null ? null : { radius })}
-                  onCommit={(radius) => onChange({ radius })}
-                />
+                {feature.type === 'fillet' ? (
+                  <NumberField
+                    label="Radius"
+                    unit="mm"
+                    value={feature.radius}
+                    min={0.1}
+                    max={Math.max(feature.radius, measure ? suggestFillet(measure) : 10)}
+                    step={0.1}
+                    slider
+                    onPreview={(radius) => onPreview(radius === null ? null : { radius })}
+                    onCommit={(radius) => onChange({ radius })}
+                  />
+                ) : (
+                  <NumberField
+                    label="Distance"
+                    unit="mm"
+                    value={feature.distance}
+                    min={0.1}
+                    max={Math.max(feature.distance, measure ? suggestFillet(measure) : 10)}
+                    step={0.1}
+                    slider
+                    onPreview={(distance) => onPreview(distance === null ? null : { distance })}
+                    onCommit={(distance) => onChange({ distance })}
+                  />
+                )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
                   <span style={{ fontWeight: 500 }}>Edges</span>
                   {picking === null ? (

@@ -6,6 +6,7 @@ import {
   CommandError,
   Rebuilder,
   createDocument,
+  chamfer,
   cut,
   extrude,
   fillet,
@@ -300,6 +301,39 @@ describe('rebuild', () => {
     bus.execute({ type: 'feature.add', feature: c });
     const r = await new Rebuilder(geometry).rebuild(bus.doc);
     expect(r.status.get(c.id)).toMatchObject({ message: 'There is no solid to cut yet.' });
+  });
+
+  it('bevels picked edges and undoes a distance change', async () => {
+    const { bus } = startPart();
+    const rb = new Rebuilder(geometry);
+    const plain = await rb.rebuild(bus.doc);
+    const edge = plain.body!.mesh.edgeNames.find((n) => /\/end:.*\|.*\/side:/.test(n))!;
+    const c = { ...chamfer(bus.doc, 2), edges: { kind: 'names' as const, names: [edge] } };
+    bus.execute({ type: 'feature.add', feature: c });
+    expect(c.name).toBe('Chamfer 1');
+    const r = await rb.rebuild(bus.doc);
+    expect(r.status.get(c.id)).toEqual({ state: 'ok' });
+    expect(r.body!.mesh.faceNames.some((n) => n.startsWith(`${c.id}/bevel:`))).toBe(true);
+    bus.execute({ type: 'feature.update', id: c.id, params: { distance: 3 } });
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: c.id, params: { distance: 0 } }),
+    ).toThrow('Distance must be more than 0 mm.');
+    bus.undo();
+    expect((await rb.rebuild(bus.doc)).body!.measure.volume).toBeCloseTo(r.body!.measure.volume, 6);
+  });
+
+  it('explains a chamfer that is too big and offers a size that fits', async () => {
+    const { bus } = startPart();
+    const c = chamfer(bus.doc, 30);
+    bus.execute({ type: 'feature.add', feature: c });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.status.get(c.id)).toMatchObject({
+      state: 'error',
+      message: 'The distance is too large for these edges.',
+      fix: { params: { distance: 4.5 } },
+    });
+    bus.execute({ type: 'feature.update', id: c.id, params: { distance: 4.5 } });
+    expect((await new Rebuilder(geometry).rebuild(bus.doc)).failed).toBeNull();
   });
 
   it('explains an open sketch', async () => {

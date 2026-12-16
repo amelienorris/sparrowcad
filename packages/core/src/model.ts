@@ -66,7 +66,15 @@ export interface FilletFeature extends FeatureBase {
   edges: EdgeSelector;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | CutFeature | FilletFeature;
+/** Bevels edges by an equal setback on both faces. */
+export interface ChamferFeature extends FeatureBase {
+  type: 'chamfer';
+  distance: number;
+  /** Every edge, or edges by generated name (never by index). */
+  edges: EdgeSelector;
+}
+
+export type Feature = SketchFeature | ExtrudeFeature | CutFeature | FilletFeature | ChamferFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -76,7 +84,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
     ? { depth?: number; direction?: ExtrudeDirection }
     : T extends 'fillet'
       ? { radius?: number; edges?: EdgeSelector }
-      : never;
+      : T extends 'chamfer'
+        ? { distance?: number; edges?: EdgeSelector }
+        : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -97,6 +107,11 @@ export function usesSketch(f: Feature): f is ExtrudeFeature | CutFeature {
   return f.type === 'extrude' || f.type === 'cut';
 }
 
+/** Features that work on picked edges of the body. */
+export function usesEdges(f: Feature): f is FilletFeature | ChamferFeature {
+  return f.type === 'fillet' || f.type === 'chamfer';
+}
+
 /** Features in front of the rollback bar, in order. */
 export function activeFeatures(part: Part): Feature[] {
   return part.rollback === null ? part.features : part.features.slice(0, part.rollback);
@@ -108,7 +123,13 @@ export function findFeature(doc: SparrowDocument, id: Id): Feature | undefined {
 
 /** Next free default name such as "Sketch 2". */
 export function nextName(doc: SparrowDocument, type: FeatureType): string {
-  const base = { sketch: 'Sketch', extrude: 'Extrude', cut: 'Cut', fillet: 'Fillet' }[type];
+  const base = {
+    sketch: 'Sketch',
+    extrude: 'Extrude',
+    cut: 'Cut',
+    fillet: 'Fillet',
+    chamfer: 'Chamfer',
+  }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
 }

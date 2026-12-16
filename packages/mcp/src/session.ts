@@ -56,7 +56,8 @@ export type FeatureSpec =
       depth: number;
       direction?: ExtrudeDirection;
     }
-  | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] };
+  | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
+  | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] };
 
 /** A change waiting for apply_changes. */
 export interface PendingChange {
@@ -344,6 +345,14 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         radius: spec.radius,
         edges: edgeSelector(spec.edges ?? 'all'),
       };
+    case 'chamfer':
+      return {
+        id: newId(),
+        type: 'chamfer',
+        name,
+        distance: spec.distance,
+        edges: edgeSelector(spec.edges ?? 'all'),
+      };
   }
 }
 
@@ -381,6 +390,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   extrude: ['name', 'suppressed', 'depth', 'direction'],
   cut: ['name', 'suppressed', 'depth', 'direction'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
+  chamfer: ['name', 'suppressed', 'distance', 'edges'],
 };
 
 function parameterCommand(
@@ -450,6 +460,12 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       return {
         ...common,
         radius: f.radius,
+        edges: f.edges.kind === 'all' ? 'all' : f.edges.names,
+      };
+    case 'chamfer':
+      return {
+        ...common,
+        distance: f.distance,
         edges: f.edges.kind === 'all' ? 'all' : f.edges.names,
       };
   }

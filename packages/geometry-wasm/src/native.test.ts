@@ -112,13 +112,22 @@ if (bin && modeling) {
         edges: { kind: 'names', names: pick },
         name: 'f1',
       });
-      const mesh = await client.request({ op: 'tessellate', shape: filleted.shape });
-      const m = await client.request({ op: 'measure', shape: filleted.shape });
+      const rounded = await client.request({ op: 'tessellate', shape: filleted.shape });
+      const bevel = rounded.edgeNames.filter((n) => n.includes('e1/start') && n.includes('side:l'));
+      const chamfered = await client.request({
+        op: 'chamfer',
+        shape: filleted.shape,
+        distance: 1,
+        edges: { kind: 'names', names: bevel },
+        name: 'c1',
+      });
+      const mesh = await client.request({ op: 'tessellate', shape: chamfered.shape });
+      const m = await client.request({ op: 'measure', shape: chamfered.shape });
       return {
         faces: [...mesh.faceNames].sort(),
         edges: [...mesh.edgeNames].sort(),
         volume: m.volume,
-        pick,
+        pick: [...pick, ...bevel],
       };
     }
 

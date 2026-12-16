@@ -13,6 +13,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `fuse`       | `shapes` (2 or more)                       | `shape`                                       |
 | `cut`        | `shape`, `tools` (1 or more)               | `shape`                                       |
 | `fillet`     | `shape`, `radius`, `edges` selector        | `shape`                                       |
+| `chamfer`    | `shape`, `distance`, `edges` selector      | `shape`                                       |
 | `tessellate` | `shape`, optional `tolerance`              | `positions`, `normals`, `indices`, `edges`    |
 | `measure`    | `shape`                                    | `volume` (mm³), `bbox` (mm)                   |
 | `export`     | `shape`, `format` (`step`, `stl`)          | `data` bytes, `mimeType`                      |
@@ -45,6 +46,7 @@ using OCCT's shape history:
 | Cap at the sketch plane     | `<name>/start:<first tag>`                 |
 | Far cap                     | `<name>/end:<first tag>`                   |
 | Round made from an edge     | `<name>/round:<edge>`                      |
+| Bevel made from an edge     | `<name>/bevel:<edge>`                      |
 | Wall or floor left by a cut | the cutting tool's own face name           |
 | Anything else made by an op | `<name>/face`, `<name>/corner`, `fuse/new` |
 

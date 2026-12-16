@@ -175,6 +175,24 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.volume).toBeGreaterThan(7500);
       });
 
+      it('chamfers every edge and loses a little volume', async () => {
+        const { shape } = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const c = await client.request({
+          op: 'chamfer',
+          shape,
+          distance: 1,
+          edges: { kind: 'all' },
+        });
+        const m = await client.request({ op: 'measure', shape: c.shape });
+        expect(m.volume).toBeLessThan(8000);
+        expect(m.volume).toBeGreaterThan(7800);
+      });
+
       it('reports a too-large fillet as a construction failure', async () => {
         const { shape } = await client.request({
           op: 'extrude',
@@ -329,6 +347,24 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.faceNames).toContain('f1/round:e1/end:b&e1/side:b');
         expect(m.faceNames).toContain('e1/side:b');
         expect(m.faceNames).toHaveLength(7);
+      });
+
+      it('chamfers only the named edges', async () => {
+        const { shape } = await box(40, 20);
+        const c = await client.request({
+          op: 'chamfer',
+          shape,
+          distance: 2,
+          edges: { kind: 'names', names: ['e1/end:b|e1/side:b'] },
+          name: 'k1',
+        });
+        const v = await client.request({ op: 'measure', shape: c.shape });
+        // One 40 mm edge loses a right triangle with legs of 2 mm.
+        expect(v.volume).toBeCloseTo(8000 - 40 * 2, 3);
+        const m = await mesh(c.shape);
+        expect(m.faceNames).toContain('k1/bevel:e1/end:b&e1/side:b');
+        expect(m.faceNames).toHaveLength(7);
+        expect(m.edgeNames).toContain('e1/end:b|k1/bevel:e1/end:b&e1/side:b');
       });
 
       it('reports named edges that no longer exist', async () => {

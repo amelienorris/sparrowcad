@@ -126,6 +126,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   extrude: ['depth', 'direction'],
   cut: ['depth', 'direction'],
   fillet: ['radius', 'edges'],
+  chamfer: ['distance', 'edges'],
 };
 
 /** Writes params into a feature; returns the previous values for the inverse. */
@@ -166,7 +167,11 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       return;
     }
     case 'fillet':
-      if (!positive(f.radius)) throw new CommandError('Radius must be more than 0 mm.');
+    case 'chamfer':
+      if (f.type === 'fillet' && !positive(f.radius))
+        throw new CommandError('Radius must be more than 0 mm.');
+      if (f.type === 'chamfer' && !positive(f.distance))
+        throw new CommandError('Distance must be more than 0 mm.');
       if (f.edges.kind === 'names' && !f.edges.names.length)
         throw new CommandError('Pick at least one edge.');
       if (f.edges.kind !== 'all' && f.edges.kind !== 'names')

@@ -55,15 +55,13 @@ export function validateRequest(req: unknown): string | null {
         ? null
         : 'cut.tools must list at least 1 shape id';
     case 'fillet':
-      if (!isStr(r.shape)) return 'fillet.shape must be a shape id';
-      if (!isNum(r.radius) || r.radius <= 0) return 'fillet.radius must be a positive number';
-      if (!isObj(r.edges)) return 'fillet.edges must be an edge selector';
-      if (r.edges.kind === 'names') {
-        if (!Array.isArray(r.edges.names) || !r.edges.names.length || !r.edges.names.every(isStr))
-          return 'fillet.edges.names must list at least one edge name';
-      } else if (r.edges.kind !== 'all') return 'fillet.edges.kind must be all or names';
-      if (!isOptName(r.name)) return 'fillet.name must be a name without |, # or &';
-      return null;
+    case 'chamfer': {
+      if (!isStr(r.shape)) return `${r.op}.shape must be a shape id`;
+      const size = r.op === 'fillet' ? 'radius' : 'distance';
+      if (!isNum(r[size]) || (r[size] as number) <= 0)
+        return `${r.op}.${size} must be a positive number`;
+      return checkEdgeOp(r, r.op as string);
+    }
     case 'tessellate':
       if (!isStr(r.shape)) return 'tessellate.shape must be a shape id';
       if (r.tolerance !== undefined && (!isNum(r.tolerance) || r.tolerance <= 0))
@@ -81,6 +79,17 @@ export function validateRequest(req: unknown): string | null {
     default:
       return `unknown op "${String(r.op)}"`;
   }
+}
+
+/** Shape, edge selector and name, shared by the edge operations. */
+function checkEdgeOp(r: Record<string, unknown>, op: string): string | null {
+  if (!isObj(r.edges)) return `${op}.edges must be an edge selector`;
+  if (r.edges.kind === 'names') {
+    if (!Array.isArray(r.edges.names) || !r.edges.names.length || !r.edges.names.every(isStr))
+      return `${op}.edges.names must list at least one edge name`;
+  } else if (r.edges.kind !== 'all') return `${op}.edges.kind must be all or names`;
+  if (!isOptName(r.name)) return `${op}.name must be a name without |, # or &`;
+  return null;
 }
 
 function checkLoop(loop: unknown, where: string): string | null {
