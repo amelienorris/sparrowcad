@@ -584,6 +584,7 @@ export function Workspace({
                 </div>
               )
             }
+            onEmptyClick={() => !picking && setSelected(null)}
           />
           <div
             role="toolbar"

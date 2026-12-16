@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { usePrefs } from './prefs';
+import { flushSync } from 'react-dom';
+import { usePrefs, type Prefs } from './prefs';
 import { startGeometry } from './geometry';
 import { Welcome } from './components/Welcome';
 import { Workspace } from './components/Workspace';
@@ -9,6 +10,14 @@ const getGeometry = () => (geometry ??= startGeometry((m) => console.error('[geo
 export function App() {
   const [prefs, setPrefs] = usePrefs();
   const [welcome, setWelcome] = useState(prefs.experience === null);
+  // A theme switch crossfades the whole window, viewport included, so nothing
+  // changes colour out of step. Without the View Transitions API it is instant.
+  const updatePrefs = (p: Partial<Prefs>) => {
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (p.theme && p.theme !== prefs.theme && document.startViewTransition && !reduce)
+      document.startViewTransition(() => flushSync(() => setPrefs(p)));
+    else setPrefs(p);
+  };
 
   return (
     <div className={`app ${prefs.theme === 'dark' ? 'dk' : 'lt'}`} style={{ position: 'relative' }}>
@@ -17,7 +26,7 @@ export function App() {
           geometry={getGeometry().client}
           engine={getGeometry().engine}
           prefs={prefs}
-          onPrefs={setPrefs}
+          onPrefs={updatePrefs}
           onReopenWelcome={() => setWelcome(true)}
         />
       )}
@@ -33,7 +42,7 @@ export function App() {
         >
           <Welcome
             prefs={prefs}
-            onTheme={(theme) => setPrefs({ theme })}
+            onTheme={(theme) => updatePrefs({ theme })}
             onDone={(p) => {
               setPrefs(p);
               setWelcome(false);
