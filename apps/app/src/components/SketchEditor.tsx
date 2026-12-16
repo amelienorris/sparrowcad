@@ -511,7 +511,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
 
   const colorOf = (id: SketchId) =>
     selection.has(id)
-      ? 'var(--brand)'
+      ? 'var(--brand-strong)'
       : troubled.has(id)
         ? 'var(--red)'
         : result.fixed.has(id)
@@ -761,7 +761,14 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
             (() => {
               const [x, y] = scr(v, shown, cursor.snap);
               return (
-                <circle cx={x} cy={y} r={8} fill="none" stroke="var(--brand)" strokeWidth={2} />
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={8}
+                  fill="none"
+                  stroke="var(--brand-strong)"
+                  strokeWidth={2}
+                />
               );
             })()}
         </svg>
@@ -910,8 +917,8 @@ function Axes({ v }: { v: View }) {
   const [ox, oy] = toScreen(v, 0, 0);
   return (
     <g aria-hidden="true" opacity={0.6}>
-      <line x1={0} x2={v.w} y1={oy} y2={oy} stroke="#C2261C" strokeWidth={1} />
-      <line x1={ox} x2={ox} y1={0} y2={v.h} stroke="#028090" strokeWidth={1} />
+      <line x1={0} x2={v.w} y1={oy} y2={oy} stroke="var(--axis)" strokeWidth={1} />
+      <line x1={ox} x2={ox} y1={0} y2={v.h} stroke="var(--axis)" strokeWidth={1} />
     </g>
   );
 }
@@ -924,7 +931,7 @@ function Origin({ v, selected }: { v: View; selected: boolean }) {
       cx={x}
       cy={y}
       r={selected ? 6 : 4.5}
-      fill={selected ? 'var(--brand)' : 'var(--ink)'}
+      fill={selected ? 'var(--brand-strong)' : 'var(--ink)'}
       stroke="var(--surface)"
       strokeWidth={1.5}
     />
@@ -1120,7 +1127,7 @@ function Glyphs({
   const out: React.ReactElement[] = [];
   for (const c of constraints) {
     const color = selection.has(c.id)
-      ? 'var(--brand)'
+      ? 'var(--brand-strong)'
       : problems.has(c.id)
         ? 'var(--red)'
         : 'var(--muted)';
@@ -1266,7 +1273,7 @@ function DimensionInput({
         width: 80,
         height: 30,
         textAlign: 'center',
-        border: '2px solid var(--brand)',
+        border: '2px solid var(--brand-strong)',
         borderRadius: 8,
         background: 'var(--surface)',
         fontWeight: 600,
