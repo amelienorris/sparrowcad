@@ -11,6 +11,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `hello`      | `clientVersion`                            | `protocolVersion`, `service`, `kernel`, `ops` |
 | `extrude`    | `profile` on a plane, `depth`, `direction` | `shape`                                       |
 | `fuse`       | `shapes` (2 or more)                       | `shape`                                       |
+| `cut`        | `shape`, `tools` (1 or more)               | `shape`                                       |
 | `fillet`     | `shape`, `radius`, `edges` selector        | `shape`                                       |
 | `tessellate` | `shape`, optional `tolerance`              | `positions`, `normals`, `indices`, `edges`    |
 | `measure`    | `shape`                                    | `volume` (mm³), `bbox` (mm)                   |
@@ -29,7 +30,8 @@ Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
   `{from, to}` and three-point arcs `{from, mid, to}`, joined end to start) or a
   full `circle {center, radius}`.
 
-Both are additive in version 1.
+Both are additive in version 1. To remove material, extrude the profile as a
+tool and pass it to `cut`.
 
 ## Generated names
 
@@ -43,6 +45,7 @@ using OCCT's shape history:
 | Cap at the sketch plane     | `<name>/start:<first tag>`                 |
 | Far cap                     | `<name>/end:<first tag>`                   |
 | Round made from an edge     | `<name>/round:<edge>`                      |
+| Wall or floor left by a cut | the cutting tool's own face name           |
 | Anything else made by an op | `<name>/face`, `<name>/corner`, `fuse/new` |
 
 `<name>` is the request's `name` (the app passes the feature id), `<tag>` is

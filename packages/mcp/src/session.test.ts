@@ -128,6 +128,22 @@ describe('AgentSession', () => {
     expect(after.body!.volume).toBeCloseTo(8000 - hole - cut, 0);
   });
 
+  it('cuts a sketch out of the body', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'circle', radius: 4 }] });
+    await s.addFeature({ type: 'cut', sketch: 'Sketch 2', depth: 3 });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features.map((f) => f.name)).toEqual([
+      'Sketch 1',
+      'Extrude 1',
+      'Sketch 2',
+      'Cut 1',
+    ]);
+    expect(tree.features[3]!.params).toMatchObject({ sketch: 'Sketch 2', depth: 3 });
+    expect(tree.body!.volume).toBeCloseTo(8000 - Math.PI * 16 * 3, 1);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);

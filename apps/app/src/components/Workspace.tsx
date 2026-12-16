@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
+  cut as makeCut,
   extrude as makeExtrude,
   fillet as makeFillet,
   pointOf,
   sketch as makeSketch,
-  type ExtrudeFeature,
   type Feature,
   type Id,
   type SketchFeature,
   type SketchSolver,
+  usesSketch,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -68,9 +69,7 @@ export function Workspace({
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
-  const used = new Set(
-    active.filter((f): f is ExtrudeFeature => f.type === 'extrude').map((f) => f.sketch),
-  );
+  const used = new Set(active.filter(usesSketch).map((f) => f.sketch));
   const freeSketch =
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
@@ -96,6 +95,13 @@ export function Workspace({
         label: 'Extrude',
         enabled: !!freeSketch,
         act: () => freeSketch && add(makeExtrude(doc, freeSketch)),
+      },
+      {
+        id: 'cut',
+        icon: 'cut',
+        label: 'Cut',
+        enabled: !!freeSketch && hasBody,
+        act: () => freeSketch && add(makeCut(doc, freeSketch)),
       },
       {
         id: 'fillet',

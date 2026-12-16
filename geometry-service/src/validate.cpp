@@ -89,6 +89,10 @@ std::optional<std::string> validateRequest(const json& r) {
   if (op == "fuse")
     return isShapeList(at(r, "shapes"), 2) ? Err{}
                                            : Err{"fuse.shapes must list at least 2 shape ids"};
+  if (op == "cut") {
+    if (!isStr(at(r, "shape"))) return "cut.shape must be a shape id";
+    return isShapeList(at(r, "tools"), 1) ? Err{} : Err{"cut.tools must list at least 1 shape id"};
+  }
   if (op == "fillet") {
     if (!isStr(at(r, "shape"))) return "fillet.shape must be a shape id";
     if (!positive(at(r, "radius"))) return "fillet.radius must be a positive number";

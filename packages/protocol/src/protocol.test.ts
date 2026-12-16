@@ -108,6 +108,12 @@ describe('validateRequest', () => {
     ).toMatch(/at least one edge name/);
     expect(validateRequest(null)).toMatch(/object/);
   });
+
+  it('checks cut requests', () => {
+    expect(validateRequest({ op: 'cut', shape: 's1', tools: ['s2'] })).toBeNull();
+    expect(validateRequest({ op: 'cut', shape: 's1', tools: [] })).toMatch(/at least 1/);
+    expect(validateRequest({ op: 'cut', tools: ['s2'] })).toMatch(/cut.shape/);
+  });
 });
 
 describe('GeometryClient', () => {

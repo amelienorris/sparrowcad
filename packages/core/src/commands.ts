@@ -3,6 +3,7 @@ import { checkSketch } from './sketch/check.js';
 import {
   activeFeatures,
   findFeature,
+  usesSketch,
   type Feature,
   type Id,
   type SparrowDocument,
@@ -60,7 +61,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
     case 'feature.remove': {
       const index = part.features.findIndex((f) => f.id === cmd.id);
       if (index < 0) throw new CommandError('That feature no longer exists.');
-      const dependents = part.features.filter((f) => f.type === 'extrude' && f.sketch === cmd.id);
+      const dependents = part.features.filter((f) => usesSketch(f) && f.sketch === cmd.id);
       if (dependents.length)
         throw new CommandError(
           `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
@@ -123,6 +124,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
 const EDITABLE: Record<Feature['type'], string[]> = {
   sketch: ['plane'],
   extrude: ['depth', 'direction'],
+  cut: ['depth', 'direction'],
   fillet: ['radius', 'edges'],
 };
 
@@ -151,13 +153,16 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         if (problem) throw new CommandError(problem);
       }
       return;
-    case 'extrude': {
+    case 'extrude':
+    case 'cut': {
       if (!positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
       if (!['one', 'symmetric', 'reverse'].includes(f.direction))
         throw new CommandError('Direction must be one way, both ways, or reversed.');
       const sketch = findFeature(doc, f.sketch);
       if (!sketch || sketch.type !== 'sketch')
-        throw new CommandError('Extrude needs a sketch to work from.');
+        throw new CommandError(
+          `${f.type === 'cut' ? 'Cut' : 'Extrude'} needs a sketch to work from.`,
+        );
       return;
     }
     case 'fillet':

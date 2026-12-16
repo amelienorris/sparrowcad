@@ -50,6 +50,15 @@ export interface ExtrudeFeature extends FeatureBase {
   direction: ExtrudeDirection;
 }
 
+/** Removes material: the sketch's profile, extruded, is cut out of the body. */
+export interface CutFeature extends FeatureBase {
+  type: 'cut';
+  /** The sketch whose profile is cut. */
+  sketch: Id;
+  depth: number;
+  direction: ExtrudeDirection;
+}
+
 export interface FilletFeature extends FeatureBase {
   type: 'fillet';
   radius: number;
@@ -57,13 +66,13 @@ export interface FilletFeature extends FeatureBase {
   edges: EdgeSelector;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | FilletFeature;
+export type Feature = SketchFeature | ExtrudeFeature | CutFeature | FilletFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
 export type FeatureParams<T extends FeatureType> = T extends 'sketch'
   ? { plane?: PlaneId }
-  : T extends 'extrude'
+  : T extends 'extrude' | 'cut'
     ? { depth?: number; direction?: ExtrudeDirection }
     : T extends 'fillet'
       ? { radius?: number; edges?: EdgeSelector }
@@ -83,6 +92,11 @@ export function createDocument(name = 'Part 1'): SparrowDocument {
   };
 }
 
+/** Features that build from a sketch. */
+export function usesSketch(f: Feature): f is ExtrudeFeature | CutFeature {
+  return f.type === 'extrude' || f.type === 'cut';
+}
+
 /** Features in front of the rollback bar, in order. */
 export function activeFeatures(part: Part): Feature[] {
   return part.rollback === null ? part.features : part.features.slice(0, part.rollback);
@@ -94,7 +108,7 @@ export function findFeature(doc: SparrowDocument, id: Id): Feature | undefined {
 
 /** Next free default name such as "Sketch 2". */
 export function nextName(doc: SparrowDocument, type: FeatureType): string {
-  const base = { sketch: 'Sketch', extrude: 'Extrude', fillet: 'Fillet' }[type];
+  const base = { sketch: 'Sketch', extrude: 'Extrude', cut: 'Cut', fillet: 'Fillet' }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
 }

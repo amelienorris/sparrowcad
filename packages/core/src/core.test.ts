@@ -6,9 +6,11 @@ import {
   CommandError,
   Rebuilder,
   createDocument,
+  cut,
   extrude,
   fillet,
   readSpcad,
+  sketch as emptySketchFeature,
   rectangleSketch,
   removeFromSketch,
   addCircle,
@@ -24,6 +26,13 @@ function startPart() {
   const ex = extrude(bus.doc, sketch, 10);
   bus.execute({ type: 'feature.add', feature: ex });
   return { bus, sketch, ex };
+}
+
+/** A sketch on a plane holding one circle. */
+function circleSketch(bus: CommandBus, x: number, y: number, r: number, plane: 'XY' | 'XZ' = 'XY') {
+  const f = emptySketchFeature(bus.doc, plane);
+  const p = addPoint(f.sketch, x, y);
+  return { ...f, sketch: addCircle(p.sketch, p.ids[0]!, r).sketch };
 }
 
 describe('command bus', () => {
@@ -90,6 +99,30 @@ describe('command bus', () => {
     expect(() =>
       bus.execute({ type: 'feature.update', id: ex.id, params: { colour: 'red' } }),
     ).toThrow(/no setting called colour/);
+  });
+
+  it('adds a cut with an undoable depth and protects its sketch', () => {
+    const { bus } = startPart();
+    const hole = circleSketch(bus, 0, 0, 5);
+    bus.execute({ type: 'feature.add', feature: hole });
+    const c = cut(bus.doc, hole, 4);
+    bus.execute({ type: 'feature.add', feature: c });
+    expect(c.name).toBe('Cut 1');
+    bus.execute({ type: 'feature.update', id: c.id, params: { depth: 6, direction: 'reverse' } });
+    bus.undo();
+    expect(bus.doc.part.features[3]).toMatchObject({ depth: 4, direction: 'one' });
+    expect(() => bus.execute({ type: 'feature.remove', id: hole.id })).toThrow(/Cut 1 uses/);
+    expect(() => bus.execute({ type: 'feature.update', id: c.id, params: { depth: -2 } })).toThrow(
+      'Depth must be more than 0 mm.',
+    );
+    bus.execute({ type: 'feature.remove', id: c.id });
+    bus.undo();
+    expect(bus.doc.part.features.map((f) => f.name)).toEqual([
+      'Sketch 1',
+      'Extrude 1',
+      'Sketch 2',
+      'Cut 1',
+    ]);
   });
 
   it('keeps the rollback bar in place when features are added or removed above it', () => {
@@ -216,6 +249,57 @@ describe('rebuild', () => {
     });
     const r = await new Rebuilder(geometry).rebuild(bus.doc);
     expect(r.body!.measure.volume).toBeCloseTo(8000 - Math.PI * 25 * 10, 1);
+  });
+
+  it('cuts a hole through the body', async () => {
+    const { bus } = startPart();
+    const hole = circleSketch(bus, 0, 0, 5);
+    bus.execute({ type: 'feature.add', feature: hole });
+    const c = cut(bus.doc, hole, 10);
+    bus.execute({ type: 'feature.add', feature: c });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.failed).toBeNull();
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - Math.PI * 25 * 10, 1);
+    expect(r.body!.mesh.faceNames.some((n) => n.startsWith(`${c.id}/side:`))).toBe(true);
+    // A blind pocket from the sketch plane up.
+    bus.execute({ type: 'feature.update', id: c.id, params: { depth: 4 } });
+    const pocket = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(pocket.body!.measure.volume).toBeCloseTo(8000 - Math.PI * 25 * 4, 1);
+  });
+
+  it('explains a cut that misses the body or removes all of it', async () => {
+    const { bus } = startPart();
+    const hole = circleSketch(bus, 0, 0, 5);
+    bus.execute({ type: 'feature.add', feature: hole });
+    const c = { ...cut(bus.doc, hole, 10), direction: 'reverse' as const };
+    bus.execute({ type: 'feature.add', feature: c });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.failed).toBe(c.id);
+    expect(r.status.get(c.id)).toMatchObject({
+      state: 'error',
+      message: 'The cut misses the body.',
+    });
+    expect(r.body!.measure.volume).toBeCloseTo(8000, 3);
+
+    const big = rectangleSketch(bus.doc, 'XY', 100, 100);
+    bus.execute({ type: 'feature.add', feature: big });
+    bus.execute([
+      { type: 'feature.remove', id: c.id },
+      { type: 'feature.add', feature: cut(bus.doc, big, 50) },
+    ]);
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(r.failed!)).toMatchObject({ message: 'The cut removes the whole body.' });
+  });
+
+  it('needs a body before it can cut', async () => {
+    const bus = new CommandBus(createDocument());
+    const hole = circleSketch(bus, 0, 0, 5);
+    bus.execute({ type: 'feature.add', feature: hole });
+    const c = cut(bus.doc, hole);
+    bus.execute({ type: 'feature.add', feature: c });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.status.get(c.id)).toMatchObject({ message: 'There is no solid to cut yet.' });
   });
 
   it('explains an open sketch', async () => {

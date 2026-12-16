@@ -15,8 +15,10 @@ import {
   addLine,
   addPoint,
   createDocument,
+  cut as cutFeature,
   extrude,
   fillet,
+  sketch as emptySketchFeature,
   readSpcad,
   rectangleSketch,
   removeFromSketch,
@@ -133,6 +135,55 @@ describe('generated names survive edits', () => {
     expect(r.status.get(f.id)).toEqual({ state: 'ok' });
     // 8000 + the 15 x 10 x 10 that sticks out, minus both 40 mm top edges.
     expect(r.body!.measure.volume).toBeCloseTo(8000 + 1500 - 2 * cut(40), 2);
+  });
+
+  it('keeps them when a hole is cut in front of them', async () => {
+    const { bus, rb, f } = await part();
+    const hole = emptySketchFeature(bus.doc, 'XY');
+    const p = addPoint(hole.sketch, 0, 0);
+    hole.sketch = addCircle(p.sketch, p.ids[0]!, 3).sketch;
+    bus.execute({ type: 'feature.add', feature: hole, index: 2 });
+    bus.execute({ type: 'feature.add', feature: cutFeature(bus.doc, hole, 10), index: 3 });
+    const r = await rb.rebuild(bus.doc);
+    expect(r.status.get(f.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - Math.PI * 90 - 2 * cut(40), 2);
+  });
+
+  it('rounds the rim of a cut and keeps it when the hole grows', async () => {
+    const bus = new CommandBus(createDocument());
+    const sk = rectangleSketch(bus.doc, 'XY', 40, 20);
+    bus.execute({ type: 'feature.add', feature: sk });
+    bus.execute({ type: 'feature.add', feature: extrude(bus.doc, sk, 10) });
+    const hole = emptySketchFeature(bus.doc, 'XY');
+    const p = addPoint(hole.sketch, 0, 0);
+    hole.sketch = addCircle(p.sketch, p.ids[0]!, 3).sketch;
+    bus.execute({ type: 'feature.add', feature: hole });
+    const c = cutFeature(bus.doc, hole, 10);
+    bus.execute({ type: 'feature.add', feature: c });
+    const rb = new Rebuilder(client);
+    const plain = await rb.rebuild(bus.doc);
+    const rim = plain.body!.mesh.edgeNames.filter(
+      (n) => n.includes(`${c.id}/side:`) && n.includes('/end:'),
+    );
+    expect(rim).toHaveLength(1);
+    const f = { ...fillet(bus.doc, 1), edges: { kind: 'names' as const, names: rim } };
+    bus.execute({ type: 'feature.add', feature: f });
+    const rounded = await rb.rebuild(bus.doc);
+    expect(rounded.status.get(f.id)).toEqual({ state: 'ok' });
+    expect(rounded.body!.measure.volume).toBeLessThan(plain.body!.measure.volume);
+
+    const grown = sketchOf(bus, hole.id);
+    bus.execute({
+      type: 'sketch.set',
+      id: hole.id,
+      sketch: {
+        ...grown,
+        geometry: grown.geometry.map((g) => (g.kind === 'circle' ? { ...g, radius: 5 } : g)),
+      },
+    });
+    const r = await rb.rebuild(bus.doc);
+    expect(r.status.get(f.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeLessThan(8000 - Math.PI * 25 * 10);
   });
 
   it('explains a deleted edge and offers to skip it', async () => {

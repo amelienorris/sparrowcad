@@ -3,6 +3,7 @@ const PATHS = {
   plane: 'M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8',
   sketch: 'M4 20h4L19 9l-4-4L4 16z',
   extrude: 'M4 14l8 4 8-4M12 18V6M8 10l4-4 4 4',
+  cut: 'M4 14l8-4 8 4-8 4zM12 3v9M9 9l3 3 3-3',
   fillet: 'M5 19V11a6 6 0 0 1 6-6h8',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',

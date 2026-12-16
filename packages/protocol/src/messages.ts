@@ -65,6 +65,8 @@ export type GeometryRequest =
   | { op: 'hello'; clientVersion: number }
   | { op: 'extrude'; profile: Profile; depth: number; direction: ExtrudeDirection; name?: string }
   | { op: 'fuse'; shapes: ShapeId[] }
+  /** Removes every tool from the shape. Faces the tools leave behind keep the tools' names. */
+  | { op: 'cut'; shape: ShapeId; tools: ShapeId[] }
   | { op: 'fillet'; shape: ShapeId; radius: number; edges: EdgeSelector; name?: string }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
@@ -125,6 +127,7 @@ export interface RequestResultMap {
   hello: HelloResult;
   extrude: ShapeResult;
   fuse: ShapeResult;
+  cut: ShapeResult;
   fillet: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;
