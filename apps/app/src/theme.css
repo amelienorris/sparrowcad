@@ -307,3 +307,14 @@ button:disabled {
     transition: none !important;
   }
 }
+
+/* Modeling toolbar: tight enough that every tool keeps its label on a laptop screen. */
+.toolbar-tool {
+  padding: 0 6px;
+  gap: 4px;
+}
+@media (max-width: 1380px) {
+  .toolbar-tool .toolbar-label {
+    display: none;
+  }
+}

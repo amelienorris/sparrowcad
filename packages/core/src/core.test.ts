@@ -16,6 +16,7 @@ import {
   revolve,
   shell,
   hole,
+  pattern,
   addLine,
   addRectangle,
   removeFromSketch,
@@ -504,6 +505,64 @@ describe('rebuild', () => {
     expect(r.status.get(h.id)).toMatchObject({
       message: 'The counterbore goes deeper than the body.',
     });
+  });
+
+  it('repeats a hole in a row and round the origin, and undoes it', async () => {
+    const { bus } = startPart();
+    let pts = emptySketchFeature(bus.doc, 'XY');
+    pts = { ...pts, sketch: addPoint(pts.sketch, -15, 0).sketch };
+    bus.execute({ type: 'feature.add', feature: pts });
+    const h = { ...hole(bus.doc, pts), diameter: 4 };
+    bus.execute({ type: 'feature.add', feature: h });
+    const p = { ...pattern(bus.doc, [h]), spacing: 15 };
+    bus.execute({ type: 'feature.add', feature: p });
+    expect(p.name).toBe('Pattern 1');
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(p.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 3 * Math.PI * 4 * 10, 2);
+    const names = r.body!.mesh.faceNames.filter((n) => n.includes('/side:bore.'));
+    expect(new Set(names).size).toBe(3);
+
+    bus.execute({ type: 'feature.update', id: p.id, params: { count: 5 } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(p.id)).toMatchObject({ message: 'Copy 4: The hole misses the body.' });
+
+    // Four round the origin, on a circle small enough to stay inside the 40 x 20 box.
+    const near = addPoint({ geometry: [], constraints: [] }, 8, 0).sketch;
+    bus.execute({ type: 'sketch.set', id: pts.id, sketch: near });
+    bus.execute({
+      type: 'feature.update',
+      id: p.id,
+      params: { kind: 'circular', count: 4, angle: 360 },
+    });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(p.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 4 * Math.PI * 4 * 10, 2);
+
+    expect(() => bus.execute({ type: 'feature.remove', id: h.id })).toThrow(
+      'Pattern 1 repeats this feature. Delete it first.',
+    );
+    expect(() => bus.execute({ type: 'feature.update', id: p.id, params: { count: 1 } })).toThrow(
+      'Count must be a whole number from 2 to 100.',
+    );
+    bus.undo();
+    bus.undo();
+    bus.undo();
+    expect(bus.doc.part.features[4]).toMatchObject({ kind: 'linear', count: 3 });
+  });
+
+  it('repeats an extruded boss on a circle at the origin', async () => {
+    const { bus } = startPart();
+    const boss = circleSketch(bus, 12, 0, 2);
+    bus.execute({ type: 'feature.add', feature: boss });
+    const ex = { ...extrude(bus.doc, boss, 5), direction: 'reverse' as const };
+    bus.execute({ type: 'feature.add', feature: ex });
+    const p = { ...pattern(bus.doc, [ex]), kind: 'circular' as const, count: 6 };
+    bus.execute({ type: 'feature.add', feature: p });
+    const r = await new Rebuilder(geometry).rebuild(bus.doc);
+    expect(r.status.get(p.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(8000 + 6 * Math.PI * 4 * 5, 1);
   });
 
   it('explains walls that are too thick and a picked face that is gone', async () => {
