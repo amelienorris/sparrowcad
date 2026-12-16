@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -24,6 +24,8 @@ interface Props {
   stale?: boolean;
   /** A click (not a drag) on empty space, outside the part. */
   onEmptyClick?: () => void;
+  /** A panel that can slide over the right of the view; the context bar stays clear of it. */
+  cover?: RefObject<HTMLElement | null>;
   /** When set, edges or faces can be clicked to pick them by generated name. */
   picking?: {
     kind: 'edges' | 'faces';
@@ -81,11 +83,14 @@ export function Viewport({
   anchor,
   contextBar,
   onEmptyClick,
+  cover,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const s = useRef<Scene | null>(null);
   const hasFit = useRef(false);
+  const coverRef = useRef(cover);
+  coverRef.current = cover;
 
   useEffect(() => {
     const el = host.current!;
@@ -167,7 +172,7 @@ export function Viewport({
       if (v?.move) step(v, performance.now());
       controls.update();
       renderer.render(scene, camera);
-      if (v) placeBar(v, bar.current, el);
+      if (v) placeBar(v, bar.current, el, coverRef.current?.current ?? null);
     };
     loop();
 
@@ -424,7 +429,12 @@ export function Viewport({
  * Puts the context bar just above the anchor's top on screen, kept inside the
  * view. Hidden when there is no anchor or it is behind the camera.
  */
-function placeBar(v: Scene, bar: HTMLDivElement | null, host: HTMLElement) {
+function placeBar(
+  v: Scene,
+  bar: HTMLDivElement | null,
+  host: HTMLElement,
+  cover: HTMLElement | null,
+) {
   if (!bar) return;
   const box = v.anchorBox;
   if (!box) {
@@ -456,7 +466,13 @@ function placeBar(v: Scene, bar: HTMLDivElement | null, host: HTMLElement) {
   }
   const w = bar.offsetWidth;
   const h = bar.offsetHeight;
-  const x = Math.min(Math.max((left + right) / 2 - w / 2, 8), host.clientWidth - w - 8);
+  // A drawer over the right of the view narrows the room. In normal flow the
+  // wrapper is display: contents and has no box, so it is ignored.
+  const c = cover?.getBoundingClientRect();
+  const room = c?.width
+    ? Math.min(host.clientWidth, c.left - host.getBoundingClientRect().left)
+    : host.clientWidth;
+  const x = Math.min(Math.max((left + right) / 2 - w / 2, 8), room - w - 8);
   // Below the floating toolbar, above the anchor.
   const y = Math.min(Math.max(top - h - 12, 72), host.clientHeight - h - 8);
   bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
