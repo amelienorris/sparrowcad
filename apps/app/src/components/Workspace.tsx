@@ -518,6 +518,7 @@ export function Workspace({
             mouse={prefs.mouse}
             fitKey={fitKey}
             stale={building}
+            onEmptyClick={() => !picking && setSelected(null)}
           />
           <div
             role="toolbar"

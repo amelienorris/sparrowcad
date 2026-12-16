@@ -22,6 +22,8 @@ interface Props {
   fitKey: number;
   /** The shown body is out of date while a rebuild runs. */
   stale?: boolean;
+  /** A click (not a drag) on empty space, outside the part. */
+  onEmptyClick?: () => void;
   /** When set, edges or faces can be clicked to pick them by generated name. */
   picking?: {
     kind: 'edges' | 'faces';
@@ -59,7 +61,16 @@ interface Scene {
 }
 
 /** three.js viewport. Z is up, units are mm. */
-export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale }: Props) {
+export function Viewport({
+  mesh,
+  profiles,
+  theme,
+  mouse,
+  fitKey,
+  picking,
+  stale,
+  onEmptyClick,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene | null>(null);
   const hasFit = useRef(false);
@@ -259,6 +270,8 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
   // Edge picking: hover highlights, a click without a drag toggles.
   const pickRef = useRef(picking);
   pickRef.current = picking;
+  const emptyRef = useRef(onEmptyClick);
+  emptyRef.current = onEmptyClick;
   useEffect(() => {
     const v = s.current;
     if (!v) return;
@@ -288,6 +301,18 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
       const hits = ray.intersectObjects(v.edges, false);
       return (hits[0]?.object.userData.name as string | undefined) ?? null;
     };
+    const onBody = (e: PointerEvent) => {
+      if (!v.body) return false;
+      const r = el.getBoundingClientRect();
+      ray.setFromCamera(
+        new THREE.Vector2(
+          ((e.clientX - r.left) / r.width) * 2 - 1,
+          -((e.clientY - r.top) / r.height) * 2 + 1,
+        ),
+        v.camera,
+      );
+      return ray.intersectObject(v.body, false).length > 0;
+    };
     let hovered: string | null = null;
     let down: { x: number; y: number } | null = null;
     const paint = () => {
@@ -310,8 +335,12 @@ export function Viewport({ mesh, profiles, theme, mouse, fitKey, picking, stale 
     };
     const onUp = (e: PointerEvent) => {
       const p = pickRef.current;
-      if (!p || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       down = null;
+      if (!p) {
+        if (!onBody(e)) emptyRef.current?.();
+        return;
+      }
       const h = hit(e);
       if (h) p.onToggle(h);
     };
