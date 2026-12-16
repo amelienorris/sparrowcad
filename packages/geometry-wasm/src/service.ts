@@ -23,6 +23,7 @@ const OPS: GeometryOp[] = [
   'hello',
   'extrude',
   'fuse',
+  'cut',
   'fillet',
   'tessellate',
   'measure',
@@ -108,6 +109,8 @@ export class OcctGeometryService {
         for (const h of temp) this.k.release(h);
         return { shape: this.keep(acc.shape, acc.names) };
       }
+      case 'cut':
+        return { shape: this.cut(req) };
       case 'fillet':
         return { shape: this.fillet(req) };
       case 'tessellate':
@@ -249,6 +252,31 @@ export class OcctGeometryService {
       return edge;
     });
     return t(this.k.makeWire(edges));
+  }
+
+  private cut(req: Extract<GeometryRequest, { op: 'cut' }>): ShapeId {
+    let acc = { shape: this.get(req.shape), names: this.names(req.shape) };
+    const temp: ShapeHandle[] = [];
+    try {
+      for (const id of req.tools) {
+        const tool = { shape: this.get(id), names: this.names(id) };
+        const hashes = [acc, tool].flatMap((x) =>
+          this.k.subShapeHashes(x.shape, 'face', HASH_BOUND),
+        );
+        const ev = this.k.booleanOp(BooleanOp.Cut, [acc.shape], [tool.shape], {
+          simplifyAngularTolerance: 1e-6,
+          inputFaceHashes: hashes,
+          hashUpperBound: HASH_BOUND,
+        });
+        temp.push(ev.result);
+        const names = carryNames(this.k, ev, [acc, tool], () => {}, 'cut/new');
+        acc = { shape: ev.result, names };
+      }
+      temp.pop();
+      return this.keep(acc.shape, acc.names);
+    } finally {
+      for (const h of temp) this.k.release(h);
+    }
   }
 
   private fillet(req: Extract<GeometryRequest, { op: 'fillet' }>): ShapeId {

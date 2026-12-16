@@ -50,7 +50,7 @@ export type SketchShape =
 export type FeatureSpec =
   | { type: 'sketch'; name?: string; plane?: PlaneName; shapes: SketchShape[] }
   | {
-      type: 'extrude';
+      type: 'extrude' | 'cut';
       name?: string;
       sketch: string;
       depth: number;
@@ -323,12 +323,13 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         sketch: buildSketch(spec.shapes),
       };
     }
-    case 'extrude': {
+    case 'extrude':
+    case 'cut': {
       const sketch = resolveFeature(doc, spec.sketch);
       if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
       return {
         id: newId(),
-        type: 'extrude',
+        type: spec.type,
         name,
         sketch: sketch.id,
         depth: spec.depth,
@@ -378,6 +379,7 @@ function edgeSelector(edges: 'all' | string[]): EdgeSelector {
 export const PARAMETERS: Record<Feature['type'], string[]> = {
   sketch: ['name', 'suppressed', 'plane'],
   extrude: ['name', 'suppressed', 'depth', 'direction'],
+  cut: ['name', 'suppressed', 'depth', 'direction'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
 };
 
@@ -437,6 +439,7 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       };
     }
     case 'extrude':
+    case 'cut':
       return {
         ...common,
         sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,

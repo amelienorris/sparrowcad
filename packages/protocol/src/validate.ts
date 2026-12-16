@@ -49,6 +49,11 @@ export function validateRequest(req: unknown): string | null {
       return Array.isArray(r.shapes) && r.shapes.length >= 2 && r.shapes.every(isStr)
         ? null
         : 'fuse.shapes must list at least 2 shape ids';
+    case 'cut':
+      if (!isStr(r.shape)) return 'cut.shape must be a shape id';
+      return Array.isArray(r.tools) && r.tools.length >= 1 && r.tools.every(isStr)
+        ? null
+        : 'cut.tools must list at least 1 shape id';
     case 'fillet':
       if (!isStr(r.shape)) return 'fillet.shape must be a shape id';
       if (!isNum(r.radius) || r.radius <= 0) return 'fillet.radius must be a positive number';

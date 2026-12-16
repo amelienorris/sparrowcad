@@ -59,15 +59,15 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes need a sketch (name or id). Fillets take "all" edges or edge names from get_tree.',
+        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. Fillets take "all" edges or edge names from get_tree.',
       inputSchema: {
-        type: z.enum(['sketch', 'extrude', 'fillet']),
+        type: z.enum(['sketch', 'extrude', 'cut', 'fillet']),
         name: z.string().optional().describe('Defaults to the next free name, such as Sketch 2'),
         plane: plane.optional().describe('sketch only, default top'),
         shapes: z.array(shape).optional().describe('sketch only'),
-        sketch: z.string().optional().describe('extrude only: the sketch to extrude'),
-        depth: z.number().optional().describe('extrude only, mm'),
-        direction: direction.optional().describe('extrude only, default one'),
+        sketch: z.string().optional().describe('extrude or cut: the sketch to use'),
+        depth: z.number().optional().describe('extrude or cut, mm'),
+        direction: direction.optional().describe('extrude or cut, default one'),
         radius: z.number().optional().describe('fillet only, mm'),
         edges: z
           .union([z.literal('all'), z.array(z.string())])
@@ -92,9 +92,9 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             plane: args.plane,
             shapes: need(args.shapes, 'shapes'),
           };
-        else if (args.type === 'extrude')
+        else if (args.type === 'extrude' || args.type === 'cut')
           spec = {
-            type: 'extrude',
+            type: args.type,
             name: args.name,
             sketch: need(args.sketch, 'a sketch'),
             depth: need(args.depth, 'a depth'),
@@ -116,7 +116,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges.',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude and cut: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges.',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),

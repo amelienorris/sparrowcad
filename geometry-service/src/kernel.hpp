@@ -23,6 +23,7 @@ class Kernel {
  public:
   nlohmann::json extrude(const nlohmann::json& req);
   nlohmann::json fuse(const nlohmann::json& req);
+  nlohmann::json cut(const nlohmann::json& req);
   nlohmann::json fillet(const nlohmann::json& req);
   nlohmann::json tessellate(const nlohmann::json& req);
   nlohmann::json measure(const nlohmann::json& req);

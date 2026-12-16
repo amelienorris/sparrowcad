@@ -1,6 +1,7 @@
 import {
   newId,
   nextName,
+  type CutFeature,
   type ExtrudeFeature,
   type FilletFeature,
   type SketchFeature,
@@ -41,6 +42,17 @@ export function extrude(doc: SparrowDocument, sketch: SketchFeature, depth = 10)
     id: newId(),
     type: 'extrude',
     name: nextName(doc, 'extrude'),
+    sketch: sketch.id,
+    depth,
+    direction: 'one',
+  };
+}
+
+export function cut(doc: SparrowDocument, sketch: SketchFeature, depth = 10): CutFeature {
+  return {
+    id: newId(),
+    type: 'cut',
+    name: nextName(doc, 'cut'),
     sketch: sketch.id,
     depth,
     direction: 'one',

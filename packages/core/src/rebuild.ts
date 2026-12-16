@@ -6,7 +6,14 @@ import {
   type ShapeId,
 } from '@sparrowcad/protocol';
 import { sketchRegions } from './sketch/profile.js';
-import { activeFeatures, type Feature, type Id, type SparrowDocument } from './model.js';
+import {
+  activeFeatures,
+  type CutFeature,
+  type ExtrudeFeature,
+  type Feature,
+  type Id,
+  type SparrowDocument,
+} from './model.js';
 
 export type FeatureStatus =
   | { state: 'ok' }
@@ -148,33 +155,8 @@ export class Rebuilder {
       case 'sketch':
         return body;
       case 'extrude': {
-        const sketch = doc.part.features.find((s) => s.id === f.sketch);
-        const st = sketch && status.get(sketch.id);
-        if (!sketch || sketch.type !== 'sketch')
-          throw new FriendlyError('Its sketch is missing.', 'Pick a sketch to extrude.');
-        if (!st || st.state !== 'ok')
-          throw new FriendlyError(
-            `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
-            st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
-          );
-        const { regions } = sketchRegions(sketch.sketch, sketch.plane);
-        if (!regions.length)
-          throw new FriendlyError(
-            `${sketch.name} has no closed outline.`,
-            'Join the ends so the outline closes.',
-          );
         let out = body;
-        for (const profile of regions) {
-          const key = `extrude:${JSON.stringify([f.id, profile, f.depth, f.direction])}`;
-          const solid = await this.cached(key, () =>
-            this.geometry.request({
-              op: 'extrude',
-              profile,
-              depth: f.depth,
-              direction: f.direction,
-              name: f.id,
-            }),
-          );
+        for (const { key, solid } of await this.tools(doc, f, status)) {
           if (!out) {
             out = { shape: solid, key };
             continue;
@@ -187,6 +169,19 @@ export class Rebuilder {
           out = { shape: fused, key: fusedKey };
         }
         return out;
+      }
+      case 'cut': {
+        if (!body)
+          throw new FriendlyError('There is no solid to cut yet.', 'Add an extrude above it.');
+        const tools = await this.tools(doc, f, status);
+        const key = `cut:${body.key}|${tools.map((t) => t.key).join('|')}`;
+        const shape = await this.cached(key, () =>
+          this.cut(
+            body.shape,
+            tools.map((t) => t.solid),
+          ),
+        );
+        return { shape, key };
       }
       case 'fillet': {
         if (!body)
@@ -204,6 +199,73 @@ export class Rebuilder {
         return { shape, key };
       }
     }
+  }
+
+  /** Extrudes each closed region of a feature's sketch, named after the feature. */
+  private async tools(
+    doc: SparrowDocument,
+    f: ExtrudeFeature | CutFeature,
+    status: Map<Id, FeatureStatus>,
+  ): Promise<{ key: string; solid: ShapeId }[]> {
+    const sketch = doc.part.features.find((s) => s.id === f.sketch);
+    const st = sketch && status.get(sketch.id);
+    if (!sketch || sketch.type !== 'sketch')
+      throw new FriendlyError(
+        'Its sketch is missing.',
+        `Pick a sketch to ${f.type === 'cut' ? 'cut' : 'extrude'}.`,
+      );
+    if (!st || st.state !== 'ok')
+      throw new FriendlyError(
+        `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
+        st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
+      );
+    const { regions } = sketchRegions(sketch.sketch, sketch.plane);
+    if (!regions.length)
+      throw new FriendlyError(
+        `${sketch.name} has no closed outline.`,
+        'Join the ends so the outline closes.',
+      );
+    const out: { key: string; solid: ShapeId }[] = [];
+    for (const profile of regions) {
+      const key = `extrude:${JSON.stringify([f.id, profile, f.depth, f.direction])}`;
+      const solid = await this.cached(key, () =>
+        this.geometry.request({
+          op: 'extrude',
+          profile,
+          depth: f.depth,
+          direction: f.direction,
+          name: f.id,
+        }),
+      );
+      out.push({ key, solid });
+    }
+    return out;
+  }
+
+  /**
+   * Cuts the tools out of a body. A cut that removes nothing or everything
+   * fails, so the person hears about it instead of seeing no change.
+   */
+  private async cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
+    const result = await this.geometry.request({ op: 'cut', shape, tools });
+    const [before, after] = await Promise.all([
+      this.geometry.request({ op: 'measure', shape }),
+      // Nothing left has no bounding box, so measuring it fails.
+      this.geometry.request({ op: 'measure', shape: result.shape }).catch(() => null),
+    ]);
+    let problem: FriendlyError | null = null;
+    if (!after || after.volume < 1e-9)
+      problem = new FriendlyError('The cut removes the whole body.', 'Make the sketch smaller.');
+    else if (Math.abs(before.volume - after.volume) <= 1e-9 * Math.max(1, before.volume))
+      problem = new FriendlyError(
+        'The cut misses the body.',
+        'Flip the direction or move the sketch over the body.',
+      );
+    if (problem) {
+      await this.geometry.request({ op: 'release', shapes: [result.shape] });
+      throw problem;
+    }
+    return result;
   }
 
   private async cached(key: string, make: () => Promise<{ shape: ShapeId }>): Promise<ShapeId> {
@@ -279,6 +341,12 @@ export class Rebuilder {
           state: 'error',
           message: 'This shape could not be extruded.',
           hint: 'Check that the sketch is a closed outline.',
+        };
+      if (f.type === 'cut')
+        return {
+          state: 'error',
+          message: 'This shape could not be cut.',
+          hint: 'Try a different depth, or move the sketch so it does not just touch an edge.',
         };
     }
     return {

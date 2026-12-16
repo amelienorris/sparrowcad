@@ -75,12 +75,34 @@ if (bin && modeling) {
           holes: [],
         },
       },
+      {
+        op: 'extrude',
+        name: 'k1',
+        depth: 4,
+        direction: 'symmetric',
+        profile: {
+          kind: 'region',
+          plane: 'XY',
+          outer: {
+            kind: 'segments',
+            segments: [
+              { kind: 'line', from: [4, -2], to: [8, -2], tag: 'b' },
+              { kind: 'line', from: [8, -2], to: [8, 2], tag: 'r' },
+              { kind: 'line', from: [8, 2], to: [4, 2], tag: 't' },
+              { kind: 'line', from: [4, 2], to: [4, -2], tag: 'l' },
+            ],
+          },
+          holes: [],
+        },
+      },
     ];
 
     async function run(client: GeometryClient) {
       const a = await client.request(steps[0] as Extract<GeometryRequest, { op: 'extrude' }>);
       const b = await client.request(steps[1] as Extract<GeometryRequest, { op: 'extrude' }>);
-      const fused = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+      const k = await client.request(steps[2] as Extract<GeometryRequest, { op: 'extrude' }>);
+      const joined = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+      const fused = await client.request({ op: 'cut', shape: joined.shape, tools: [k.shape] });
       const before = await client.request({ op: 'tessellate', shape: fused.shape });
       const pick = before.edgeNames.filter((n) => n.includes('e1/end') && n.includes('side:b'));
       const filleted = await client.request({

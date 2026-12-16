@@ -138,6 +138,30 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.volume).toBeCloseTo(1500, 3);
       });
 
+      it('cuts a tool out of a body', async () => {
+        const body = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const tool = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [20, 10], radius: 5 },
+            holes: [],
+          },
+          depth: 20,
+          direction: 'symmetric',
+        });
+        const c = await client.request({ op: 'cut', shape: body.shape, tools: [tool.shape] });
+        const m = await client.request({ op: 'measure', shape: c.shape });
+        expect(m.volume).toBeCloseTo(8000 - Math.PI * 25 * 10, 2);
+        expect(m.bbox.max[2]).toBeCloseTo(10, 6);
+      });
+
       it('fillets every edge and loses a little volume', async () => {
         const { shape } = await client.request({
           op: 'extrude',
@@ -320,6 +344,47 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
           code: 'NOT_FOUND',
           message: 'missing edges: e1/side:x|e1/end:b',
         });
+      });
+
+      it('names the faces a cut leaves after the cutting tool', async () => {
+        const { shape } = await box(40, 20);
+        const tool = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [20, 10], radius: 4, tag: 'h' },
+            holes: [],
+          },
+          depth: 4,
+          direction: 'reverse',
+          name: 'c1',
+        });
+        // Move the tool's start to the top face: a blind pocket 4 mm deep.
+        const top = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [20, 10], radius: 4, tag: 'h' },
+            holes: [],
+          },
+          depth: 8,
+          direction: 'symmetric',
+          name: 'c2',
+        });
+        const through = await client.request({ op: 'cut', shape, tools: [tool.shape] });
+        // The reverse tool sits below the box, so nothing is removed.
+        const same = await client.request({ op: 'measure', shape: through.shape });
+        expect(same.volume).toBeCloseTo(8000, 3);
+        const pocket = await client.request({ op: 'cut', shape, tools: [top.shape] });
+        const m = await mesh(pocket.shape);
+        expect(m.faceNames).toContain('c2/side:h');
+        expect(m.faceNames).toContain('c2/end:h');
+        expect(m.faceNames).toContain('e1/start:b');
+        expect(m.edgeNames).toContain('c2/end:h|c2/side:h');
+        const v = await client.request({ op: 'measure', shape: pocket.shape });
+        expect(v.volume).toBeCloseTo(8000 - Math.PI * 16 * 4, 2);
       });
 
       it('carries names through a fuse and numbers split faces', async () => {

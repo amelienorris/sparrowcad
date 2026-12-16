@@ -11,6 +11,7 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -247,6 +248,23 @@ json Kernel::fuse(const json& req) {
     const TopoDS_Shape result = op.Shape();
     Names names = carryNames(op, result, {{acc, accNames}, {next.shape, next.faces}},
                              [](const auto&, auto&) {}, "fuse/new");
+    acc = result;
+    accNames = std::move(names);
+  }
+  return {{"shape", keep(acc, std::move(accNames))}};
+}
+
+json Kernel::cut(const json& req) {
+  TopoDS_Shape acc = get(req["shape"]).shape;
+  Names accNames = get(req["shape"]).faces;
+  for (const auto& id : req["tools"]) {
+    const Kept& tool = get(id);
+    BRepAlgoAPI_Cut op(acc, tool.shape);
+    if (!op.IsDone() || op.HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "cut failed");
+    op.SimplifyResult(Standard_True, Standard_True, 1e-6);
+    const TopoDS_Shape result = op.Shape();
+    Names names = carryNames(op, result, {{acc, accNames}, {tool.shape, tool.faces}},
+                             [](const auto&, auto&) {}, "cut/new");
     acc = result;
     accNames = std::move(names);
   }

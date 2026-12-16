@@ -69,7 +69,7 @@ export function Properties({
             }}
           >
             <span className="eyebrow" style={{ fontSize: 11 }}>
-              {{ sketch: 'Sketch', extrude: 'Extrude', fillet: 'Fillet' }[feature.type]}
+              {{ sketch: 'Sketch', extrude: 'Extrude', cut: 'Cut', fillet: 'Fillet' }[feature.type]}
             </span>
             <NameField key={feature.id} value={feature.name} onCommit={onRename} />
           </div>
@@ -131,7 +131,7 @@ export function Properties({
                 {editing && <SketchHelp />}
               </>
             )}
-            {feature.type === 'extrude' && (
+            {(feature.type === 'extrude' || feature.type === 'cut') && (
               <>
                 <NumberField
                   label="Depth"

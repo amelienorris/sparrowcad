@@ -6,6 +6,7 @@ import { Icon, type IconName } from './Icon';
 const ICON: Record<Feature['type'], IconName> = {
   sketch: 'sketch',
   extrude: 'extrude',
+  cut: 'cut',
   fillet: 'fillet',
 };
 
@@ -17,6 +18,8 @@ export function describeFeature(f: Feature): string {
     }
     case 'extrude':
       return `Extrude · ${fmt(f.depth)} mm`;
+    case 'cut':
+      return `Cut · ${fmt(f.depth)} mm`;
     case 'fillet':
       return `Fillet · R${fmt(f.radius)} · ${
         f.edges.kind === 'all'
