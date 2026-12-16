@@ -912,6 +912,37 @@ function Origin({ v, selected }: { v: View; selected: boolean }) {
   );
 }
 
+/** A size readout next to the shape being drawn, in mm. */
+function SizeLabel({
+  x,
+  y,
+  text,
+  anchor = 'middle',
+}: {
+  x: number;
+  y: number;
+  text: string;
+  anchor?: 'middle' | 'start';
+}) {
+  return (
+    <text
+      x={x}
+      y={y + 4}
+      textAnchor={anchor}
+      fontSize={12}
+      fontWeight={600}
+      fill="var(--sel)"
+      stroke="var(--surface)"
+      strokeWidth={4}
+      paintOrder="stroke"
+      data-ui-id="sketch.preview.size"
+      style={{ pointerEvents: 'none' }}
+    >
+      {text}
+    </text>
+  );
+}
+
 /** Rubber-band preview of what the next click will draw. */
 function Preview({
   v,
@@ -939,19 +970,45 @@ function Preview({
   void s;
   switch (tool) {
     case 'line':
-      return <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />;
-    case 'rect':
       return (
-        <rect
-          x={Math.min(ax, cx)}
-          y={Math.min(ay, cy)}
-          width={Math.abs(cx - ax)}
-          height={Math.abs(cy - ay)}
-          {...style}
-        />
+        <>
+          <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />
+          <SizeLabel
+            x={(ax + cx) / 2}
+            y={(ay + cy) / 2 - 12}
+            text={fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}
+          />
+        </>
       );
-    case 'circle':
-      return <circle cx={ax} cy={ay} r={Math.hypot(cx - ax, cy - ay)} {...style} />;
+    case 'rect': {
+      const w = Math.abs(cursor.x - a.x);
+      const h = Math.abs(cursor.y - a.y);
+      const left = Math.min(ax, cx);
+      const top = Math.min(ay, cy);
+      const right = Math.max(ax, cx);
+      const bottom = Math.max(ay, cy);
+      return (
+        <>
+          <rect x={left} y={top} width={right - left} height={bottom - top} {...style} />
+          <SizeLabel x={(left + right) / 2} y={top - 12} text={fmt(w)} />
+          <SizeLabel x={right + 8} y={(top + bottom) / 2} text={fmt(h)} anchor="start" />
+        </>
+      );
+    }
+    case 'circle': {
+      const r = Math.hypot(cx - ax, cy - ay);
+      return (
+        <>
+          <circle cx={ax} cy={ay} r={r} {...style} />
+          <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} strokeDasharray="2 3" />
+          <SizeLabel
+            x={(ax + cx) / 2}
+            y={(ay + cy) / 2 - 12}
+            text={`R${fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}`}
+          />
+        </>
+      );
+    }
     case 'arc': {
       if (pending.length === 1) return <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />;
       const st = pending[1]!;
