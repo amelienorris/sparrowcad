@@ -139,7 +139,16 @@ export interface PatternFeature extends FeatureBase {
   angle: number;
 }
 
-/** Features a pattern can repeat. */
+/** Copies sketch-based features (extrude, cut, hole) reflected across a sketch axis. */
+export interface MirrorFeature extends FeatureBase {
+  type: 'mirror';
+  /** The features to mirror, in tree order. */
+  features: Id[];
+  /** The sketch axis to reflect across, through its origin. */
+  across: 'vertical' | 'horizontal';
+}
+
+/** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
 export type Feature =
@@ -151,7 +160,8 @@ export type Feature =
   | ChamferFeature
   | ShellFeature
   | HoleFeature
-  | PatternFeature;
+  | PatternFeature
+  | MirrorFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -176,7 +186,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                       'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
                     >
                   >
-                : never;
+                : T extends 'mirror'
+                  ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
+                  : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -225,6 +237,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     shell: 'Shell',
     hole: 'Hole',
     pattern: 'Pattern',
+    mirror: 'Mirror',
   }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;

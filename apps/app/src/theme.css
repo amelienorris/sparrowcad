@@ -313,7 +313,7 @@ button:disabled {
   padding: 0 6px;
   gap: 4px;
 }
-@media (max-width: 1380px) {
+@media (max-width: 1460px) {
   .toolbar-tool .toolbar-label {
     display: none;
   }

@@ -93,6 +93,7 @@ export function Properties({
                   shell: 'Shell',
                   hole: 'Hole',
                   pattern: 'Pattern',
+                  mirror: 'Mirror',
                 }[feature.type]
               }
             </span>
@@ -211,6 +212,22 @@ export function Properties({
                         : { kind: v },
                     })
                   }
+                />
+              </>
+            )}
+            {feature.type === 'mirror' && (
+              <>
+                <span data-ui-id="properties.repeats" style={{ fontSize: 13 }}>
+                  Mirrors {patternSeeds.join(', ') || 'nothing'}
+                </span>
+                <Select
+                  label="Across"
+                  value={feature.across}
+                  options={[
+                    ['vertical', 'Vertical axis'],
+                    ['horizontal', 'Horizontal axis'],
+                  ]}
+                  onChange={(across) => onChange({ across })}
                 />
               </>
             )}

@@ -69,7 +69,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
           `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
         );
       const patterns = part.features.filter(
-        (f) => f.type === 'pattern' && f.features.includes(cmd.id),
+        (f) => (f.type === 'pattern' || f.type === 'mirror') && f.features.includes(cmd.id),
       );
       if (patterns.length)
         throw new CommandError(
@@ -138,6 +138,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
+  mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
 };
@@ -152,6 +153,21 @@ function updateParams(f: Feature, params: Record<string, unknown>): Record<strin
     (f as unknown as Record<string, unknown>)[key] = structuredClone(value);
   }
   return old;
+}
+
+/** The features a pattern or mirror copies: there, before it, and of a kind it can copy. */
+function checkSeeds(doc: SparrowDocument, f: { id: Id; features: Id[] }) {
+  if (!Array.isArray(f.features) || !f.features.length)
+    throw new CommandError('Pick at least one feature to repeat.');
+  const at = doc.part.features.findIndex((x) => x.id === f.id);
+  for (const id of f.features) {
+    const i = doc.part.features.findIndex((x) => x.id === id);
+    const seed = doc.part.features[i];
+    if (!seed) throw new CommandError('A feature to repeat is missing.');
+    if (!PATTERNABLE.includes(seed.type))
+      throw new CommandError('Patterns and mirrors copy extrudes, cuts and holes.');
+    if (at >= 0 && i > at) throw new CommandError(`${seed.name} comes after this feature.`);
+  }
 }
 
 const positive = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
@@ -225,6 +241,10 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Hole needs a sketch with points to work from.');
       return;
     }
+    case 'mirror':
+      if (f.across !== 'vertical' && f.across !== 'horizontal')
+        throw new CommandError('Mirror across the vertical or horizontal axis.');
+      return checkSeeds(doc, f);
     case 'pattern': {
       if (f.kind !== 'linear' && f.kind !== 'circular')
         throw new CommandError('Pick a linear or circular pattern.');
@@ -235,18 +255,7 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Direction is an angle in degrees.');
       if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
         throw new CommandError('Angle must be more than 0° and at most 360°.');
-      if (!Array.isArray(f.features) || !f.features.length)
-        throw new CommandError('Pick at least one feature to repeat.');
-      const at = doc.part.features.findIndex((x) => x.id === f.id);
-      for (const id of f.features) {
-        const i = doc.part.features.findIndex((x) => x.id === id);
-        const seed = doc.part.features[i];
-        if (!seed) throw new CommandError('A feature to repeat is missing.');
-        if (!PATTERNABLE.includes(seed.type))
-          throw new CommandError('Patterns repeat extrudes, cuts and holes.');
-        if (at >= 0 && i > at) throw new CommandError(`${seed.name} comes after the pattern.`);
-      }
-      return;
+      return checkSeeds(doc, f);
     }
     case 'shell':
       if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');

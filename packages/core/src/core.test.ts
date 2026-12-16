@@ -17,6 +17,8 @@ import {
   shell,
   hole,
   pattern,
+  mirror,
+  addArc,
   addLine,
   addRectangle,
   removeFromSketch,
@@ -563,6 +565,58 @@ describe('rebuild', () => {
     const r = await new Rebuilder(geometry).rebuild(bus.doc);
     expect(r.status.get(p.id)).toEqual({ state: 'ok' });
     expect(r.body!.measure.volume).toBeCloseTo(8000 + 6 * Math.PI * 4 * 5, 1);
+  });
+
+  it('mirrors a hole and an arc-edged boss across the sketch axes, and undoes it', async () => {
+    const { bus } = startPart();
+    let pts = emptySketchFeature(bus.doc, 'XY');
+    pts = { ...pts, sketch: addPoint(pts.sketch, -12, 4).sketch };
+    bus.execute({ type: 'feature.add', feature: pts });
+    const h = { ...hole(bus.doc, pts), diameter: 4 };
+    bus.execute({ type: 'feature.add', feature: h });
+
+    // A half disc on the box's right face: a line down x = 20 and an arc out to x = 23.
+    let half = emptySketchFeature(bus.doc, 'XY');
+    let k = half.sketch;
+    const ids: string[] = [];
+    for (const [x, y] of [
+      [20, -3],
+      [20, 3],
+      [20, 0],
+    ] as const) {
+      const r = addPoint(k, x, y);
+      k = r.sketch;
+      ids.push(r.ids[0]!);
+    }
+    k = addLine(k, ids[1]!, ids[0]!).sketch;
+    k = addArc(k, ids[2]!, ids[0]!, ids[1]!).sketch;
+    half = { ...half, sketch: k };
+    bus.execute({ type: 'feature.add', feature: half });
+    const boss = extrude(bus.doc, half, 5);
+    bus.execute({ type: 'feature.add', feature: boss });
+
+    const m = mirror(bus.doc, [h, boss]);
+    bus.execute({ type: 'feature.add', feature: m });
+    expect(m.name).toBe('Mirror 1');
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(m.id)).toEqual({ state: 'ok' });
+    const disc = (Math.PI * 9) / 2;
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10 + 2 * disc * 5, 1);
+    // The arc must turn the other way once mirrored, so the copy bulges out to x = -23.
+    expect(r.body!.measure.bbox.min[0]).toBeCloseTo(-23, 6);
+
+    bus.execute({ type: 'feature.update', id: m.id, params: { across: 'horizontal' } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(m.id)).toEqual({ state: 'ok' });
+    // The half disc sits on the horizontal axis, so its mirror lands on itself.
+    expect(r.body!.measure.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10 + disc * 5, 1);
+
+    expect(() => bus.execute({ type: 'feature.remove', id: boss.id })).toThrow(
+      'Mirror 1 repeats this feature. Delete it first.',
+    );
+    bus.undo();
+    expect(bus.doc.part.features.at(-1)).toMatchObject({ across: 'vertical' });
   });
 
   it('explains walls that are too thick and a picked face that is gone', async () => {
