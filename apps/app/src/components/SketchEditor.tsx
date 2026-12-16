@@ -519,21 +519,24 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
         role="toolbar"
         aria-label="Sketch tools"
         data-ui-id="sketch.toolbar"
+        className="sketch-toolbar"
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 2,
           padding: '6px 10px',
           borderBottom: '1px solid var(--line)',
-          flexWrap: 'wrap',
+          flexWrap: 'nowrap',
+          overflowX: 'auto',
         }}
       >
         {TOOLS.map((t) => (
           <button
             key={t.id}
-            className="btn ghost"
+            className="btn ghost tool"
             data-ui-id={`sketch.tool.${t.id}`}
             aria-pressed={tool === t.id}
+            aria-label={t.label}
             title={`${t.label} (${t.key})`}
             onClick={() => {
               setTool(t.id);
@@ -558,30 +561,35 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
             >
               <path d={t.path} />
             </svg>
-            {t.label}
+            <span className="tool-label">{t.label}</span>
           </button>
         ))}
         <span style={{ width: 1, height: 24, background: 'var(--line)', margin: '0 6px' }} />
-        {actions.map((a) => (
-          <button
-            key={a.id}
-            className="btn ghost"
-            data-ui-id={`sketch.constrain.${a.id}`}
-            disabled={!a.enabled}
-            onClick={a.run}
-            title={a.key ? `${a.label} (${a.key})` : a.label}
-          >
-            {a.label}
-          </button>
-        ))}
-        <button
-          className="btn ghost"
-          data-ui-id="sketch.construction"
-          disabled={!curves.length || curves.length !== selection.size}
-          onClick={toggleConstruction}
-        >
-          Construction
-        </button>
+        {actions
+          .filter((a) => a.id === 'dimension')
+          .map((a) => (
+            <button
+              key={a.id}
+              className="btn ghost wide-only"
+              data-ui-id={`sketch.constrain.${a.id}`}
+              disabled={!a.enabled}
+              onClick={a.run}
+              title={`${a.label} (${a.key})`}
+            >
+              {a.label}
+            </button>
+          ))}
+        <ConstrainMenu
+          actions={[
+            ...actions,
+            {
+              id: 'construction',
+              label: 'Construction',
+              enabled: !!curves.length && curves.length === selection.size,
+              run: toggleConstruction,
+            },
+          ]}
+        />
         <button
           className="btn ghost icon"
           data-ui-id="sketch.delete"
@@ -595,7 +603,7 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
         <button
           className="btn cta"
           data-ui-id="sketch.done"
-          style={{ marginLeft: 'auto' }}
+          style={{ marginLeft: 'auto', flex: 'none', position: 'sticky', right: 0 }}
           onClick={onDone}
         >
           Done
@@ -1180,5 +1188,110 @@ function DimensionInput({
         fontSize: 13,
       }}
     />
+  );
+}
+
+type MenuAction = { id: string; label: string; key?: string; enabled: boolean; run: () => void };
+
+/**
+ * The constraints in one menu, so the sketch toolbar stays on one row. The
+ * button names how many apply to the current selection.
+ */
+function ConstrainMenu({ actions }: { actions: MenuAction[] }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const ready = actions.filter((a) => a.enabled).length;
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    const onPointer = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    // Capture, so Escape closes the menu without also clearing the selection.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      box.current?.querySelector<HTMLButtonElement>('[aria-haspopup]')?.focus();
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+  return (
+    <div ref={box} style={{ position: 'relative', flex: 'none' }}>
+      <button
+        className="btn ghost"
+        data-ui-id="sketch.constrain"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Constrain
+        {ready > 0 && (
+          <span
+            style={{
+              minWidth: 18,
+              height: 18,
+              padding: '0 5px',
+              borderRadius: 9,
+              background: 'var(--minttint)',
+              color: 'var(--accenttext)',
+              fontSize: 11,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {ready}
+          </span>
+        )}
+        <Icon name="chevronDown" size={14} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Constraints"
+          className="pop"
+          style={{
+            position: 'fixed',
+            marginTop: 4,
+            zIndex: 20,
+            width: 220,
+            padding: 6,
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            borderRadius: 12,
+            boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+          }}
+        >
+          {actions.map((a) => (
+            <button
+              key={a.id}
+              role="menuitem"
+              className="btn ghost"
+              data-ui-id={
+                a.id === 'construction' ? 'sketch.construction' : `sketch.constrain.menu.${a.id}`
+              }
+              disabled={!a.enabled}
+              onClick={() => {
+                a.run();
+                setOpen(false);
+              }}
+              style={{ width: '100%', justifyContent: 'space-between' }}
+            >
+              {a.label}
+              {a.key && (
+                <kbd style={{ color: 'var(--muted)', fontFamily: 'var(--mono)' }}>{a.key}</kbd>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

@@ -202,6 +202,23 @@ button:disabled {
   animation: spin 0.7s linear infinite;
 }
 
+/* The sketch toolbar stays one row: tool names give way to icons when it is narrow. */
+.sketch-toolbar {
+  container-type: inline-size;
+}
+.sketch-toolbar > * {
+  flex: none;
+}
+@container (max-width: 760px) {
+  .tool-label,
+  .wide-only {
+    display: none !important;
+  }
+  .sketch-toolbar .tool {
+    padding-inline: 8px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
