@@ -130,6 +130,22 @@ export type GeometryRequest =
    */
   | { op: 'shell'; shape: ShapeId; thickness: number; faces: readonly string[]; name?: string }
   /**
+   * Tilts the named faces by `angle` degrees (non-zero, under 90 either way)
+   * so the part pulls out of a mould along the plane normal. Each face keeps
+   * its section where it crosses the plane, `offset` mm along the normal. A
+   * positive angle takes material off on the normal's side, so the part
+   * narrows that way. Drafted faces keep their names.
+   */
+  | {
+      op: 'draft';
+      shape: ShapeId;
+      faces: readonly string[];
+      angle: number;
+      plane: PlaneId;
+      offset?: number;
+      name?: string;
+    }
+  /**
    * Drills round holes into a shape, square to a plane. Each starts `start` mm
    * along the plane normal and runs against the normal, or with it when
    * `flip`. The drill reaches 1 mm back past the start so the entry is clean.
@@ -212,6 +228,7 @@ export interface RequestResultMap {
   fillet: ShapeResult;
   chamfer: ShapeResult;
   shell: ShapeResult;
+  draft: ShapeResult;
   hole: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;

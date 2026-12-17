@@ -20,6 +20,7 @@ const ICON: Record<Feature['type'], IconName> = {
   fillet: 'fillet',
   chamfer: 'chamfer',
   shell: 'shell',
+  draft: 'draft',
   hole: 'hole',
   pattern: 'pattern',
   mirror: 'mirror',
@@ -49,6 +50,8 @@ export function describeFeature(f: Feature): string {
       return 'Sweep · along a path';
     case 'fillet':
       return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
+    case 'draft':
+      return `Draft · ${fmt(f.angle)}° · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
     case 'shell':
       return `Shell · ${fmt(f.thickness)} mm · ${f.faces.length} open`;
     case 'mirror':

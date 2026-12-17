@@ -40,6 +40,7 @@ const OPS: GeometryOp[] = [
   'fillet',
   'chamfer',
   'shell',
+  'draft',
   'hole',
   'tessellate',
   'measure',
@@ -139,6 +140,8 @@ export class OcctGeometryService {
         return { shape: this.edgeOp(req) };
       case 'shell':
         return { shape: this.shell(req) };
+      case 'draft':
+        return { shape: this.draft(req) };
       case 'hole':
         return { shape: this.hole(req) };
       case 'tessellate':
@@ -602,6 +605,51 @@ export class OcctGeometryService {
               out[pos] ??= `${name}/inner:${(srcNames[g.sub] ?? 'face').replaceAll('|', '&')}`;
         },
         `${name}/face`,
+      );
+      return this.keep(ev.result, names);
+    } finally {
+      for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /** Tilts faces about a neutral plane. Drafted faces keep their names. */
+  private draft(req: Extract<GeometryRequest, { op: 'draft' }>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const frame = profileFrame({
+      kind: 'polygon',
+      plane: req.plane,
+      offset: req.offset,
+      points: [],
+    });
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      let ev: EvolutionData;
+      try {
+        ev = this.k.draftWithHistory(
+          src,
+          positions.map((i) => faces[i]!),
+          (req.angle * Math.PI) / 180,
+          xyz(frame.normal),
+          this.k.subShapeHashes(src, 'face', HASH_BOUND),
+          HASH_BOUND,
+          { origin: xyz(frame.origin), normal: xyz(frame.normal) },
+        );
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `draft failed: ${(e as Error).message}`);
+      }
+      const names = carryNames(
+        this.k,
+        ev,
+        [{ shape: src, names: srcNames }],
+        (out) => {
+          // The kernel reports a tilted face as made from the original.
+          for (const g of historyGroups(ev.generatedIndexed))
+            if (g.input === 0) for (const pos of g.faces) out[pos] ??= srcNames[g.sub];
+        },
+        `${req.name ?? 'draft'}/face`,
       );
       return this.keep(ev.result, names);
     } finally {

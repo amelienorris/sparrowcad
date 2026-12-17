@@ -92,6 +92,16 @@ export function validateRequest(req: unknown): string | null {
         return 'shell.faces must list at least one face name';
       if (!isOptName(r.name)) return 'shell.name must be a name without |, # or &';
       return null;
+    case 'draft':
+      if (!isStr(r.shape)) return 'draft.shape must be a shape id';
+      if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
+        return 'draft.faces must list at least one face name';
+      if (!isNum(r.angle) || r.angle === 0 || Math.abs(r.angle) >= 90)
+        return 'draft.angle must be a non-zero number of degrees under 90 either way';
+      if (!PLANES.has(r.plane as string)) return 'draft.plane must be XY, XZ or YZ';
+      if (r.offset !== undefined && !isNum(r.offset)) return 'draft.offset must be a number';
+      if (!isOptName(r.name)) return 'draft.name must be a name without |, # or &';
+      return null;
     case 'hole':
       return checkHole(r);
     case 'tessellate':

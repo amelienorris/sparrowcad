@@ -227,6 +227,24 @@ describe('AgentSession', () => {
     );
   });
 
+  it('drafts the side faces so the box narrows upward', async () => {
+    const s = await open();
+    await box(s);
+    const tree = (await s.applyChanges()).tree;
+    const sides = tree.body!.faces.filter((f) => f.includes('/side:'));
+    await s.addFeature({ type: 'draft', angle: 5, faces: sides });
+    let after = (await s.applyChanges()).tree;
+    expect(after.features[2]).toMatchObject({
+      name: 'Draft 1',
+      params: { angle: 5, plane: 'top', offset: 0 },
+      status: { state: 'ok' },
+    });
+    expect(after.body!.volume).toBeLessThan(8000);
+    await s.setParameter('Draft 1', 'offset', 10);
+    after = (await s.applyChanges()).tree;
+    expect(after.body!.volume).toBeGreaterThan(8000);
+  });
+
   it('drills counterbored holes at sketch points and edits them', async () => {
     const s = await open();
     await box(s);

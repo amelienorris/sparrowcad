@@ -41,6 +41,7 @@ class Kernel {
   nlohmann::json extrude(const nlohmann::json& req);
   nlohmann::json revolve(const nlohmann::json& req);
   nlohmann::json loft(const nlohmann::json& req);
+  nlohmann::json draft(const nlohmann::json& req);
   nlohmann::json sweepAlong(const nlohmann::json& req);
   nlohmann::json fuse(const nlohmann::json& req);
   nlohmann::json cut(const nlohmann::json& req);

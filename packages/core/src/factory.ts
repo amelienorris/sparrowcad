@@ -8,6 +8,7 @@ import {
   type LoftFeature,
   type SweepFeature,
   type ShellFeature,
+  type DraftFeature,
   type HoleFeature,
   type PatternFeature,
   type MirrorFeature,
@@ -129,6 +130,19 @@ export function sweep(
 
 export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
   return { id: newId(), type: 'shell', name: nextName(doc, 'shell'), thickness, faces: [] };
+}
+
+/** A 3° draft away from the top plane, faces still to pick. */
+export function draft(doc: SparrowDocument, angle = 3): DraftFeature {
+  return {
+    id: newId(),
+    type: 'draft',
+    name: nextName(doc, 'draft'),
+    angle,
+    plane: 'XY',
+    offset: 0,
+    faces: [],
+  };
 }
 
 /** A 5 mm through hole at each lone point of the sketch, with M5-sized head recesses ready. */

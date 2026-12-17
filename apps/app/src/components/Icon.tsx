@@ -8,6 +8,7 @@ const PATHS = {
   fillet: 'M5 19V11a6 6 0 0 1 6-6h8',
   shell: 'M4 7l8-4 8 4v10l-8 4-8-4zM8 9l4-2 4 2v6l-4 2-4-2z',
   chamfer: 'M5 19v-8l6-6h8',
+  draft: 'M4 20h16M8 20l5-16M8 20V5M8 11a5 5 0 0 0 1.8-.3',
   mirror: 'M12 3v18M9 6L4 18h5zM15 6l5 12h-5z',
   loft: 'M4 20h12l4-3H8zM9 4h6v3H9zM4 20L9 7M16 20l-1-13',
   sweep: 'M3 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M6 15c0-6 4-9 12-9M9 18c0-4 4-6 9-6M18 6v6',

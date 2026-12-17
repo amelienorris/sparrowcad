@@ -27,6 +27,7 @@
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
@@ -608,6 +609,44 @@ json Kernel::shell(const json& req) {
           }
       },
       name + "/face");
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+/// Tilts faces about a neutral plane. Drafted faces keep their names.
+json Kernel::draft(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  Frame f = frameOf(req["plane"]);
+  f.o = f.o.Translated(f.n * req.value("offset", 0.0));
+  const gp_Dir pull(f.n);
+  const gp_Pln neutral(f.o, pull);
+  const double angle = req["angle"].get<double>() * M_PI / 180;
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  BRepOffsetAPI_DraftAngle op(src.shape);
+  for (int i : r.positions) {
+    op.Add(TopoDS::Face(faces(i + 1)), pull, angle, neutral);
+    if (!op.AddDone())
+      throw ServiceError("CONSTRUCTION_FAILED", "draft failed: " + src.faces[i] + " cannot be drafted");
+  }
+  op.Build();
+  if (!op.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "draft failed");
+  const TopoDS_Shape result = op.Shape();
+  Names names = carryNames(
+      op, result, {{src.shape, src.faces}},
+      [&](const TopTools_IndexedMapOfShape& out_faces,
+          std::vector<std::optional<std::string>>& out) {
+        for (int i = 1; i <= faces.Extent(); ++i)
+          for (const auto& g : op.Generated(faces(i))) {
+            const int pos = out_faces.FindIndex(g);
+            if (pos > 0 && !out[pos - 1]) out[pos - 1] = src.faces[i - 1];
+          }
+      },
+      req.value("name", "draft") + "/face");
   return {{"shape", keep(result, std::move(names))}};
 }
 

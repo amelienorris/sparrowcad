@@ -28,6 +28,7 @@ import {
   type PatternFeature,
   type SparrowDocument,
   usesEdges,
+  usesFaces,
   usesSketch,
 } from './model.js';
 
@@ -350,6 +351,24 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'draft': {
+        if (!body)
+          throw new FriendlyError('There is no solid to draft yet.', 'Add an extrude above it.');
+        if (!f.faces.length) throw new FriendlyError('Pick the faces to tilt.', 'Use Pick faces.');
+        const key = `draft:${body.key}|${JSON.stringify([f.id, f.angle, f.plane, f.offset, f.faces])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'draft',
+            shape: body.shape,
+            faces: f.faces,
+            angle: f.angle,
+            plane: f.plane,
+            ...(f.offset ? { offset: f.offset } : {}),
+            name: f.id,
+          }),
+        );
+        return { shape, key };
+      }
       case 'chamfer': {
         if (!body)
           throw new FriendlyError('There is no solid to bevel yet.', 'Add an extrude above it.');
@@ -557,7 +576,7 @@ export class Rebuilder {
     if (
       e instanceof GeometryServiceError &&
       e.code === 'NOT_FOUND' &&
-      f.type === 'shell' &&
+      usesFaces(f) &&
       e.message.startsWith('missing faces: ')
     ) {
       const missing = new Set(e.message.slice('missing faces: '.length).split(', '));
@@ -571,6 +590,12 @@ export class Rebuilder {
       };
     }
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'draft')
+        return {
+          state: 'error',
+          message: 'These faces could not be tilted.',
+          hint: 'Pick flat or round side faces, or try a smaller angle.',
+        };
       if (f.type === 'shell' && body) {
         const m = await this.geometry
           .request({ op: 'measure', shape: body.shape })

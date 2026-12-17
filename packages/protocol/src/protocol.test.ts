@@ -210,6 +210,16 @@ describe('validateRequest', () => {
     expect(validateRequest({ ...ok, profile: {} })).toMatch(/sweep.profile/);
   });
 
+  it('checks draft requests', () => {
+    const ok = { op: 'draft', shape: 's1', faces: ['f'], angle: 3, plane: 'XY' };
+    expect(validateRequest(ok)).toBeNull();
+    expect(validateRequest({ ...ok, angle: -5, offset: 10, name: 'd1' })).toBeNull();
+    expect(validateRequest({ ...ok, faces: [] })).toMatch(/at least one face/);
+    expect(validateRequest({ ...ok, angle: 0 })).toMatch(/non-zero/);
+    expect(validateRequest({ ...ok, angle: 90 })).toMatch(/under 90/);
+    expect(validateRequest({ ...ok, plane: 'Q' })).toMatch(/draft.plane/);
+  });
+
   it('checks shell requests', () => {
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: ['f'] })).toBeNull();
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: [] })).toMatch(
