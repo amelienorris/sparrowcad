@@ -34,6 +34,7 @@ const PATHS = {
   rect: 'M4 6h16v12H4z',
   circle: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 12h.01',
   arc: 'M5 18a9 9 0 0 1 14-10M12 18h.01',
+  slot: 'M8 8h8a4 4 0 0 1 0 8H8a4 4 0 0 1 0-8zM8 12h.01M16 12h.01',
   // Welcome: experience levels without a tool of their own.
   start: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   expert: 'M4 7h16M4 12h10M4 17h6M17 14l3 3-3 3',

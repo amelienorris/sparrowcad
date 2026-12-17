@@ -8,6 +8,7 @@ import {
   addConstraint,
   addPoint,
   addRectangle,
+  addSlot,
   createDocument,
   emptySketch,
   findFeature,
@@ -52,7 +53,9 @@ export type SketchShape =
   | { kind: 'rectangle'; width: number; height: number; center?: [number, number] }
   | { kind: 'circle'; radius: number; center?: [number, number] }
   /** A lone point: where a hole goes. */
-  | { kind: 'point'; center: [number, number] };
+  | { kind: 'point'; center: [number, number] }
+  /** Straight sides with round ends; length is between the end centres. */
+  | { kind: 'slot'; length: number; width: number; center?: [number, number]; angle?: number };
 
 export type FeatureSpec =
   | {
@@ -517,6 +520,16 @@ function buildSketch(shapes: SketchShape[]): Sketch {
       const r = addRectangle(s, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
       s = addConstraint(r.sketch, { kind: 'length', line: r.ids[4]!, value: w }).sketch;
       s = addConstraint(s, { kind: 'length', line: r.ids[5]!, value: h }).sketch;
+    } else if (shape.kind === 'slot') {
+      if (!(shape.length > 0 && shape.width > 0))
+        throw new CommandError('Slots need a length and width above 0 mm.');
+      const t = ((shape.angle ?? 0) * Math.PI) / 180;
+      const dx = (Math.cos(t) * shape.length) / 2;
+      const dy = (Math.sin(t) * shape.length) / 2;
+      const r = addSlot(s, cx - dx, cy - dy, cx + dx, cy + dy, shape.width / 2);
+      const [c0, c1, , , , , , , e0] = r.ids as [string, string, ...string[]];
+      s = addConstraint(r.sketch, { kind: 'distance', a: c0, b: c1, value: shape.length }).sketch;
+      s = addConstraint(s, { kind: 'radius', curve: e0!, value: shape.width / 2 }).sketch;
     } else {
       if (!(shape.radius > 0)) throw new CommandError('Circles need a radius above 0 mm.');
       const p = addPoint(s, cx, cy);

@@ -98,6 +98,21 @@ describe('AgentSession', () => {
     expect(doc.part.features.map((f) => f.name)).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2']);
   });
 
+  it('draws a slot that extrudes to the right volume', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      shapes: [{ kind: 'slot', length: 20, width: 10, angle: 30 }],
+    });
+    await s.addFeature({ type: 'extrude', sketch: 'Sketch 1', depth: 2 });
+    const { after } = await s.previewChanges();
+    // 20 x 10 middle plus a 10 mm round: (200 + 25 pi) x 2.
+    expect(after.body!.volume).toBeCloseTo((200 + 25 * Math.PI) * 2, 1);
+    await expect(
+      s.addFeature({ type: 'sketch', shapes: [{ kind: 'slot', length: 0, width: 3 }] }),
+    ).rejects.toThrow('Slots need a length and width above 0 mm.');
+  });
+
   it('rejects bad input and leaves the queue as it was', async () => {
     const s = await open();
     await box(s);

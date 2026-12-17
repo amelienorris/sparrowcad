@@ -7,6 +7,7 @@ import {
   addLine,
   addPoint,
   addRectangle,
+  addSlot,
   constraintRefs,
   geometryOf,
   isDimension,
@@ -35,7 +36,7 @@ import {
   type View,
 } from './sketchMath';
 
-export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc';
+export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot';
 
 interface Props {
   feature: SketchFeature;
@@ -59,6 +60,7 @@ const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
   { id: 'rect', label: 'Rectangle', key: 'R' },
   { id: 'circle', label: 'Circle', key: 'C' },
   { id: 'arc', label: 'Arc', key: 'A' },
+  { id: 'slot', label: 'Slot', key: 'O' },
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
@@ -226,6 +228,25 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         [next, a] = ensure(next, start);
         [next, b] = ensure(next, endPick);
         commit(addArc(next, c, a, b).sketch, 'Draw arc');
+        setPending([]);
+        return;
+      }
+      case 'slot': {
+        if (pending.length < 2) {
+          if (pending.length === 1 && Math.hypot(p.x - pending[0]!.x, p.y - pending[0]!.y) < 1e-6)
+            return;
+          return setPending([...pending, p]);
+        }
+        const [c0, c1] = pending as [Pick, Pick];
+        const r = slotRadius(c0, c1, p);
+        if (r < 1e-6) return;
+        const slot = addSlot(s, c0.x, c0.y, c1.x, c1.y, r);
+        let next = slot.sketch;
+        if (c0.point)
+          next = addConstraint(next, { kind: 'coincident', a: slot.ids[0]!, b: c0.point }).sketch;
+        if (c1.point)
+          next = addConstraint(next, { kind: 'coincident', a: slot.ids[1]!, b: c1.point }).sketch;
+        commit(next, 'Draw slot');
         setPending([]);
         return;
       }
@@ -626,7 +647,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         {TOOLS.map((t) => (
           <button
             key={t.id}
-            className="btn ghost tool"
+            className={t.id === 'slot' ? 'btn ghost tool minor' : 'btn ghost tool'}
             data-ui-id={`sketch.tool.${t.id}`}
             aria-pressed={tool === t.id}
             aria-label={t.label}
@@ -1035,6 +1056,32 @@ function SizeLabel({
 }
 
 /** Rubber-band preview of what the next click will draw. */
+/** Half the slot's width: how far the third click is from the line through the centres. */
+function slotRadius(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  p: { x: number; y: number },
+) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 1e-9) return 0;
+  return Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / len;
+}
+
+/** Points around a slot outline, for the preview. */
+function slotOutline(a: { x: number; y: number }, b: { x: number; y: number }, r: number) {
+  const t = Math.atan2(b.y - a.y, b.x - a.x);
+  const out: [number, number][] = [];
+  for (let i = 0; i <= 16; i++) {
+    const u = t - Math.PI / 2 + (Math.PI * i) / 16;
+    out.push([b.x + r * Math.cos(u), b.y + r * Math.sin(u)]);
+  }
+  for (let i = 0; i <= 16; i++) {
+    const u = t + Math.PI / 2 + (Math.PI * i) / 16;
+    out.push([a.x + r * Math.cos(u), a.y + r * Math.sin(u)]);
+  }
+  return out;
+}
+
 function Preview({
   v,
   s,
@@ -1097,6 +1144,30 @@ function Preview({
             y={(ay + cy) / 2 - 12}
             text={`R${fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}`}
           />
+        </>
+      );
+    }
+    case 'slot': {
+      if (pending.length === 1)
+        return (
+          <>
+            <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />
+            <SizeLabel
+              x={(ax + cx) / 2}
+              y={(ay + cy) / 2 - 12}
+              text={fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}
+            />
+          </>
+        );
+      const b = pending[1]!;
+      const r = slotRadius(a, b, cursor);
+      const [bx, by] = toScreen(v, b.x, b.y);
+      const pts = slotOutline(a, b, r).map(([x, y]) => toScreen(v, x, y).join(','));
+      return (
+        <>
+          <polygon points={pts.join(' ')} {...style} />
+          <line x1={ax} y1={ay} x2={bx} y2={by} {...style} strokeDasharray="2 3" />
+          <SizeLabel x={cx + 10} y={cy - 10} text={`W${fmt(2 * r)}`} anchor="start" />
         </>
       );
     }
