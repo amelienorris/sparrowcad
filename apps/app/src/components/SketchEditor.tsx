@@ -84,6 +84,8 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
   );
   const [drag, setDrag] = useState<{ point: SketchId; draft: Sketch; moved: boolean } | null>(null);
   const [editing, setEditing] = useState<SketchId | null>(null);
+  // A size typed while drawing: the first key opens the field.
+  const [typed, setTyped] = useState<string | null>(null);
   const pan = useRef<{ sx: number; sy: number; cx: number; cy: number } | null>(null);
 
   const committed = feature.sketch;
@@ -462,6 +464,66 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
     setSelection(new Set());
   };
 
+  /** Finishes the shape being drawn at typed sizes, and locks those sizes. */
+  const placeTyped = (nums: number[]) => {
+    const first = pending[0];
+    if (!first) return;
+    const s = committed;
+    const dx = cursor ? cursor.x - first.x : 0;
+    const dy = cursor ? cursor.y - first.y : 0;
+    if (tool === 'rect') {
+      const w = nums[0]!;
+      const h = nums[1] ?? w;
+      const r = addRectangle(
+        s,
+        first.x,
+        first.y,
+        first.x + (dx < 0 ? -w : w),
+        first.y + (dy < 0 ? -h : h),
+      );
+      let next = r.sketch;
+      if (first.point)
+        next = addConstraint(next, { kind: 'coincident', a: r.ids[0]!, b: first.point }).sketch;
+      next = addConstraint(next, { kind: 'length', line: r.ids[4]!, value: w }).sketch;
+      next = addConstraint(next, { kind: 'length', line: r.ids[5]!, value: h }).sketch;
+      if (commit(next, 'Draw rectangle')) setPending([]);
+    } else if (tool === 'circle') {
+      const [base, c] = ensure(s, first);
+      const k = addCircle(base, c, nums[0]!);
+      const next = addConstraint(k.sketch, { kind: 'radius', curve: k.ids[0]!, value: nums[0]! });
+      if (commit(next.sketch, 'Draw circle')) setPending([]);
+    } else if (tool === 'line') {
+      const len = nums[0]!;
+      // Points the way the cursor does; nearly level or plumb snaps exactly.
+      let ang = dx || dy ? Math.atan2(dy, dx) : 0;
+      const tol = (4 * Math.PI) / 180;
+      const axis = [0, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.PI].find(
+        (a) => Math.abs(ang - a) < tol,
+      );
+      if (axis !== undefined) ang = axis;
+      const end: Pick = {
+        point: null,
+        x: first.x + len * Math.cos(ang),
+        y: first.y + len * Math.sin(ang),
+      };
+      let [next, a] = ensure(s, first);
+      let b: SketchId;
+      [next, b] = ensure(next, end);
+      const line = addLine(next, a, b);
+      next = line.sketch;
+      if (axis !== undefined)
+        next = addConstraint(next, {
+          kind: Math.abs(Math.cos(ang)) > 0.5 ? 'horizontal' : 'vertical',
+          line: line.ids[0]!,
+        }).sketch;
+      next = addConstraint(next, { kind: 'length', line: line.ids[0]!, value: len }).sketch;
+      if (commit(next, 'Draw line')) setPending([{ point: b, x: end.x, y: end.y }]);
+    }
+  };
+  const canType = pending.length === 1 && (tool === 'line' || tool === 'rect' || tool === 'circle');
+  const canTypeRef = useRef(canType);
+  canTypeRef.current = canType;
+
   // Keyboard shortcuts while sketching.
   const keys = useRef({ actions, remove, onDone });
   keys.current = { actions, remove, onDone };
@@ -477,6 +539,11 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return keys.current.remove();
+      if (canTypeRef.current && /^[0-9.]$/.test(e.key)) {
+        e.preventDefault();
+        setTyped(e.key);
+        return;
+      }
       // Enter finishes the sketch, unless a shape is half drawn.
       if (
         e.key === 'Enter' &&
@@ -772,6 +839,17 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
               );
             })()}
         </svg>
+        {typed !== null && canType && cursor && (
+          <TypedSize
+            at={toScreen(v, cursor.x, cursor.y)}
+            initial={typed}
+            hint={tool === 'rect' ? 'W, H' : tool === 'circle' ? 'Radius' : 'Length'}
+            onDone={(nums) => {
+              setTyped(null);
+              if (nums) placeTyped(nums);
+            }}
+          />
+        )}
         {editing && (
           <DimensionInput
             key={editing}
@@ -834,7 +912,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {fmt(cursor.x)}, {fmt(cursor.y)} mm
+            {fmt(cursor.x)}, {fmt(cursor.y)} mm{canType && ' · Type a size'}
           </div>
         )}
       </div>
@@ -1224,6 +1302,75 @@ function Glyphs({
     }
   }
   return <g>{out}</g>;
+}
+
+/** A size typed mid-shape, e.g. "40, 20" for a rectangle. Escape cancels. */
+function TypedSize({
+  at,
+  initial,
+  hint,
+  onDone,
+}: {
+  at: readonly [number, number];
+  initial: string;
+  hint: string;
+  onDone: (nums: number[] | null) => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const [bad, setBad] = useState(false);
+  // Pinned where the field opened, so it does not chase the cursor.
+  const [pos] = useState(at);
+  const parse = () => {
+    const nums = draft
+      .split(/[\s,x×*]+/i)
+      .filter(Boolean)
+      .map(Number);
+    return nums.length && nums.length <= 2 && nums.every((n) => Number.isFinite(n) && n > 0)
+      ? nums
+      : null;
+  };
+  return (
+    <input
+      autoFocus
+      aria-label={hint}
+      aria-invalid={bad}
+      placeholder={hint}
+      data-ui-id="sketch.typed"
+      inputMode="decimal"
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setBad(false);
+      }}
+      onFocus={(e) => {
+        const el = e.currentTarget;
+        el.setSelectionRange(el.value.length, el.value.length);
+      }}
+      onBlur={() => onDone(null)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') onDone(null);
+        if (e.key !== 'Enter') return;
+        const nums = parse();
+        if (nums) onDone(nums);
+        else setBad(true);
+      }}
+      style={{
+        position: 'absolute',
+        left: pos[0] + 14,
+        top: pos[1] + 14,
+        width: 96,
+        height: 30,
+        padding: '0 8px',
+        border: `2px solid ${bad ? 'var(--red)' : 'var(--brand-strong)'}`,
+        borderRadius: 8,
+        background: 'var(--surface)',
+        fontWeight: 600,
+        fontSize: 13,
+      }}
+    />
+  );
 }
 
 function DimensionInput({
