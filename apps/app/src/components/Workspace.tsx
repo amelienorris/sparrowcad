@@ -699,6 +699,7 @@ export function Workspace({
               )
             }
             cover={propsDrawer}
+            keys={!editingSketch && !picking}
             onEmptyClick={() => {
               if (picking) return;
               setSelected(null);
@@ -768,7 +769,7 @@ export function Workspace({
               className="btn icon"
               data-ui-id="viewport.fit"
               aria-label="Zoom to fit"
-              title="Zoom to fit"
+              title="Zoom to fit (F)"
               onClick={() => setFitKey((k) => k + 1)}
             >
               <Icon name="fit" />
