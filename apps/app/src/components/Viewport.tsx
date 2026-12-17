@@ -24,6 +24,8 @@ interface Props {
   stale?: boolean;
   /** A click (not a drag) on empty space, outside the part. */
   onEmptyClick?: () => void;
+  /** View keys: F fit, 1 front, 2 top, 3 right, 0 iso, arrows orbit, +/- zoom. */
+  keys?: boolean;
   /** A panel that can slide over the right of the view; the context bar stays clear of it. */
   cover?: RefObject<HTMLElement | null>;
   /** When set, edges or faces can be clicked to pick them by generated name. */
@@ -84,6 +86,7 @@ export function Viewport({
   contextBar,
   onEmptyClick,
   cover,
+  keys = true,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -383,6 +386,63 @@ export function Viewport({
   }, []);
 
   useEffect(() => {
+    if (!keys) return;
+    const onKey = (e: KeyboardEvent) => {
+      const v = s.current;
+      const t = e.target as HTMLElement | null;
+      if (!v || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (t?.closest('input, select, textarea, [contenteditable="true"]')) return;
+      // Arrows belong to whatever has focus (tree rows, sliders), unless that is the view itself.
+      const free = !t || t === document.body || t === host.current;
+      const target = () => (v.model.children.length ? v.model : v.sketches);
+      const step = e.shiftKey ? 45 : 15;
+      let done = true;
+      switch (e.key) {
+        case 'f':
+        case 'F':
+          fit(v, target(), { keepView: true, animate: true });
+          break;
+        case '0':
+          fit(v, target(), { dir: ISO, animate: true });
+          break;
+        case '1':
+          fit(v, target(), { dir: new THREE.Vector3(0, -1, 0), animate: true });
+          break;
+        case '2':
+          fit(v, target(), { dir: new THREE.Vector3(0, -1e-3, 1), animate: true });
+          break;
+        case '3':
+          fit(v, target(), { dir: new THREE.Vector3(1, 0, 0), animate: true });
+          break;
+        case '+':
+        case '=':
+          zoom(v, 0.8);
+          break;
+        case '-':
+        case '_':
+          zoom(v, 1.25);
+          break;
+        case 'ArrowLeft':
+        case 'ArrowRight':
+        case 'ArrowUp':
+        case 'ArrowDown':
+          if (!free) return;
+          orbit(
+            v,
+            e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
+            e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0,
+          );
+          break;
+        default:
+          done = false;
+      }
+      if (done) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keys]);
+
+  useEffect(() => {
     const v = s.current;
     if (!v || fitKey === 0) return;
     fit(v, v.model.children.length ? v.model : v.sketches, { keepView: true, animate: true });
@@ -417,6 +477,10 @@ export function Viewport({
     <div
       ref={host}
       data-ui-id="viewport"
+      tabIndex={0}
+      role="application"
+      aria-label="3D view"
+      aria-keyshortcuts="F 0 1 2 3 ArrowLeft ArrowRight ArrowUp ArrowDown + -"
       className={stale ? 'viewport stale' : 'viewport'}
       style={{ position: 'absolute', inset: 0 }}
     >
@@ -602,15 +666,21 @@ const ISO = new THREE.Vector3(1, -1.3, 0.9).normalize();
  * Frames an object. The first fit uses the default iso view; later fits keep
  * the direction the person is looking from and ease the camera there.
  */
-function fit(v: Scene, obj: THREE.Object3D, opts: { keepView?: boolean; animate?: boolean } = {}) {
+function fit(
+  v: Scene,
+  obj: THREE.Object3D,
+  opts: { keepView?: boolean; animate?: boolean; dir?: THREE.Vector3 } = {},
+) {
   const box = new THREE.Box3().setFromObject(obj);
   if (box.isEmpty()) return;
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 5);
   const dist = (radius / Math.sin(THREE.MathUtils.degToRad(v.camera.fov / 2))) * 1.5;
-  const dir = opts.keepView
-    ? v.camera.position.clone().sub(v.controls.target).normalize()
-    : ISO.clone();
+  const dir = opts.dir
+    ? opts.dir.clone().normalize()
+    : opts.keepView
+      ? v.camera.position.clone().sub(v.controls.target).normalize()
+      : ISO.clone();
   if (!Number.isFinite(dir.x) || dir.lengthSq() === 0) dir.copy(ISO);
   const toPos = center.clone().addScaledVector(dir, dist);
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -628,6 +698,46 @@ function fit(v: Scene, obj: THREE.Object3D, opts: { keepView?: boolean; animate?
   v.camera.position.copy(toPos);
   v.controls.target.copy(center);
   v.controls.update();
+}
+
+/** Eases the camera to a new position around the same target. */
+function moveTo(v: Scene, toPos: THREE.Vector3) {
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) {
+    v.move = null;
+    v.camera.position.copy(toPos);
+    v.controls.update();
+    return;
+  }
+  // Callers aim from where a running move is headed, so repeated presses add up.
+  const target = v.move ? v.move.toTarget : v.controls.target;
+  v.move = {
+    t0: performance.now(),
+    fromPos: v.camera.position.clone(),
+    fromTarget: v.controls.target.clone(),
+    toPos: toPos.clone(),
+    toTarget: target.clone(),
+  };
+}
+
+/** Orbits by degrees: yaw around the up axis, pitch over the top. */
+function orbit(v: Scene, yaw: number, pitch: number) {
+  const target = v.move ? v.move.toTarget : v.controls.target;
+  const from = v.move ? v.move.toPos : v.camera.position;
+  const offset = from.clone().sub(target);
+  // Spherical is y-up; the scene is z-up, so work in (x, z, y) and map back.
+  const s2 = new THREE.Spherical().setFromCartesianCoords(offset.x, offset.z, -offset.y);
+  s2.theta += THREE.MathUtils.degToRad(yaw);
+  s2.phi = THREE.MathUtils.clamp(s2.phi - THREE.MathUtils.degToRad(pitch), 0.01, Math.PI - 0.01);
+  const c = new THREE.Vector3().setFromSpherical(s2);
+  moveTo(v, target.clone().add(new THREE.Vector3(c.x, -c.z, c.y)));
+}
+
+/** Moves the camera toward (factor below 1) or away from the target. */
+function zoom(v: Scene, factor: number) {
+  const target = v.move ? v.move.toTarget : v.controls.target;
+  const from = v.move ? v.move.toPos : v.camera.position;
+  moveTo(v, target.clone().add(from.clone().sub(target).multiplyScalar(factor)));
 }
 
 function step(v: Scene, now: number) {
