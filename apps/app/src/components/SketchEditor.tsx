@@ -1540,6 +1540,34 @@ function anchor(v: View, s: Sketch, id: SketchId, offset: number): [number, numb
   return [x + Math.cos(m) * offset, y - Math.sin(m) * offset];
 }
 
+/** Screen direction along a curve at its label anchor, for spreading labels. */
+function along(v: View, s: Sketch, id: SketchId): [number, number] {
+  const g = geometryOf(s, id);
+  if (g?.kind === 'line') {
+    const [ax, ay] = scr(v, s, g.a);
+    const [bx, by] = scr(v, s, g.b);
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    return [(bx - ax) / len, (by - ay) / len];
+  }
+  if (g?.kind === 'circle') return [Math.SQRT1_2, Math.SQRT1_2];
+  if (g?.kind === 'arc') {
+    const { a0, a1 } = arcAngles(s, g);
+    const m = (a0 + a1) / 2;
+    return [Math.sin(m), Math.cos(m)];
+  }
+  return [1, 0];
+}
+
+/** The point two curves meet at, if they share an end. */
+function joint(s: Sketch, a: SketchId, b: SketchId): SketchId | null {
+  const ends = (id: SketchId) => {
+    const g = geometryOf(s, id);
+    return g?.kind === 'line' ? [g.a, g.b] : g?.kind === 'arc' ? [g.start, g.end] : [];
+  };
+  const eb = ends(b);
+  return ends(a).find((p) => eb.includes(p)) ?? null;
+}
+
 /** Screen centre of all sketch points, for putting labels outside shapes. */
 function centroid(v: View, s: Sketch): [number, number] {
   const pts = s.geometry.filter((g) => g.kind === 'point');
@@ -1569,8 +1597,24 @@ function Glyphs({
   onPick: (id: SketchId, add: boolean) => void;
   onEdit: (id: SketchId) => void;
 }) {
-  const stack = new Map<SketchId, number>();
   const out: React.ReactElement[] = [];
+  // Glyphs step along their curve until they clear the ones already placed.
+  const placed: [number, number][] = [];
+  const place = (ref: SketchId): [number, number] | null => {
+    const base = anchor(v, s, ref, 12);
+    if (!base) return null;
+    const [tx, ty] = along(v, s, ref);
+    for (let k = 0; k < 12; k++) {
+      const step = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 18;
+      const pos: [number, number] = [base[0] + tx * step, base[1] + ty * step];
+      if (placed.every(([x, y]) => Math.abs(x - pos[0]) > 17 || Math.abs(y - pos[1]) > 17)) {
+        placed.push(pos);
+        return pos;
+      }
+    }
+    placed.push(base);
+    return base;
+  };
   for (const c of constraints) {
     const color = selection.has(c.id)
       ? 'var(--brand-strong)'
@@ -1640,10 +1684,10 @@ function Glyphs({
     }
     const glyph = GLYPH[c.kind];
     if (!glyph || c.kind === 'coincident') continue;
-    for (const ref of constraintRefs(c)) {
-      const n = stack.get(ref) ?? 0;
-      stack.set(ref, n + 1);
-      const pos = anchor(v, s, ref, 12 + n * 16);
+    // A tangent shows once, where the two curves meet.
+    const at = c.kind === 'tangent' ? joint(s, c.a, c.b) : null;
+    for (const ref of at ? [at] : constraintRefs(c)) {
+      const pos = place(ref);
       if (!pos) continue;
       out.push(
         <g key={`${c.id}-${ref}`} {...handlers}>
