@@ -96,6 +96,8 @@ export function Workspace({
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
   const unsaved = savedDoc !== doc;
+  // Only a part that has been saved or opened has a file to be in step with.
+  const [onDisk, setOnDisk] = useState(false);
   useEffect(() => {
     if (!unsaved) return;
     // The browser shows its own "Leave site?" prompt; the text can't be customized.
@@ -422,11 +424,15 @@ export function Workspace({
   const fileHandle = useRef<FileHandle | null>(null);
   const save = async (as = false) => {
     try {
+      const copy = as && onDisk;
       const r = await saveDocument(doc, bus.history, as ? null : fileHandle.current);
       if (!r) return;
+      setNotice(copy ? `Saved a copy as ${r.name}` : `Saved ${r.name}`);
+      // A copy leaves later saves going to the part's own file.
+      if (copy) return;
       fileHandle.current = r.handle;
-      setNotice(`Saved ${r.name}`);
       setSavedDoc(doc);
+      setOnDisk(true);
     } catch (e) {
       setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -438,6 +444,7 @@ export function Workspace({
       open(file.doc);
       fileHandle.current = file.handle;
       setSavedDoc(file.doc);
+      setOnDisk(true);
       setSelected(null);
       setFitKey((k) => k + 1);
     } catch (e) {
@@ -484,7 +491,12 @@ export function Workspace({
         bus.redo();
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void keys.current.save(e.shiftKey);
+        const as = e.shiftKey;
+        // A name still being typed is part of what gets saved.
+        if (e.target instanceof HTMLInputElement && e.target.dataset.uiId === 'header.docname') {
+          e.target.blur();
+          setTimeout(() => void keys.current.save(as));
+        } else void keys.current.save(as);
       } else if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void keys.current.openFile();
@@ -813,7 +825,7 @@ export function Workspace({
         <DocName
           name={doc.name}
           onRename={(name) => run({ type: 'document.rename', name })}
-          saved={!unsaved}
+          saved={onDisk && !unsaved}
         />
         <div style={{ display: 'flex', gap: 2, marginLeft: 'var(--space-2)' }}>
           <button
@@ -860,7 +872,7 @@ export function Workspace({
             className="btn ghost"
             data-ui-id="header.save"
             onClick={(e) => void save(e.shiftKey)}
-            title="Save (Ctrl+S)"
+            title="Save (Ctrl+S) · Save a copy (Ctrl+Shift+S)"
             aria-label="Save"
           >
             <Icon name="save" /> <span className="hdr-label">Save</span>
