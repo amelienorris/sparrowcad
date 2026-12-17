@@ -232,6 +232,23 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
   );
 
   server.registerTool(
+    'move_feature',
+    {
+      title: 'Move feature',
+      description:
+        'Stages moving a feature in the tree: directly above or below another feature, or to the top or bottom. A feature must stay below the sketch it uses, the features it repeats, and the features its picked edges or faces came from.',
+      inputSchema: {
+        feature: z.string().describe('Feature name or id'),
+        above: z.string().optional().describe('Put it directly above this feature'),
+        below: z.string().optional().describe('Put it directly below this feature'),
+        to: z.enum(['top', 'bottom']).optional(),
+      },
+    },
+    ({ feature, above, below, to }) =>
+      run(() => session.moveFeature(feature, { above, below, to })),
+  );
+
+  server.registerTool(
     'preview_changes',
     {
       title: 'Preview changes',

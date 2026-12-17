@@ -637,6 +637,7 @@ export function Workspace({
             onRollback={(position) => run({ type: 'part.rollback', position })}
             onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
             onDelete={(id) => run({ type: 'feature.remove', id })}
+            onMove={(id, to) => run({ type: 'feature.move', id, to })}
             onRename={(id, name) => run({ type: 'feature.rename', id, name })}
             onEdit={(id) => {
               setSelected(id);

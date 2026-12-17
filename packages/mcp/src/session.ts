@@ -217,6 +217,38 @@ export class AgentSession {
     return { feature: f.name, pending: this.summaries() };
   }
 
+  /** Moves a feature directly above or below another one, or to the top or bottom of the tree. */
+  async moveFeature(
+    ref: string,
+    where: { above?: string; below?: string; to?: 'top' | 'bottom' },
+  ): Promise<{ feature: string; order: string[]; pending: string[] }> {
+    await this.reloadIfChanged();
+    const doc = this.staged();
+    const f = resolveFeature(doc, ref);
+    const given = [where.above, where.below, where.to].filter((x) => x !== undefined);
+    if (given.length !== 1) throw new CommandError('Give one of above, below or to.');
+    const list = doc.part.features;
+    let to: number;
+    let place: string;
+    if (where.to) {
+      to = where.to === 'top' ? 0 : list.length;
+      place = `to the ${where.to}`;
+    } else {
+      const other = resolveFeature(doc, (where.above ?? where.below)!);
+      if (other.id === f.id) throw new CommandError('Pick a different feature to move next to.');
+      const at = list.findIndex((x) => x.id === other.id);
+      to = where.above !== undefined ? at : at + 1;
+      place = `${where.above !== undefined ? 'above' : 'below'} ${other.name}`;
+    }
+    const cmd: Command = { type: 'feature.move', id: f.id, to };
+    this.stage(`Move ${f.name} ${place}`, [cmd]);
+    return {
+      feature: f.name,
+      order: this.staged().part.features.map((x) => x.name),
+      pending: this.summaries(),
+    };
+  }
+
   /** Rebuilds the staged document. The file and the undo history do not change. */
   async previewChanges(): Promise<{
     pending: string[];

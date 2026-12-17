@@ -134,6 +134,42 @@ describe('command bus', () => {
     ]);
   });
 
+  it('moves features across the rollback bar on the side they are dropped', () => {
+    const { bus } = startPart();
+    const s2 = circleSketch(bus, 0, 0, 3);
+    bus.execute({ type: 'feature.add', feature: s2 });
+    bus.execute({ type: 'part.rollback', position: 2 });
+    const ids = () => bus.doc.part.features.map((f) => f.id);
+    const before = ids();
+    // A rolled-back feature dropped at the top becomes active.
+    bus.execute({ type: 'feature.move', id: s2.id, to: 0 });
+    expect(bus.doc.part.rollback).toBeNull();
+    expect(bus.doc.part.features[0]!.id).toBe(s2.id);
+    bus.undo();
+    expect(ids()).toEqual(before);
+    expect(bus.doc.part.rollback).toBe(2);
+    // Dropped just above the bar, a rolled-back feature joins the active ones.
+    bus.execute({ type: 'feature.move', id: s2.id, to: 2 });
+    expect(bus.doc.part.rollback).toBeNull();
+    expect(ids()).toEqual(before);
+    bus.undo();
+    expect(bus.doc.part.rollback).toBe(2);
+    expect(ids()).toEqual(before);
+    // With a fourth feature the bar stays mid-tree and shifts by one each way.
+    const s3 = circleSketch(bus, 5, 0, 2);
+    bus.execute({ type: 'feature.add', feature: s3, index: 3 });
+    expect(bus.doc.part.rollback).toBe(2);
+    bus.execute({ type: 'feature.move', id: s2.id, to: 0 });
+    expect(bus.doc.part.rollback).toBe(3);
+    bus.execute({ type: 'feature.move', id: s2.id, to: 4 });
+    expect(bus.doc.part.rollback).toBe(2);
+    expect(ids().at(-1)).toBe(s2.id);
+    bus.undo();
+    bus.undo();
+    expect(bus.doc.part.rollback).toBe(2);
+    expect(ids().slice(0, 3)).toEqual(before);
+  });
+
   it('keeps the rollback bar in place when features are added or removed above it', () => {
     const { bus, ex } = startPart();
     bus.execute({ type: 'part.rollback', position: 1 });
@@ -224,6 +260,55 @@ describe('rebuild', () => {
   let geometry: GeometryClient;
   beforeAll(async () => {
     ({ client: geometry } = await createNodeGeometryClient());
+  });
+
+  it('reorders features, keeps them below what they build on, and undoes', async () => {
+    const { bus, sketch, ex } = startPart();
+    const s2 = circleSketch(bus, 0, 0, 3);
+    bus.execute({ type: 'feature.add', feature: s2 });
+    const c = cut(bus.doc, s2, 4);
+    bus.execute({ type: 'feature.add', feature: c });
+    const names = () => bus.doc.part.features.map((f) => f.name);
+    // Sketch 2 can go to the top: nothing above needs it.
+    bus.execute({ type: 'feature.move', id: s2.id, to: 0 });
+    expect(names()).toEqual(['Sketch 2', 'Sketch 1', 'Extrude 1', 'Cut 1']);
+    bus.undo();
+    expect(names()).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2', 'Cut 1']);
+    bus.redo();
+    bus.undo();
+    // A sketch cannot drop below the extrude that uses it.
+    expect(() => bus.execute({ type: 'feature.move', id: sketch.id, to: 3 })).toThrow(
+      'Extrude 1 builds on Sketch 1, so it has to stay below it.',
+    );
+    expect(() => bus.execute({ type: 'feature.move', id: c.id, to: 2 })).toThrow(
+      /Cut 1 builds on Sketch 2/,
+    );
+    // Sketch 2 can go down past nothing but its own cut; moving it one step up is fine.
+    bus.execute({ type: 'feature.move', id: s2.id, to: 1 });
+    expect(names()).toEqual(['Sketch 1', 'Sketch 2', 'Extrude 1', 'Cut 1']);
+    expect(bus.history.at(-1)?.label).toBe('Reorder feature');
+    // Same body either way.
+    const rb = new Rebuilder(geometry);
+    const moved = await rb.rebuild(bus.doc);
+    bus.undo();
+    const back = await rb.rebuild(bus.doc);
+    expect(moved.body!.measure.volume).toBeCloseTo(back.body!.measure.volume, 6);
+    expect(names()).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2', 'Cut 1']);
+    expect(() => bus.execute({ type: 'feature.move', id: ex.id, to: 9 })).toThrow(/outside/);
+  });
+
+  it('keeps picked edges below the feature that made them', async () => {
+    const { bus, ex } = startPart();
+    const plain = await new Rebuilder(geometry).rebuild(bus.doc);
+    const edge = plain.body!.mesh.edgeNames.find((n) => /\/end:.*\|.*\/side:/.test(n))!;
+    const f = { ...fillet(bus.doc, 1), edges: { kind: 'names' as const, names: [edge] } };
+    bus.execute({ type: 'feature.add', feature: f });
+    expect(() => bus.execute({ type: 'feature.move', id: f.id, to: 1 })).toThrow(
+      'Fillet 1 builds on Extrude 1, so it has to stay below it.',
+    );
+    expect(() => bus.execute({ type: 'feature.move', id: ex.id, to: 3 })).toThrow(
+      /Fillet 1 builds on Extrude 1/,
+    );
   });
 
   it('builds sketch → extrude → fillet', async () => {

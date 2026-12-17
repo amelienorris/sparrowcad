@@ -52,8 +52,9 @@ node packages/mcp/dist/sparrowcad-mcp.mjs path/to/part.spcad
 To add it to Claude Code: `claude mcp add sparrowcad -- node $PWD/packages/mcp/dist/sparrowcad-mcp.mjs $PWD/part.spcad`.
 For Claude Desktop or another client, use the same `node … file.spcad` command.
 
-Tools: `get_tree`, `add_feature`, `set_parameter`, `preview_changes`,
-`apply_changes`, `discard_changes`, `undo`, `export`. Edits are staged until
+Tools: `get_tree`, `add_feature`, `set_parameter`, `move_feature`,
+`preview_changes`, `apply_changes`, `discard_changes`, `undo`, `export`. Edits
+are staged until
 `apply_changes`, which saves them as one undo step marked as an assistant edit.
 Reopen the file in the app to see them.
 

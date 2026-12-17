@@ -164,6 +164,8 @@ function describe(list: Command[]): string {
       return `Rename to ${first.name}`;
     case 'feature.suppress':
       return first.suppressed ? 'Suppress feature' : 'Unsuppress feature';
+    case 'feature.move':
+      return 'Reorder feature';
     case 'part.rollback':
       return 'Move rollback bar';
     case 'document.rename':

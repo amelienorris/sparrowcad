@@ -38,6 +38,7 @@ describe('MCP server', () => {
         'discard_changes',
         'export',
         'get_tree',
+        'move_feature',
         'preview_changes',
         'set_parameter',
         'undo',

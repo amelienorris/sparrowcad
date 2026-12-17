@@ -68,6 +68,8 @@ interface Props {
   onRollback: (position: number | null) => void;
   onSuppress: (id: Id, suppressed: boolean) => void;
   onDelete: (id: Id) => void;
+  /** Moves a feature to a gap: 0 is above the first feature. */
+  onMove: (id: Id, to: number) => void;
   /** Double-click: open a sketch for editing. */
   onEdit: (id: Id) => void;
   onRename: (id: Id, name: string) => void;
@@ -81,6 +83,7 @@ export function FeatureTree({
   onRollback,
   onSuppress,
   onDelete,
+  onMove,
   onEdit,
   onRename,
 }: Props) {
@@ -93,20 +96,29 @@ export function FeatureTree({
         ?.focus(),
     );
   const bar = part.rollback ?? part.features.length;
-  const [dragging, setDragging] = useState(false);
+  // What is being dragged: the rollback bar, or a feature by id.
+  const [dragging, setDragging] = useState<'rollback' | Id | null>(null);
   const [over, setOver] = useState<number | null>(null);
 
   const drop = (pos: number) => {
+    const what = dragging;
     setOver(null);
-    setDragging(false);
-    onRollback(pos >= part.features.length ? null : pos);
+    setDragging(null);
+    if (what === 'rollback') onRollback(pos >= part.features.length ? null : pos);
+    else if (what) onMove(what, pos);
+  };
+  // Dropping a feature right above or below itself changes nothing.
+  const pointless = (pos: number) => {
+    if (!dragging || dragging === 'rollback') return false;
+    const i = part.features.findIndex((f) => f.id === dragging);
+    return (pos === i || pos === i + 1) && !(pos === bar && i >= bar);
   };
 
   const gap = (pos: number) => (
     <div
       key={`gap-${pos}`}
       onDragOver={(e) => {
-        if (!dragging) return;
+        if (!dragging || pointless(pos)) return;
         e.preventDefault();
         setOver(pos);
       }}
@@ -116,7 +128,7 @@ export function FeatureTree({
         drop(pos);
       }}
       style={{
-        height: dragging ? 10 : 2,
+        height: 3,
         margin: '0 8px',
         borderRadius: 2,
         background: over === pos ? 'var(--brand-strong)' : 'transparent',
@@ -183,13 +195,26 @@ export function FeatureTree({
             <div key={f.id}>
               {i === bar && (
                 <RollbackBar
-                  onDragStart={() => setDragging(true)}
-                  onDragEnd={() => setDragging(false)}
+                  onDragStart={() => setDragging('rollback')}
+                  onDragEnd={() => setDragging(null)}
                   onMove={(d) => onRollback(clamp(bar + d, part.features.length))}
                 />
               )}
               <div
                 className={on ? 'tree-row on' : 'tree-row'}
+                onDragOver={(e) => {
+                  if (!dragging) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const pos = e.clientY < r.top + r.height / 2 ? i : i + 1;
+                  if (pointless(pos)) return setOver(null);
+                  e.preventDefault();
+                  setOver(pos);
+                }}
+                onDrop={(e) => {
+                  if (over === null) return;
+                  e.preventDefault();
+                  drop(over);
+                }}
                 style={{
                   position: 'relative',
                   display: 'flex',
@@ -204,6 +229,14 @@ export function FeatureTree({
                   type="button"
                   data-ui-id={`tree.feature:${f.name}`}
                   aria-pressed={on}
+                  title="Drag to reorder (Alt+↑ ↓)"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', f.name);
+                    setDragging(f.id);
+                  }}
+                  onDragEnd={() => (setDragging(null), setOver(null))}
                   onClick={() => onSelect(f.id)}
                   onDoubleClick={() => onEdit(f.id)}
                   onContextMenu={(e) => {
@@ -224,6 +257,10 @@ export function FeatureTree({
                     } else if (e.key === 'Delete' || e.key === 'Backspace') {
                       e.preventDefault();
                       onDelete(f.id);
+                    } else if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                      e.preventDefault();
+                      const to = e.key === 'ArrowUp' ? i - 1 : i + 2;
+                      if (to >= 0 && to <= part.features.length) onMove(f.id, to);
                     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                       e.preventDefault();
                       const next = part.features[i + (e.key === 'ArrowDown' ? 1 : -1)];
@@ -326,21 +363,26 @@ export function FeatureTree({
         })}
         {bar >= part.features.length && part.features.length > 0 && (
           <RollbackBar
-            onDragStart={() => setDragging(true)}
-            onDragEnd={() => setDragging(false)}
+            onDragStart={() => setDragging('rollback')}
+            onDragEnd={() => setDragging(null)}
             onMove={(d) => onRollback(clamp(bar + d, part.features.length))}
           />
         )}
       </div>
       {menu &&
         (() => {
-          const f = part.features.find((x) => x.id === menu.id);
+          const at = part.features.findIndex((x) => x.id === menu.id);
+          const f = part.features[at];
           if (!f) return null;
           const items: { id: string; label: string; act: () => void; danger?: boolean }[] = [
             ...(f.type === 'sketch'
               ? [{ id: 'edit', label: 'Edit sketch', act: () => onEdit(f.id) }]
               : []),
             { id: 'rename', label: 'Rename', act: () => setRenaming(f.id) },
+            ...(at > 0 ? [{ id: 'up', label: 'Move up', act: () => onMove(f.id, at - 1) }] : []),
+            ...(at < part.features.length - 1
+              ? [{ id: 'down', label: 'Move down', act: () => onMove(f.id, at + 2) }]
+              : []),
             {
               id: 'suppress',
               label: f.suppressed ? 'Unsuppress' : 'Suppress',
@@ -364,7 +406,7 @@ export function FeatureTree({
   );
 }
 
-const KEYS: Record<string, string> = { rename: 'F2', delete: 'Del' };
+const KEYS: Record<string, string> = { rename: 'F2', up: 'Alt+↑', down: 'Alt+↓', delete: 'Del' };
 
 /** Right-click menu for a feature row. Escape or a click elsewhere closes it. */
 function RowMenu({

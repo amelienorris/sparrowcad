@@ -24,6 +24,11 @@ export type Command =
   | { type: 'sketch.set'; id: Id; sketch: Sketch }
   | { type: 'feature.rename'; id: Id; name: string }
   | { type: 'feature.suppress'; id: Id; suppressed: boolean }
+  /**
+   * Moves a feature to a gap in the tree: 0 is above the first feature and
+   * features.length is below the last, counted before the move.
+   */
+  | { type: 'feature.move'; id: Id; to: number; rollback?: number | null }
   | { type: 'part.rollback'; position: number | null }
   | { type: 'document.rename'; name: string };
 
@@ -112,6 +117,35 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       else delete f.suppressed;
       return { doc: next, inverse: { type: 'feature.suppress', id: cmd.id, suppressed: old } };
     }
+    case 'feature.move': {
+      const from = part.features.findIndex((f) => f.id === cmd.id);
+      if (from < 0) throw new CommandError('That feature no longer exists.');
+      const n = part.features.length;
+      if (!Number.isInteger(cmd.to) || cmd.to < 0 || cmd.to > n)
+        throw new CommandError('That position is outside the feature tree.');
+      const [moved] = part.features.splice(from, 1);
+      const at = cmd.to > from ? cmd.to - 1 : cmd.to;
+      part.features.splice(at, 0, moved!);
+      // The rollback bar is a gap too: the feature lands on whichever side it was dropped.
+      // Undo passes the bar's old place, since a gap at the bar fits either side.
+      const bar = part.rollback;
+      if (cmd.rollback !== undefined) {
+        const r = cmd.rollback;
+        if (r !== null && (!Number.isInteger(r) || r < 0 || r > n))
+          throw new CommandError('The rollback bar must sit between features.');
+        part.rollback = r === n ? null : r;
+      } else if (bar !== null) {
+        if (from < bar && cmd.to > bar) part.rollback = bar - 1;
+        else if (from >= bar && cmd.to <= bar) part.rollback = bar + 1;
+        if (part.rollback === n) part.rollback = null;
+      }
+      checkOrder(next);
+      const back = from > at ? from + 1 : from;
+      return {
+        doc: next,
+        inverse: { type: 'feature.move', id: cmd.id, to: back, rollback: bar },
+      };
+    }
     case 'part.rollback': {
       const p = cmd.position;
       if (p !== null && (!Number.isInteger(p) || p < 0 || p > part.features.length))
@@ -153,6 +187,42 @@ function updateParams(f: Feature, params: Record<string, unknown>): Record<strin
     (f as unknown as Record<string, unknown>)[key] = structuredClone(value);
   }
   return old;
+}
+
+/** The features f builds on: its sketch, what it repeats, and the features its picked edges or faces came from. */
+export function featureInputs(doc: SparrowDocument, f: Feature): Id[] {
+  const ids = new Set(doc.part.features.map((x) => x.id));
+  const out = new Set<Id>();
+  if (usesSketch(f)) out.add(f.sketch);
+  if (f.type === 'pattern' || f.type === 'mirror') f.features.forEach((id) => out.add(id));
+  const names =
+    f.type === 'fillet' || f.type === 'chamfer'
+      ? f.edges.kind === 'names'
+        ? f.edges.names
+        : []
+      : f.type === 'shell'
+        ? f.faces
+        : [];
+  // Generated names start with the ids that made them, such as "seed.copy.2/side:3";
+  // an edge joins two face names with "|".
+  for (const name of names)
+    for (const face of name.split('|'))
+      for (const token of face.split('/')[0]!.split('.')) if (ids.has(token)) out.add(token);
+  out.delete(f.id);
+  return [...out];
+}
+
+/** Every feature must come after the features it builds on. */
+function checkOrder(doc: SparrowDocument) {
+  const at = new Map(doc.part.features.map((f, i) => [f.id, i]));
+  for (const [i, f] of doc.part.features.entries())
+    for (const id of featureInputs(doc, f)) {
+      const j = at.get(id);
+      if (j !== undefined && j > i)
+        throw new CommandError(
+          `${f.name} builds on ${doc.part.features[j]!.name}, so it has to stay below it.`,
+        );
+    }
 }
 
 /** The features a pattern or mirror copies: there, before it, and of a kind it can copy. */
