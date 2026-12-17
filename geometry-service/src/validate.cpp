@@ -205,6 +205,13 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "draft.name must be a name without |, # or &";
     return {};
   }
+  if (op == "thread") {
+    if (!isStr(at(r, "shape"))) return "thread.shape must be a shape id";
+    if (!isStr(at(r, "face"))) return "thread.face must be a face name";
+    if (!positive(at(r, "pitch"))) return "thread.pitch must be a positive number";
+    if (!isOptName(r, "name")) return "thread.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "fuse")
     return isShapeList(at(r, "shapes"), 2) ? Err{}
                                            : Err{"fuse.shapes must list at least 2 shape ids"};

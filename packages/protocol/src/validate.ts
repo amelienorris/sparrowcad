@@ -102,6 +102,12 @@ export function validateRequest(req: unknown): string | null {
       if (r.offset !== undefined && !isNum(r.offset)) return 'draft.offset must be a number';
       if (!isOptName(r.name)) return 'draft.name must be a name without |, # or &';
       return null;
+    case 'thread':
+      if (!isStr(r.shape)) return 'thread.shape must be a shape id';
+      if (!isStr(r.face)) return 'thread.face must be a face name';
+      if (!isNum(r.pitch) || r.pitch <= 0) return 'thread.pitch must be a positive number';
+      if (!isOptName(r.name)) return 'thread.name must be a name without |, # or &';
+      return null;
     case 'hole':
       return checkHole(r);
     case 'tessellate':

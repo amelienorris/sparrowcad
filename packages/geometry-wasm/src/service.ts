@@ -6,11 +6,13 @@ import {
   type EvolutionData,
   type OcctKernel,
   type ShapeHandle,
+  type SurfaceData,
 } from 'occt-wasm';
 import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
 import {
   PROTOCOL_VERSION,
   holeOutline,
+  threadProfile,
   planeToWorld,
   type PlaneFrame,
   PLANE_FRAMES,
@@ -41,6 +43,7 @@ const OPS: GeometryOp[] = [
   'chamfer',
   'shell',
   'draft',
+  'thread',
   'hole',
   'tessellate',
   'measure',
@@ -142,6 +145,8 @@ export class OcctGeometryService {
         return { shape: this.shell(req) };
       case 'draft':
         return { shape: this.draft(req) };
+      case 'thread':
+        return { shape: this.thread(req) };
       case 'hole':
         return { shape: this.hole(req) };
       case 'tessellate':
@@ -654,6 +659,61 @@ export class OcctGeometryService {
       return this.keep(ev.result, names);
     } finally {
       for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /** Cuts an ISO metric thread into a cylindrical face, along its whole length. */
+  private thread(req: Extract<GeometryRequest, { op: 'thread' }>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const name = req.name ?? 'thread';
+    const { positions, missing } = resolveEdges(srcNames, [req.face]);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    let groove: ShapeHandle | undefined;
+    try {
+      const face = faces[positions[0]!]!;
+      if (this.k.surfaceType(face) !== 'cylinder')
+        throw new ServiceError('BAD_REQUEST', `${req.face} is not round`);
+      const cyl = this.k.surfaceData(face) as Extract<SurfaceData, { kind: 'cylinder' }>;
+      const uv = this.k.uvBounds(face);
+      const [um, vm] = [(uv.uMin + uv.uMax) / 2, (uv.vMin + uv.vMax) / 2];
+      const n = this.k.surfaceNormal(face, um, vm);
+      const a = cyl.axis;
+      const at = (v: number) => ({
+        x: cyl.location.x + a.x * v,
+        y: cyl.location.y + a.y * v,
+        z: cyl.location.z + a.z * v,
+      });
+      // The normal points out of the material: away from the axis on a shaft.
+      const x = cyl.xDirection;
+      const y = { x: a.y * x.z - a.z * x.y, y: a.z * x.x - a.x * x.z, z: a.x * x.y - a.y * x.x };
+      const radial = {
+        x: Math.cos(um) * x.x + Math.sin(um) * y.x,
+        y: Math.cos(um) * x.y + Math.sin(um) * y.y,
+        z: Math.cos(um) * x.z + Math.sin(um) * y.z,
+      };
+      const inside = n.x * radial.x + n.y * radial.y + n.z * radial.z < 0;
+      const g = threadProfile(cyl.radius, req.pitch, inside);
+      if (g.rootRadius <= 0)
+        throw new ServiceError('BAD_REQUEST', 'the pitch is too coarse for this face');
+      try {
+        groove = this.k.threadGroove(at(uv.vMin), a, { ...g, length: uv.vMax - uv.vMin });
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `thread failed: ${(e as Error).message}`);
+      }
+      // Faces come as cover, lower flank, root, upper flank per patch, then the two ends.
+      const count = this.k.subShapeCount(groove, 'face');
+      // The crest that is left of the face keeps the face's name.
+      const kinds = [null, 'flank:lower', 'root', 'flank:upper'];
+      const names = Array.from({ length: count }, (_, i) =>
+        i >= count - 2 ? `${name}/end` : kinds[i % 4] ? `${name}/${kinds[i % 4]}` : req.face,
+      );
+      const out = this.cutAll({ shape: src, names: srcNames }, [{ shape: groove, names }]);
+      return this.keep(out.shape, out.names);
+    } finally {
+      for (const f of faces) this.k.release(f);
+      if (groove !== undefined) this.k.release(groove);
     }
   }
 

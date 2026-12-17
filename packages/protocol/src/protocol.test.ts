@@ -220,6 +220,13 @@ describe('validateRequest', () => {
     expect(validateRequest({ ...ok, plane: 'Q' })).toMatch(/draft.plane/);
   });
 
+  it('checks thread requests', () => {
+    const ok = { op: 'thread', shape: 's1', face: 'f', pitch: 1.5 };
+    expect(validateRequest(ok)).toBeNull();
+    expect(validateRequest({ ...ok, face: '' })).toMatch(/thread.face/);
+    expect(validateRequest({ ...ok, pitch: 0 })).toMatch(/pitch/);
+  });
+
   it('checks shell requests', () => {
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: ['f'] })).toBeNull();
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: [] })).toMatch(
