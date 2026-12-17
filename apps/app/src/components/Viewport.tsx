@@ -90,6 +90,7 @@ export function Viewport({
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const triad = useRef<SVGSVGElement>(null);
   const s = useRef<Scene | null>(null);
   const hasFit = useRef(false);
   const coverRef = useRef(cover);
@@ -184,6 +185,7 @@ export function Viewport({
       controls.update();
       renderer.render(scene, camera);
       if (v) placeBar(v, bar.current, el, coverRef.current?.current ?? null);
+      drawTriad(camera, triad.current);
     };
     loop();
 
@@ -360,8 +362,9 @@ export function Viewport({
       }
     };
     const onDown = (e: PointerEvent) => {
-      // Presses on the context bar are its own, not the scene's.
-      const onBar = bar.current?.contains(e.target as Node);
+      // Presses on the context bar or the triad are their own, not the scene's.
+      const onBar =
+        bar.current?.contains(e.target as Node) || triad.current?.contains(e.target as Node);
       down = e.button === 0 && !onBar ? { x: e.clientX, y: e.clientY } : null;
     };
     const onUp = (e: PointerEvent) => {
@@ -492,8 +495,69 @@ export function Viewport({
           {contextBar}
         </div>
       )}
+      <svg
+        ref={triad}
+        className="triad"
+        data-ui-id="viewport.triad"
+        viewBox="-34 -34 68 68"
+        width={80}
+        height={80}
+        aria-hidden
+      >
+        {AXES.map((a) => (
+          <g
+            key={a.name}
+            data-axis={a.name}
+            onClick={() => {
+              const v = s.current;
+              if (v)
+                fit(v, v.model.children.length ? v.model : v.sketches, {
+                  // Straight down the z axis needs a nudge so "up" stays defined.
+                  dir: a.name === 'Z' ? new THREE.Vector3(0, -1e-3, 1) : a.dir,
+                  animate: true,
+                });
+            }}
+          >
+            <title>{`View from ${a.name}`}</title>
+            <line x1={0} y1={0} x2={0} y2={0} stroke={a.color} />
+            <circle r={8} fill={a.color} />
+            <text textAnchor="middle" dominantBaseline="central">
+              {a.name}
+            </text>
+          </g>
+        ))}
+      </svg>
     </div>
   );
+}
+
+const AXES = [
+  { name: 'X', dir: new THREE.Vector3(1, 0, 0), color: 'var(--ax)' },
+  { name: 'Y', dir: new THREE.Vector3(0, 1, 0), color: 'var(--ay)' },
+  { name: 'Z', dir: new THREE.Vector3(0, 0, 1), color: 'var(--az)' },
+] as const;
+
+const inv = new THREE.Quaternion();
+const tmp = new THREE.Vector3();
+/** Points the triad's axes the way the camera sees them. */
+function drawTriad(camera: THREE.Camera, svg: SVGSVGElement | null) {
+  if (!svg) return;
+  inv.copy(camera.quaternion).invert();
+  const groups = [...svg.querySelectorAll<SVGGElement>('g[data-axis]')];
+  AXES.forEach((a, i) => {
+    const g = groups[i];
+    if (!g) return;
+    tmp.copy(a.dir).applyQuaternion(inv);
+    const x = (tmp.x * 22).toFixed(1);
+    const y = (-tmp.y * 22).toFixed(1);
+    const line = g.querySelector('line')!;
+    line.setAttribute('x2', x);
+    line.setAttribute('y2', y);
+    g.querySelector('circle')!.setAttribute('transform', `translate(${x} ${y})`);
+    g.querySelector('text')!.setAttribute('transform', `translate(${x} ${y})`);
+    // Axes pointing away fade back.
+    g.style.opacity = tmp.z < -0.2 ? '0.45' : '1';
+  });
 }
 
 /**
