@@ -169,7 +169,9 @@ export function ExplainCard({ id, at, blocked }: { id: string; at: DOMRect; bloc
       <span>
         {tip.text}
         {blocked && tip.needs && (
-          <span style={{ display: 'block', marginTop: 4, color: 'var(--muted)' }}>{tip.needs}</span>
+          <span style={{ display: 'block', marginTop: 'var(--space-1)', color: 'var(--muted)' }}>
+            {tip.needs}
+          </span>
         )}
       </span>
     </div>

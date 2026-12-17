@@ -58,8 +58,8 @@ export function CoachMark({
           width: 260,
           display: 'flex',
           alignItems: 'center',
-          gap: 8,
-          padding: '8px 8px 8px 12px',
+          gap: 'var(--space-2)',
+          padding: 'var(--space-2) var(--space-2) var(--space-2) var(--space-3)',
           borderRadius: 10,
           background: 'var(--ink)',
           color: 'var(--surface)',
@@ -72,7 +72,12 @@ export function CoachMark({
           className="btn ghost"
           data-ui-id="coach.dismiss"
           onClick={onDismiss}
-          style={{ height: 26, padding: '0 8px', color: 'inherit', fontSize: 'var(--text-sm)' }}
+          style={{
+            height: 26,
+            padding: '0 var(--space-2)',
+            color: 'inherit',
+            fontSize: 'var(--text-sm)',
+          }}
         >
           Hide tips
         </button>

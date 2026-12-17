@@ -742,8 +742,8 @@ export function Workspace({
           flex: 'none',
           display: 'flex',
           alignItems: 'center',
-          gap: 12,
-          padding: '0 16px',
+          gap: 'var(--space-3)',
+          padding: '0 var(--space-4)',
           background: 'var(--surface)',
           borderBottom: '1px solid var(--line)',
         }}
@@ -766,7 +766,7 @@ export function Workspace({
           onRename={(name) => run({ type: 'document.rename', name })}
           saved={!unsaved}
         />
-        <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
+        <div style={{ display: 'flex', gap: 2, marginLeft: 'var(--space-2)' }}>
           <button
             className="btn ghost icon"
             data-ui-id="header.undo"
@@ -989,7 +989,7 @@ export function Workspace({
               scrollbarWidth: 'thin',
               display: 'flex',
               gap: 2,
-              padding: 4,
+              padding: 'var(--space-1)',
               background: 'var(--surface)',
               border: '1px solid var(--line)',
               borderRadius: 12,
@@ -1090,7 +1090,7 @@ export function Workspace({
                 bottom: 20,
                 display: 'flex',
                 alignItems: 'center',
-                gap: 12,
+                gap: 'var(--space-3)',
                 padding: '10px 14px',
                 borderRadius: 12,
                 background: 'var(--surface)',
@@ -1200,8 +1200,8 @@ export function Workspace({
           flex: 'none',
           display: 'flex',
           alignItems: 'center',
-          gap: 16,
-          padding: '0 16px',
+          gap: 'var(--space-4)',
+          padding: '0 var(--space-4)',
           background: 'var(--surface)',
           borderTop: '1px solid var(--line)',
           fontSize: 'var(--text-sm)',

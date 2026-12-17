@@ -13,6 +13,13 @@
   --text-sm: 12px;
   --text-md: 13px;
   --text-lg: 16px;
+  /* Spacing on a 4px grid. Off-grid values (2, 6, 10px) stay as written. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
 }
 
 .lt {
