@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PLANE_NAMES, type EdgeSelector } from '@sparrowcad/protocol';
 import {
   holeCenters,
@@ -70,6 +70,7 @@ interface Props {
   onDelete: (id: Id) => void;
   /** Double-click: open a sketch for editing. */
   onEdit: (id: Id) => void;
+  onRename: (id: Id, name: string) => void;
 }
 
 export function FeatureTree({
@@ -81,7 +82,16 @@ export function FeatureTree({
   onSuppress,
   onDelete,
   onEdit,
+  onRename,
 }: Props) {
+  const [renaming, setRenaming] = useState<Id | null>(null);
+  const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
+  const focusRow = (name: string) =>
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLButtonElement>(`[data-ui-id="tree.feature:${CSS.escape(name)}"]`)
+        ?.focus(),
+    );
   const bar = part.rollback ?? part.features.length;
   const [dragging, setDragging] = useState(false);
   const [over, setOver] = useState<number | null>(null);
@@ -181,6 +191,7 @@ export function FeatureTree({
               <div
                 className={on ? 'tree-row on' : 'tree-row'}
                 style={{
+                  position: 'relative',
                   display: 'flex',
                   alignItems: 'center',
                   borderRadius: 8,
@@ -195,8 +206,22 @@ export function FeatureTree({
                   aria-pressed={on}
                   onClick={() => onSelect(f.id)}
                   onDoubleClick={() => onEdit(f.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onSelect(f.id);
+                    setMenu({ id: f.id, x: e.clientX, y: e.clientY });
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Delete' || e.key === 'Backspace') {
+                    if (e.key === 'F2') {
+                      e.preventDefault();
+                      onSelect(f.id);
+                      setRenaming(f.id);
+                    } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      onSelect(f.id);
+                      setMenu({ id: f.id, x: r.left + 24, y: r.bottom });
+                    } else if (e.key === 'Delete' || e.key === 'Backspace') {
                       e.preventDefault();
                       onDelete(f.id);
                     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -234,15 +259,17 @@ export function FeatureTree({
                       minWidth: 0,
                     }}
                   >
-                    <span
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        textDecoration: f.suppressed ? 'line-through' : 'none',
-                      }}
-                    >
-                      {f.name}
-                    </span>
+                    {renaming !== f.id && (
+                      <span
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 500,
+                          textDecoration: f.suppressed ? 'line-through' : 'none',
+                        }}
+                      >
+                        {f.name}
+                      </span>
+                    )}
                     <span
                       style={{
                         fontSize: 11,
@@ -256,6 +283,18 @@ export function FeatureTree({
                     </span>
                   </span>
                 </button>
+                {renaming === f.id && (
+                  <RenameField
+                    name={f.name}
+                    onDone={(name) => {
+                      setRenaming(null);
+                      if (name !== null && name.trim() && name.trim() !== f.name) {
+                        onRename(f.id, name.trim());
+                        focusRow(name.trim());
+                      } else focusRow(f.name);
+                    }}
+                  />
+                )}
                 <span className="row-actions" style={{ display: 'flex', paddingRight: 4 }}>
                   <button
                     type="button"
@@ -293,7 +332,165 @@ export function FeatureTree({
           />
         )}
       </div>
+      {menu &&
+        (() => {
+          const f = part.features.find((x) => x.id === menu.id);
+          if (!f) return null;
+          const items: { id: string; label: string; act: () => void; danger?: boolean }[] = [
+            ...(f.type === 'sketch'
+              ? [{ id: 'edit', label: 'Edit sketch', act: () => onEdit(f.id) }]
+              : []),
+            { id: 'rename', label: 'Rename', act: () => setRenaming(f.id) },
+            {
+              id: 'suppress',
+              label: f.suppressed ? 'Unsuppress' : 'Suppress',
+              act: () => onSuppress(f.id, !f.suppressed),
+            },
+            { id: 'delete', label: 'Delete', act: () => onDelete(f.id), danger: true },
+          ];
+          return (
+            <RowMenu
+              x={menu.x}
+              y={menu.y}
+              items={items}
+              onClose={(restore) => {
+                setMenu(null);
+                if (restore) focusRow(f.name);
+              }}
+            />
+          );
+        })()}
     </aside>
+  );
+}
+
+const KEYS: Record<string, string> = { rename: 'F2', delete: 'Del' };
+
+/** Right-click menu for a feature row. Escape or a click elsewhere closes it. */
+function RowMenu({
+  x,
+  y,
+  items,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  items: { id: string; label: string; act: () => void; danger?: boolean }[];
+  onClose: (restoreFocus: boolean) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onClose = (restore: boolean) => close.current(restore);
+    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose(true);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const all = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+        const i = all.indexOf(document.activeElement as HTMLButtonElement);
+        all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      data-ui-id="tree.menu"
+      className="pop"
+      style={{
+        position: 'fixed',
+        left: Math.min(x, window.innerWidth - 188),
+        top: Math.min(y, window.innerHeight - items.length * 34 - 16),
+        zIndex: 40,
+        width: 180,
+        padding: 6,
+        background: 'var(--surface)',
+        border: '1px solid var(--line)',
+        borderRadius: 12,
+        boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+      }}
+    >
+      {items.map((it) => (
+        <button
+          key={it.id}
+          role="menuitem"
+          type="button"
+          className="btn ghost"
+          data-ui-id={`tree.menu.${it.id}`}
+          onClick={() => {
+            onClose(it.id !== 'rename' && it.id !== 'delete' && it.id !== 'edit');
+            it.act();
+          }}
+          style={{
+            width: '100%',
+            height: 32,
+            justifyContent: 'space-between',
+            fontSize: 13,
+            color: it.danger ? 'var(--redtext)' : undefined,
+          }}
+        >
+          {it.label}
+          {KEYS[it.id] && (
+            <span style={{ fontSize: 11, color: 'var(--muted)' }}>{KEYS[it.id]}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Inline name editor: Enter keeps, Escape cancels, clicking away keeps. */
+function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const [draft, setDraft] = useState(name);
+  const done = useRef(false);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(v);
+  };
+  return (
+    <input
+      aria-label="Feature name"
+      data-ui-id="tree.rename"
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => finish(draft)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(draft);
+        else if (e.key === 'Escape') finish(null);
+      }}
+      style={{
+        position: 'absolute',
+        left: 38,
+        top: 5,
+        width: 'calc(100% - 120px)',
+        height: 22,
+        padding: '0 6px',
+        fontSize: 13,
+        fontWeight: 500,
+        border: '1px solid var(--sel)',
+        borderRadius: 6,
+        background: 'var(--surface)',
+        color: 'var(--ink)',
+      }}
+    />
   );
 }
 
