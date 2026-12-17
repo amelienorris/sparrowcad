@@ -37,6 +37,9 @@
   /* Brand green for thin strokes and borders: #02c39a is only 2.3:1 on white. */
   --brand-strong: #00856b;
   --axis: #7e8a88;
+  --ax: #d0453a;
+  --ay: #1f9e6e;
+  --az: #3a6fd8;
   /* Disabled text: about 3:1 on surface and soft, readable but clearly off. */
   --disabled: #808b89;
   --model: #c9d3d1;
@@ -70,6 +73,9 @@
   --red: #f0645a;
   --brand-strong: #02c39a;
   --axis: #64737f;
+  --ax: #f0645a;
+  --ay: #3cc391;
+  --az: #6b9bff;
   --disabled: #75868f;
   --model: #5d6d7a;
   --model-edge: #8fa3ae;
@@ -128,6 +134,26 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--sel);
   outline-offset: 2px;
+}
+.triad {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 1;
+  overflow: visible;
+}
+.triad line {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.triad g {
+  cursor: pointer;
+}
+.triad text {
+  font-size: 9px;
+  font-weight: 600;
+  fill: #fff;
+  pointer-events: none;
 }
 .viewport:focus-visible {
   outline-offset: -2px;
