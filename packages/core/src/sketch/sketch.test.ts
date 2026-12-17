@@ -104,6 +104,81 @@ describe('sketch solver', () => {
     expect(radii[0]).toBeCloseTo(5, 6);
     expect(radii[1]).toBeCloseTo(5, 6);
   });
+
+  it('makes a line tangent to a circle and to an arc', () => {
+    // Circle r=5 at the origin, line a little above it.
+    let s = emptySketch();
+    const c = addPoint(s, 0, 0);
+    s = c.sketch;
+    const k = addCircle(s, c.ids[0]!, 5);
+    s = k.sketch;
+    s = addConstraint(s, { kind: 'fix', point: c.ids[0]! }).sketch;
+    s = addConstraint(s, { kind: 'radius', curve: k.ids[0]!, value: 5 }).sketch;
+    const ends = [addPoint(s, -10, 7)];
+    s = ends[0]!.sketch;
+    ends.push(addPoint(s, 10, 8));
+    s = ends[1]!.sketch;
+    const l = addLine(s, ends[0]!.ids[0]!, ends[1]!.ids[0]!);
+    s = l.sketch;
+    s = addConstraint(s, { kind: 'horizontal', line: l.ids[0]! }).sketch;
+    s = addConstraint(s, { kind: 'tangent', a: l.ids[0]!, b: k.ids[0]! }).sketch;
+    const r = solver.solve(s);
+    expect(r.problems).toEqual([]);
+    expect(pt(r.sketch, ends[0]!.ids[0]!)[1]).toBeCloseTo(5, 4);
+    expect(pt(r.sketch, ends[1]!.ids[0]!)[1]).toBeCloseTo(5, 4);
+
+    // A quarter arc r=4 centred at (20, 0), and a vertical line near x=25.
+    let t = emptySketch();
+    const ids: string[] = [];
+    for (const [x, y] of [
+      [20, 0],
+      [24, 0],
+      [20, 4],
+      [25, -5],
+      [25.5, 5],
+    ] as const) {
+      const p = addPoint(t, x, y);
+      t = p.sketch;
+      ids.push(p.ids[0]!);
+    }
+    const [o, a, b, p, q] = ids as [string, string, string, string, string];
+    const arc = addArc(t, o, a, b);
+    t = arc.sketch;
+    t = addConstraint(t, { kind: 'fix', point: o }).sketch;
+    t = addConstraint(t, { kind: 'radius', curve: arc.ids[0]!, value: 4 }).sketch;
+    const v = addLine(t, p, q);
+    t = v.sketch;
+    t = addConstraint(t, { kind: 'vertical', line: v.ids[0]! }).sketch;
+    t = addConstraint(t, { kind: 'tangent', a: v.ids[0]!, b: arc.ids[0]! }).sketch;
+    const r2 = solver.solve(t);
+    expect(r2.problems).toEqual([]);
+    expect(pt(r2.sketch, p)[0]).toBeCloseTo(24, 4);
+
+    // A line leaving the arc's end: tangent there means it carries on along the arc's direction.
+    let u = emptySketch();
+    const ids2: string[] = [];
+    for (const [x, y] of [
+      [0, 0],
+      [5, 0],
+      [0, 5],
+      [-6, 9],
+    ] as const) {
+      const q2 = addPoint(u, x, y);
+      u = q2.sketch;
+      ids2.push(q2.ids[0]!);
+    }
+    const [o2, s2, e2, far] = ids2 as [string, string, string, string];
+    const arc2 = addArc(u, o2, s2, e2);
+    u = arc2.sketch;
+    for (const id of [o2, e2]) u = addConstraint(u, { kind: 'fix', point: id }).sketch;
+    const out = addLine(u, e2, far);
+    u = out.sketch;
+    u = addConstraint(u, { kind: 'tangent', a: out.ids[0]!, b: arc2.ids[0]! }).sketch;
+    const r3 = solver.solve(u);
+    expect(r3.problems).toEqual([]);
+    // At the top of the arc the direction is straight left: the far end drops to y = 5.
+    expect(pt(r3.sketch, far)[1]).toBeCloseTo(5, 4);
+  });
 });
 
 describe('sketch regions', () => {

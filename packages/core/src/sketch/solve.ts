@@ -178,6 +178,31 @@ function constraintPrimitives(s: Sketch, c: SketchConstraint): SketchPrimitive[]
       return [{ id: c.id, type: 'parallel', l1_id: c.a, l2_id: c.b }];
     case 'perpendicular':
       return [{ id: c.id, type: 'perpendicular_ll', l1_id: c.a, l2_id: c.b }];
+    case 'tangent': {
+      const l = geometryOf(s, c.a);
+      const g = geometryOf(s, c.b);
+      if (l?.kind !== 'line') return [];
+      if (g?.kind === 'circle') return [{ id: c.id, type: 'tangent_lc', l_id: c.a, c_id: c.b }];
+      if (g?.kind !== 'arc') return [];
+      // Sharing an end, tangency is "no angle at that point": plain line-to-arc
+      // tangency plus the shared end reads as redundant to the solver.
+      const shared = [l.a, l.b].find((p) => p === g.start || p === g.end);
+      if (!shared) return [{ id: c.id, type: 'tangent_la', l_id: c.a, a_id: c.b }];
+      const p = pointOf(s, shared);
+      const o = pointOf(s, g.center);
+      const a = pointOf(s, l.a);
+      const b = pointOf(s, l.b);
+      if (!p || !o || !a || !b) return [];
+      // Keep whichever of 0 or 180 degrees is closer, so the shape does not flip.
+      const lx = b.x - a.x;
+      const ly = b.y - a.y;
+      const tx = -(p.y - o.y);
+      const ty = p.x - o.x;
+      const angle = lx * tx + ly * ty >= 0 ? 0 : Math.PI;
+      return [
+        { id: c.id, type: 'angle_via_point', crv1_id: c.a, crv2_id: c.b, p_id: shared, angle },
+      ];
+    }
     case 'equal': {
       const a = geometryOf(s, c.a);
       const b = geometryOf(s, c.b);

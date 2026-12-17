@@ -397,6 +397,13 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
           constrain([{ kind: 'perpendicular', a: lines[0]!, b: lines[1]! }], 'Make perpendicular'),
       },
       {
+        id: 'tangent',
+        label: 'Tangent',
+        key: 'T',
+        enabled: lines.length === 1 && rounds.length === 1 && selection.size === 2,
+        run: () => constrain([{ kind: 'tangent', a: lines[0]!, b: rounds[0]! }], 'Make tangent'),
+      },
+      {
         id: 'equal',
         label: 'Equal',
         enabled: only(2, lines) || only(2, rounds),
@@ -1140,6 +1147,7 @@ const GLYPH: Partial<Record<SketchConstraint['kind'], string>> = {
   vertical: 'V',
   parallel: '∥',
   perpendicular: '⊥',
+  tangent: 'T',
   equal: '=',
   fix: '⌖',
   coincident: '•',
