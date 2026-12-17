@@ -95,6 +95,7 @@ export function saveDocument(
 export const EXPORT_TYPES = {
   step: [{ description: 'STEP model', accept: { 'model/step': ['.step', '.stp'] } }],
   stl: [{ description: 'STL mesh', accept: { 'model/stl': ['.stl'] } }],
+  '3mf': [{ description: '3MF model', accept: { 'model/3mf': ['.3mf'] } }],
 } satisfies Record<string, PickerTypes>;
 
 /** Opens a part. Returns its handle too where the browser gives one, so Save writes back. */

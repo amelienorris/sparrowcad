@@ -28,6 +28,8 @@ import {
   type SketchSolver,
   usesEdges,
   usesSketch,
+  stlTo3mf,
+  THREEMF_MIME,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -382,13 +384,20 @@ export function Workspace({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  const exportAs = async (format: 'step' | 'stl') => {
+  const exportAs = async (format: 'step' | 'stl' | '3mf') => {
     setExportOpen(false);
     if (!result?.body) return;
-    const r = await geometry.request({ op: 'export', shape: result.body.shape, format });
-    const name = `${safeName(doc.name)}.${format === 'step' ? 'step' : 'stl'}`;
+    // 3MF is made from the service's STL, so both share one tessellation.
+    const r = await geometry.request({
+      op: 'export',
+      shape: result.body.shape,
+      format: format === '3mf' ? 'stl' : format,
+    });
+    const name = `${safeName(doc.name)}.${format}`;
+    const [data, mime] =
+      format === '3mf' ? [stlTo3mf(r.data, doc.name), THREEMF_MIME] : [r.data, r.mimeType];
     try {
-      const saved = await saveFile(r.data, name, r.mimeType, EXPORT_TYPES[format]);
+      const saved = await saveFile(data, name, mime, EXPORT_TYPES[format]);
       if (saved) setNotice(`Exported ${saved.name}`);
     } catch (e) {
       setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
@@ -641,10 +650,16 @@ export function Workspace({
                   sub="For other CAD apps"
                 />
                 <MenuItem
+                  uiId="export.3mf"
+                  onClick={() => exportAs('3mf')}
+                  label="3MF"
+                  sub="For 3D printing, in mm"
+                />
+                <MenuItem
                   uiId="export.stl"
                   onClick={() => exportAs('stl')}
                   label="STL"
-                  sub="For 3D printing"
+                  sub="For 3D printing, any slicer"
                 />
               </div>
             )}

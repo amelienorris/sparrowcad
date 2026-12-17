@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
 import type { GeometryClient } from '@sparrowcad/protocol';
 import { createNodeGeometryClient } from '@sparrowcad/geometry-wasm';
 import {
@@ -25,6 +26,8 @@ import {
   addCircle,
   addPoint,
   writeSpcad,
+  readStl,
+  stlTo3mf,
   type SketchFeature,
 } from './index.js';
 
@@ -260,6 +263,63 @@ describe('rebuild', () => {
   let geometry: GeometryClient;
   beforeAll(async () => {
     ({ client: geometry } = await createNodeGeometryClient());
+  });
+
+  it('exports a closed 3MF mesh in millimetres from the service STL', async () => {
+    const { bus } = startPart();
+    const rb = new Rebuilder(geometry);
+    const r = await rb.rebuild(bus.doc);
+    const stl = (await rb.export(r.body!.shape, 'stl')).data;
+    const mesh = readStl(stl);
+    // A box: 8 shared corners, 12 triangles.
+    expect(mesh.vertices.length / 3).toBe(8);
+    expect(mesh.triangles.length / 3).toBe(12);
+    // Closed: every edge is used once in each direction.
+    const edges = new Map<string, number>();
+    for (let i = 0; i < mesh.triangles.length; i += 3)
+      for (let k = 0; k < 3; k++) {
+        const key = `${mesh.triangles[i + k]}>${mesh.triangles[i + ((k + 1) % 3)]}`;
+        edges.set(key, (edges.get(key) ?? 0) + 1);
+      }
+    for (const [key, n] of edges) {
+      expect(n).toBe(1);
+      const [a, b] = key.split('>');
+      expect(edges.get(`${b}>${a}`)).toBe(1);
+    }
+    // Outward triangles give the solid's volume.
+    let volume = 0;
+    const v = mesh.vertices;
+    for (let i = 0; i < mesh.triangles.length; i += 3) {
+      const a = mesh.triangles[i]! * 3;
+      const b = mesh.triangles[i + 1]! * 3;
+      const c = mesh.triangles[i + 2]! * 3;
+      volume +=
+        (v[a]! * (v[b + 1]! * v[c + 2]! - v[b + 2]! * v[c + 1]!) -
+          v[a + 1]! * (v[b]! * v[c + 2]! - v[b + 2]! * v[c]!) +
+          v[a + 2]! * (v[b]! * v[c + 1]! - v[b + 1]! * v[c]!)) /
+        6;
+    }
+    expect(volume).toBeCloseTo(8000, 1);
+    const files = unzipSync(stlTo3mf(stl, 'Box & <lid>'));
+    expect(Object.keys(files).sort()).toEqual([
+      '3D/3dmodel.model',
+      '[Content_Types].xml',
+      '_rels/.rels',
+    ]);
+    const model = strFromU8(files['3D/3dmodel.model']!);
+    expect(model).toContain('unit="millimeter"');
+    expect(model).toContain('name="Box &#38; &#60;lid&#62;"');
+    expect(model.match(/<vertex /g)).toHaveLength(8);
+    expect(model.match(/<triangle /g)).toHaveLength(12);
+  });
+
+  it('reads ASCII STL too', () => {
+    const tri = (z: number) =>
+      `facet normal 0 0 1\nouter loop\nvertex 0 0 ${z}\nvertex 1 0 ${z}\nvertex 0 1 ${z}\nendloop\nendfacet\n`;
+    const mesh = readStl(new TextEncoder().encode(`solid t\n${tri(0)}${tri(0)}endsolid t\n`));
+    expect(mesh.vertices).toHaveLength(9);
+    expect(mesh.triangles).toEqual([0, 1, 2, 0, 1, 2]);
+    expect(() => readStl(new TextEncoder().encode('nope'))).toThrow('could not be read');
   });
 
   it('reorders features, keeps them below what they build on, and undoes', async () => {

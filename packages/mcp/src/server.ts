@@ -291,9 +291,9 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Export',
       description:
-        'Writes the saved part as STEP or STL next to the .spcad file. Pending changes are not included.',
+        'Writes the saved part as STEP, STL or 3MF next to the .spcad file. Pending changes are not included.',
       inputSchema: {
-        format: z.enum(['step', 'stl']),
+        format: z.enum(['step', 'stl', '3mf']),
         file: z.string().optional().describe('File name only; defaults to the document name'),
       },
     },
