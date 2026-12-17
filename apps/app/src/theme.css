@@ -272,27 +272,28 @@ button:disabled {
   animation: spin 0.7s linear infinite;
 }
 
-/* The sketch toolbar stays one row: tool names give way to icons when it is narrow. */
-.sketch-toolbar {
-  container-type: inline-size;
+/* The sketch toolbar stays one row: tool names give way to icons when they don't fit. */
+.sketch-bar {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
 }
 .sketch-toolbar > * {
   flex: none;
 }
-@container (max-width: 1000px) {
-  .sketch-toolbar .minor .tool-label,
-  .wide-only {
-    display: none !important;
-  }
+.sketch-toolbar[data-fit='some'] .minor .tool-label,
+.sketch-toolbar[data-fit='some'] .wide-only,
+.sketch-toolbar[data-fit='icons'] .tool-label,
+.sketch-toolbar[data-fit='icons'] .wide-only {
+  display: none;
 }
-@container (max-width: 760px) {
-  .tool-label,
-  .wide-only {
-    display: none !important;
-  }
-  .sketch-toolbar .tool {
-    padding-inline: 8px;
-  }
+.sketch-toolbar[data-fit='some'] .tool,
+.sketch-toolbar[data-fit='icons'] .tool {
+  padding-inline: var(--space-2);
+}
+
+.sketch-toolbar[data-more='true'] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 }
 
 /* Range sliders drawn from tokens; --fill is the filled share, set inline. */

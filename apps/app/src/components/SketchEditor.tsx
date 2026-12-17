@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ORIGIN,
   addArc,
@@ -60,6 +60,9 @@ interface Props {
 type Pick = { point: SketchId; x: number; y: number } | { point: null; x: number; y: number };
 
 /** The drawing tools; each icon shares the tool's id in Icon.tsx. */
+// Tools that lose their names first when the toolbar is short of room.
+const MINOR = new Set<SketchTool>(['slot', 'trim', 'offset']);
+
 const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
   { id: 'select', label: 'Select', key: 'S' },
   { id: 'point', label: 'Point', key: 'P' },
@@ -75,6 +78,32 @@ const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
 /** Sketch mode: a 2D drawing board over the sketch plane. */
 export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMessage }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+
+  // Tool names give way to icons, edit tools first, so the row always fits.
+  useLayoutEffect(() => {
+    const el = toolbar.current;
+    if (!el) return;
+    const fit = () => {
+      for (const fit of ['full', 'some', 'icons']) {
+        el.dataset.fit = fit;
+        if (el.scrollWidth <= el.clientWidth) break;
+      }
+      more();
+    };
+    // Fade the cut edge while part of the row is scrolled out of view.
+    const more = () => {
+      el.dataset.more = String(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    el.addEventListener('scroll', more, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', more);
+    };
+  }, []);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState<Omit<View, 'w' | 'h'>>(() => initialView(feature.sketch));
   const v: View = { ...view, ...size };
@@ -716,95 +745,95 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         background: 'var(--surface)',
       }}
     >
-      <div
-        role="toolbar"
-        aria-label="Sketch tools"
-        data-ui-id="sketch.toolbar"
-        className="sketch-toolbar"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 2,
-          padding: '6px 10px',
-          borderBottom: '1px solid var(--line)',
-          flexWrap: 'nowrap',
-          overflowX: 'auto',
-        }}
-      >
-        {TOOLS.map((t) => (
-          <button
-            key={t.id}
-            className={
-              t.id === 'slot' || t.id === 'trim' || t.id === 'offset'
-                ? 'btn ghost tool minor'
-                : 'btn ghost tool'
-            }
-            data-ui-id={`sketch.tool.${t.id}`}
-            aria-pressed={tool === t.id}
-            aria-label={t.label}
-            title={`${t.label} (${t.key})`}
-            onClick={() => {
-              setTool(t.id);
-              setPending([]);
-              setOffsetFrom(null);
-            }}
-            style={
-              tool === t.id
-                ? { background: 'var(--minttint)', color: 'var(--accenttext)' }
-                : undefined
-            }
-          >
-            <Icon name={t.id} />
-            <span className="tool-label">{t.label}</span>
-          </button>
-        ))}
-        <span style={{ width: 1, height: 24, background: 'var(--line)', margin: '0 6px' }} />
-        {actions
-          .filter((a) => a.id === 'dimension')
-          .map((a) => (
+      <div className="sketch-bar">
+        <div
+          role="toolbar"
+          aria-label="Sketch tools"
+          data-ui-id="sketch.toolbar"
+          ref={toolbar}
+          className="sketch-toolbar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            padding: '6px 10px',
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          {TOOLS.map((t) => (
             <button
-              key={a.id}
-              className="btn ghost wide-only"
-              data-ui-id={`sketch.constrain.${a.id}`}
-              disabled={!a.enabled}
-              onClick={a.run}
-              title={`${a.label} (${a.key})`}
+              key={t.id}
+              className={MINOR.has(t.id) ? 'btn ghost tool minor' : 'btn ghost tool'}
+              data-ui-id={`sketch.tool.${t.id}`}
+              aria-pressed={tool === t.id}
+              aria-label={t.label}
+              title={`${t.label} (${t.key})`}
+              onClick={() => {
+                setTool(t.id);
+                setPending([]);
+                setOffsetFrom(null);
+              }}
+              style={
+                tool === t.id
+                  ? { background: 'var(--minttint)', color: 'var(--accenttext)' }
+                  : undefined
+              }
             >
-              {a.label}
+              <Icon name={t.id} />
+              <span className="tool-label">{t.label}</span>
             </button>
           ))}
-        <ConstrainMenu
-          actions={[
-            ...actions,
-            {
-              id: 'construction',
-              label: 'Construction',
-              enabled: !!curves.length && curves.length === selection.size,
-              run: toggleConstruction,
-            },
-            {
-              id: 'mirror',
-              label: 'Mirror across line',
-              enabled: mirrorAxis !== null,
-              run: mirror,
-            },
-          ]}
-        />
-        <button
-          className="btn ghost icon"
-          data-ui-id="sketch.delete"
-          aria-label="Delete"
-          title="Delete (Del)"
-          disabled={!selection.size}
-          onClick={remove}
-        >
-          <Icon name="trash" />
-        </button>
+          <span style={{ width: 1, height: 24, background: 'var(--line)', margin: '0 6px' }} />
+          {actions
+            .filter((a) => a.id === 'dimension')
+            .map((a) => (
+              <button
+                key={a.id}
+                className="btn ghost wide-only"
+                data-ui-id={`sketch.constrain.${a.id}`}
+                disabled={!a.enabled}
+                onClick={a.run}
+                title={`${a.label} (${a.key})`}
+              >
+                {a.label}
+              </button>
+            ))}
+          <ConstrainMenu
+            actions={[
+              ...actions,
+              {
+                id: 'construction',
+                label: 'Construction',
+                enabled: !!curves.length && curves.length === selection.size,
+                run: toggleConstruction,
+              },
+              {
+                id: 'mirror',
+                label: 'Mirror across line',
+                enabled: mirrorAxis !== null,
+                run: mirror,
+              },
+            ]}
+          />
+          <button
+            className="btn ghost icon"
+            data-ui-id="sketch.delete"
+            aria-label="Delete"
+            title="Delete (Del)"
+            disabled={!selection.size}
+            onClick={remove}
+          >
+            <Icon name="trash" />
+          </button>
+        </div>
         <button
           className="btn cta"
           data-ui-id="sketch.done"
           title="Done (Enter)"
-          style={{ marginLeft: 'auto', flex: 'none', position: 'sticky', right: 0 }}
+          style={{ flex: 'none', margin: '6px 10px 6px 0' }}
           onClick={onDone}
         >
           Done
