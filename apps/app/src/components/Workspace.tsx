@@ -61,6 +61,19 @@ const PLA_DENSITY = 1.24; // g/cm³
 
 const COACH_KEY = 'sparrowcad.coach.done';
 
+/** Plain words people search the palette with, and what each tool needs first. */
+const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'feature' }> = {
+  extrude: { words: ['solid', 'pull', 'thicken', 'pad', '3d'], needs: 'sketch' },
+  revolve: { words: ['spin', 'lathe', 'turn', 'rotate', 'axis'], needs: 'sketch' },
+  cut: { words: ['remove', 'pocket', 'subtract', 'carve'], needs: 'sketch' },
+  hole: { words: ['drill', 'bore', 'screw'], needs: 'sketch' },
+  pattern: { words: ['repeat', 'array', 'copy', 'grid'], needs: 'feature' },
+  mirror: { words: ['flip', 'symmetry', 'reflect', 'copy'], needs: 'feature' },
+  fillet: { words: ['round', 'edges', 'smooth', 'corner'] },
+  shell: { words: ['hollow', 'wall', 'thickness', 'box'] },
+  chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
+};
+
 export function Workspace({
   geometry,
   engine,
@@ -450,22 +463,26 @@ export function Workspace({
         keywords: ['draw', 'plane', plane, 'rectangle', 'circle', 'line'],
         run: () => add(makeSketch(doc, plane)),
       })),
-      {
-        id: 'create.extrude',
-        title: freeSketch ? `Extrude ${freeSketch.name}` : 'Extrude',
-        group: 'Create',
-        keywords: ['solid', 'pull', 'thicken', 'pad', '3d'],
-        disabledReason: freeSketch ? undefined : 'Draw a sketch first',
-        run: () => freeSketch && add(makeExtrude(doc, freeSketch)),
-      },
-      {
-        id: 'create.fillet',
-        title: 'Fillet',
-        group: 'Create',
-        keywords: ['round', 'edges', 'smooth', 'corner'],
-        disabledReason: needsSolid,
-        run: () => add(makeFillet(doc)),
-      },
+      // Every toolbar tool, so the palette never falls behind the toolbar.
+      ...tools
+        .filter((t) => t.id !== 'sketch')
+        .map((t) => {
+          const k = TOOL_KEYWORDS[t.id];
+          return {
+            id: `create.${t.id}`,
+            title: t.id === 'extrude' && freeSketch ? `Extrude ${freeSketch.name}` : t.label,
+            group: 'Create' as const,
+            keywords: k?.words,
+            disabledReason: t.enabled
+              ? undefined
+              : k?.needs === 'sketch' && !freeSketch
+                ? 'Draw a sketch first'
+                : k?.needs === 'feature' && !seed
+                  ? 'Add a feature to repeat first'
+                  : needsSolid,
+            run: t.act,
+          };
+        }),
       {
         id: 'edit.undo',
         title: bus.undoLabel ? `Undo ${bus.undoLabel}` : 'Undo',
@@ -545,7 +562,7 @@ export function Workspace({
         group: 'File',
         shortcut: 'Ctrl+S',
         keywords: ['download', 'spcad', 'keep'],
-        run: save,
+        run: () => void save(),
       },
       {
         id: 'file.export.step',
@@ -562,6 +579,14 @@ export function Workspace({
         keywords: ['download', '3d print', 'printing', 'mesh', 'slicer'],
         disabledReason: needsSolid,
         run: () => void exportAs('stl'),
+      },
+      {
+        id: 'file.export.3mf',
+        title: 'Export 3MF',
+        group: 'File',
+        keywords: ['download', '3d print', 'printing', 'slicer'],
+        disabledReason: needsSolid,
+        run: () => void exportAs('3mf'),
       },
       {
         id: 'view.fit',
