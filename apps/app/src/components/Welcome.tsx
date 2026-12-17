@@ -129,7 +129,9 @@ export function Welcome({
                 <Card
                   key={l.id}
                   on={level === l.id}
+                  first={i === 0 && !level}
                   onPick={() => setLevel(l.id)}
+                  onEnter={() => (pro ? setStep(1) : finish())}
                   delay={i}
                   uiId={`welcome.level.${l.id}`}
                 >
@@ -190,7 +192,9 @@ export function Welcome({
                 <Card
                   key={p.id}
                   on={mouse === p.id}
+                  first={false}
                   onPick={() => setMouse(p.id)}
+                  onEnter={finish}
                   delay={i}
                   uiId={`welcome.mouse.${p.id}`}
                 >
@@ -217,6 +221,7 @@ export function Welcome({
               <button
                 className="btn"
                 style={{ height: 44, padding: '0 20px' }}
+                data-ui-id="welcome.back"
                 onClick={() => setStep(0)}
               >
                 Back
@@ -237,26 +242,59 @@ export function Welcome({
   );
 }
 
+/**
+ * One choice in a radio group. Only the chosen card (or the first, before a
+ * choice) is a tab stop; arrow keys move and choose, Enter goes on.
+ */
 function Card({
   on,
+  first,
   onPick,
+  onEnter,
   delay,
   uiId,
   children,
 }: {
   on: boolean;
+  first: boolean;
   onPick: () => void;
+  onEnter: () => void;
   delay: number;
   uiId: string;
   children: React.ReactNode;
 }) {
+  const stop = on || first;
   return (
     <button
       type="button"
       role="radio"
       aria-checked={on}
       data-ui-id={uiId}
+      tabIndex={stop ? 0 : -1}
+      autoFocus={stop}
       onClick={onPick}
+      onKeyDown={(e) => {
+        const d =
+          e.key === 'ArrowRight' || e.key === 'ArrowDown'
+            ? 1
+            : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+              ? -1
+              : 0;
+        if (d) {
+          e.preventDefault();
+          const all = [
+            ...(e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+              '[role="radio"]',
+            ) ?? []),
+          ];
+          const next = all[(all.indexOf(e.currentTarget) + d + all.length) % all.length];
+          next?.focus();
+          next?.click();
+        } else if (e.key === 'Enter' && on) {
+          e.preventDefault();
+          onEnter();
+        }
+      }}
       className="pop"
       style={{
         animationDelay: `${delay * 50}ms`,
