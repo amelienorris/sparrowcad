@@ -183,6 +183,33 @@ describe('validateRequest', () => {
     expect(validateRequest({ ...ok, profiles: [square, {}] })).toMatch(/loft.profile/);
   });
 
+  it('checks sweep requests', () => {
+    const profile = {
+      kind: 'region',
+      plane: 'XZ',
+      outer: { kind: 'circle', center: [0, 0], radius: 2 },
+      holes: [],
+    };
+    const path = {
+      plane: 'XY',
+      segments: [
+        { kind: 'line', from: [0, 0], to: [0, 20], tag: 'a' },
+        { kind: 'arc', from: [0, 20], mid: [3, 27], to: [10, 30], tag: 'b' },
+      ],
+    };
+    const ok = { op: 'sweep', profile, path };
+    expect(validateRequest(ok)).toBeNull();
+    expect(validateRequest({ ...ok, path: { ...path, segments: [] } })).toMatch(/at least one/);
+    expect(
+      validateRequest({
+        ...ok,
+        path: { ...path, segments: [path.segments[0], { ...path.segments[1], from: [1, 20] }] },
+      }),
+    ).toMatch(/head to tail/);
+    expect(validateRequest({ ...ok, path: { ...path, plane: 'QQ' } })).toMatch(/path.plane/);
+    expect(validateRequest({ ...ok, profile: {} })).toMatch(/sweep.profile/);
+  });
+
   it('checks shell requests', () => {
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: ['f'] })).toBeNull();
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: [] })).toMatch(

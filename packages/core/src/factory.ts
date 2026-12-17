@@ -6,6 +6,7 @@ import {
   type ExtrudeFeature,
   type RevolveFeature,
   type LoftFeature,
+  type SweepFeature,
   type ShellFeature,
   type HoleFeature,
   type PatternFeature,
@@ -108,6 +109,21 @@ export function loft(doc: SparrowDocument, sketches: SketchFeature[]): LoftFeatu
     name: nextName(doc, 'loft'),
     sketches: sketches.map((s) => s.id),
     ruled: false,
+  };
+}
+
+/** Moves an outline sketch along a path sketch. */
+export function sweep(
+  doc: SparrowDocument,
+  outline: SketchFeature,
+  path: SketchFeature,
+): SweepFeature {
+  return {
+    id: newId(),
+    type: 'sweep',
+    name: nextName(doc, 'sweep'),
+    sketch: outline.id,
+    path: path.id,
   };
 }
 

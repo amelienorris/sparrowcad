@@ -433,6 +433,73 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(ring.faceNames.filter((n) => n.startsWith('r2/side:'))).toHaveLength(4);
       });
 
+      it('sweeps a circle along a bent path, and names it', async () => {
+        const r45 = 10 * Math.SQRT1_2;
+        const { shape } = await client.request({
+          op: 'sweep',
+          profile: {
+            kind: 'region',
+            plane: 'XZ',
+            outer: { kind: 'circle', center: [0, 0], radius: 2, tag: 'c' },
+            holes: [],
+          },
+          path: {
+            plane: 'XY',
+            segments: [
+              { kind: 'line', from: [0, 0], to: [0, 20], tag: 'a' },
+              { kind: 'arc', from: [0, 20], mid: [10 - r45, 20 + r45], to: [10, 30], tag: 'b' },
+              { kind: 'line', from: [10, 30], to: [30, 30], tag: 'd' },
+            ],
+          },
+          name: 'S1',
+        });
+        const v = await client.request({ op: 'measure', shape });
+        // Pappus: area times path length.
+        expect(v.volume).toBeCloseTo(Math.PI * 4 * (40 + 5 * Math.PI), 0);
+        const m = await mesh(shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'S1/end:c',
+          'S1/side:c.a',
+          'S1/side:c.b',
+          'S1/side:c.d',
+          'S1/start:c',
+        ]);
+      });
+
+      it('sweeps a tube round a square corner, holes and all', async () => {
+        const { shape } = await client.request({
+          op: 'sweep',
+          profile: {
+            kind: 'region',
+            plane: 'XZ',
+            outer: { kind: 'circle', center: [0, 0], radius: 3, tag: 'o' },
+            holes: [{ kind: 'circle', center: [0, 0], radius: 2, tag: 'i' }],
+          },
+          path: {
+            plane: 'XY',
+            segments: [
+              { kind: 'line', from: [0, 0], to: [0, 20], tag: 'a' },
+              { kind: 'line', from: [0, 20], to: [20, 20], tag: 'b' },
+            ],
+          },
+          name: 'T1',
+        });
+        const v = await client.request({ op: 'measure', shape });
+        expect(v.volume).toBeCloseTo(Math.PI * 5 * 40, 1);
+        const m = await mesh(shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'T1/end:o',
+          'T1/side:i.a',
+          'T1/side:i.b',
+          'T1/side:o.a',
+          'T1/side:o.b',
+          'T1/start:o',
+        ]);
+        await expect(
+          client.request({ op: 'sweep', profile: {}, path: {} } as never),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
       it('lofts a square into a smaller square and a circle, and names it', async () => {
         const small = {
           kind: 'polygon' as const,

@@ -14,7 +14,7 @@ import {
   activeFeatures,
   findFeature,
   PATTERNABLE,
-  usesSketch,
+  sketchesOf,
   type Feature,
   type Id,
   type SparrowDocument,
@@ -84,11 +84,7 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
     case 'feature.remove': {
       const index = part.features.findIndex((f) => f.id === cmd.id);
       if (index < 0) throw new CommandError('That feature no longer exists.');
-      const dependents = part.features.filter(
-        (f) =>
-          (usesSketch(f) && f.sketch === cmd.id) ||
-          (f.type === 'loft' && f.sketches.includes(cmd.id)),
-      );
+      const dependents = part.features.filter((f) => sketchesOf(f).includes(cmd.id));
       if (dependents.length)
         throw new CommandError(
           `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
@@ -241,6 +237,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   cut: ['depth', 'direction'],
   revolve: ['axis', 'angle'],
   loft: ['sketches', 'ruled'],
+  sweep: ['sketch', 'path'],
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
@@ -273,8 +270,7 @@ function updateParams(f: Feature, params: Record<string, unknown>): Record<strin
 export function featureInputs(doc: SparrowDocument, f: Feature): Id[] {
   const ids = new Set(doc.part.features.map((x) => x.id));
   const out = new Set<Id>();
-  if (usesSketch(f)) out.add(f.sketch);
-  if (f.type === 'loft') f.sketches.forEach((id) => out.add(id));
+  sketchesOf(f).forEach((id) => out.add(id));
   if (f.type === 'pattern' || f.type === 'mirror') f.features.forEach((id) => out.add(id));
   const names =
     f.type === 'fillet' || f.type === 'chamfer'
@@ -374,6 +370,16 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         if (!s || s.type !== 'sketch')
           throw new CommandError('A sketch to loft through is missing.');
       }
+      return;
+    }
+    case 'sweep': {
+      const outline = findFeature(doc, f.sketch);
+      const path = findFeature(doc, f.path);
+      if (!outline || outline.type !== 'sketch')
+        throw new CommandError('Pick a sketch with the outline to sweep.');
+      if (!path || path.type !== 'sketch') throw new CommandError('Pick a sketch with the path.');
+      if (f.sketch === f.path)
+        throw new CommandError('The outline and path need their own sketches.');
       return;
     }
     case 'hole': {

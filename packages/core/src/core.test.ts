@@ -15,6 +15,7 @@ import {
   sketch as emptySketchFeature,
   rectangleSketch,
   revolve,
+  sweep,
   loft,
   shell,
   hole,
@@ -296,6 +297,43 @@ describe('rebuild', () => {
     bus.execute({ type: 'feature.update', id: l.id, params: { ruled: false } });
     r = await rb.rebuild(bus.doc);
     expect(r.status.get(l.id)).toEqual({ state: 'ok' });
+  });
+
+  it('sweeps a circle along a bent path, and guards its sketches', async () => {
+    const bus = new CommandBus(createDocument());
+    const outline = circleSketch(bus, 0, 0, 2, 'XZ');
+    bus.execute({ type: 'feature.add', feature: outline });
+    const path = emptySketchFeature(bus.doc, 'XY');
+    let s = path.sketch;
+    const pt = (x: number, y: number) => {
+      const a = addPoint(s, x, y);
+      s = a.sketch;
+      return a.ids[0]!;
+    };
+    const [p0, p1, p2, p3, c] = [pt(0, 0), pt(0, 20), pt(10, 30), pt(30, 30), pt(10, 20)];
+    s = addLine(s, p0, p1).sketch;
+    s = addArc(s, c, p2, p1).sketch;
+    s = addLine(s, p2, p3).sketch;
+    bus.execute({ type: 'feature.add', feature: { ...path, sketch: s } });
+    const sw = sweep(bus.doc, outline, path);
+    bus.execute({ type: 'feature.add', feature: sw });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(sw.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo(Math.PI * 4 * (40 + 5 * Math.PI), 0);
+    expect(r.body!.mesh.faceNames.filter((n) => n.startsWith(`${sw.id}/side:`))).toHaveLength(3);
+    expect(() => bus.execute({ type: 'feature.remove', id: path.id })).toThrow(/Sweep 1 uses/);
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: sw.id, params: { path: outline.id } }),
+    ).toThrow(/their own sketches/);
+    // A branching path can't be swept along.
+    const p4 = pt(-10, 20);
+    bus.execute({ type: 'sketch.set', id: path.id, sketch: addLine(s, p1, p4).sketch });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(sw.id)).toMatchObject({ state: 'error', message: /one path/ });
+    bus.undo();
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(sw.id)).toEqual({ state: 'ok' });
   });
 
   it('exports a closed 3MF mesh in millimetres from the service STL', async () => {

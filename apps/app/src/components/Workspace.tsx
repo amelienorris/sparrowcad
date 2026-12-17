@@ -20,6 +20,10 @@ import {
   extrude as makeExtrude,
   revolve as makeRevolve,
   loft as makeLoft,
+  sweep as makeSweep,
+  sketchesOf,
+  sketchPath,
+  sketchRegions,
   fillet as makeFillet,
   pointOf,
   sketch as makeSketch,
@@ -29,7 +33,6 @@ import {
   type SketchFeature,
   type SketchSolver,
   usesEdges,
-  usesSketch,
   stlTo3mf,
   THREEMF_MIME,
 } from '@sparrowcad/core';
@@ -68,6 +71,7 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   extrude: { words: ['solid', 'pull', 'thicken', 'pad', '3d'], needs: 'sketch' },
   revolve: { words: ['spin', 'lathe', 'turn', 'rotate', 'axis'], needs: 'sketch' },
   loft: { words: ['blend', 'transition', 'between', 'profiles'], needs: 'sketch' },
+  sweep: { words: ['path', 'pipe', 'tube', 'rail', 'follow'], needs: 'sketch' },
   cut: { words: ['remove', 'pocket', 'subtract', 'carve'], needs: 'sketch' },
   hole: { words: ['drill', 'bore', 'screw'], needs: 'sketch' },
   pattern: { words: ['repeat', 'array', 'copy', 'grid'], needs: 'feature' },
@@ -173,13 +177,20 @@ export function Workspace({
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
-  const used = new Set(
-    active.flatMap((f) => (usesSketch(f) ? [f.sketch] : f.type === 'loft' ? f.sketches : [])),
-  );
+  const used = new Set(active.flatMap(sketchesOf));
   // A loft goes through every unused sketch, in tree order.
   const loftable = active.filter(
     (f): f is SketchFeature => f.type === 'sketch' && !f.suppressed && !used.has(f.id),
   );
+  // A sweep moves a one-outline sketch along a sketch that holds only a path.
+  const outlines = loftable.filter((f) => sketchRegions(f.sketch, f.plane).regions.length === 1);
+  const paths = loftable.filter(
+    (f) => sketchPath(f.sketch) && !sketchRegions(f.sketch, f.plane).regions.length,
+  );
+  const pick = <T,>(list: T[]) =>
+    list.find((f) => f === (feature as unknown)) ?? list[list.length - 1];
+  const sweepOutline = pick(outlines);
+  const sweepPath = pick(paths.filter((f) => f !== sweepOutline));
   const freeSketch =
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
@@ -241,6 +252,13 @@ export function Workspace({
         label: 'Loft',
         enabled: loftable.length >= 2,
         act: () => loftable.length >= 2 && add(makeLoft(doc, loftable)),
+      },
+      {
+        id: 'sweep',
+        icon: 'sweep',
+        label: 'Sweep',
+        enabled: !!sweepOutline && !!sweepPath,
+        act: () => sweepOutline && sweepPath && add(makeSweep(doc, sweepOutline, sweepPath)),
       },
       {
         id: 'cut',
@@ -340,6 +358,9 @@ export function Workspace({
             { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
             { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
             ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
+            ...(sweepOutline && sweepPath && (feature === sweepOutline || feature === sweepPath)
+              ? [byId('sweep')]
+              : []),
             ...(hasBody
               ? [
                   { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
@@ -351,7 +372,8 @@ export function Workspace({
           ]
         : PATTERNABLE.includes(feature.type) ||
             feature.type === 'revolve' ||
-            feature.type === 'loft'
+            feature.type === 'loft' ||
+            feature.type === 'sweep'
           ? [
               ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
               byId('fillet'),
@@ -1070,7 +1092,7 @@ export function Workspace({
               >
                 <button
                   className={
-                    t.id === 'loft' || t.id === 'mirror'
+                    t.id === 'loft' || t.id === 'sweep' || t.id === 'mirror'
                       ? 'btn ghost toolbar-tool minor'
                       : 'btn ghost toolbar-tool'
                   }

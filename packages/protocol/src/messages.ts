@@ -60,6 +60,17 @@ export interface RegionProfile {
 
 export type Profile = PolygonProfile | RegionProfile;
 
+/**
+ * A path on a plane for a sweep to follow: lines and arcs joined head to
+ * tail, in plane (u, v) coordinates. It may be open or closed.
+ */
+export interface SweepPath {
+  plane: PlaneId;
+  /** mm along the plane normal; 0 when left out. */
+  offset?: number;
+  segments: readonly ProfileSegment[];
+}
+
 export type ExtrudeDirection = 'one' | 'symmetric' | 'reverse';
 
 /** A line in a sketch plane, in plane (u, v) coordinates. */
@@ -101,6 +112,12 @@ export type GeometryRequest =
    * instead of smooth ones. Sides are named after the first profile's curves.
    */
   | { op: 'loft'; profiles: readonly Profile[]; ruled?: boolean; name?: string }
+  /**
+   * Moves a profile along a path, keeping it at the same angle to the path.
+   * Sides are named `side:<profile tag>.<path tag>`, caps `start:` and `end:`
+   * after the profile's first tag. A closed path has no caps.
+   */
+  | { op: 'sweep'; profile: Profile; path: SweepPath; name?: string }
   | { op: 'fuse'; shapes: ShapeId[] }
   /** Removes every tool from the shape. Faces the tools leave behind keep the tools' names. */
   | { op: 'cut'; shape: ShapeId; tools: ShapeId[] }
@@ -189,6 +206,7 @@ export interface RequestResultMap {
   extrude: ShapeResult;
   revolve: ShapeResult;
   loft: ShapeResult;
+  sweep: ShapeResult;
   fuse: ShapeResult;
   cut: ShapeResult;
   fillet: ShapeResult;

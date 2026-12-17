@@ -106,6 +106,39 @@ export function sketchRegions(s: Sketch, plane: PlaneId): ProfileResult {
   return { regions, openPoints };
 }
 
+/**
+ * The one path in a sketch: its lines and arcs joined end to end, from one
+ * loose end to the other, or all the way round. Null when the curves branch,
+ * fall into more than one piece, or there are none. Construction geometry and
+ * circles are ignored.
+ */
+export function sketchPath(s: Sketch): ProfileSegment[] | null {
+  const curves = s.geometry.filter(
+    (g): g is SketchLine | SketchArc => (g.kind === 'line' || g.kind === 'arc') && !g.construction,
+  );
+  if (!curves.length) return null;
+  const ends = (c: SketchLine | SketchArc): [SketchId, SketchId] =>
+    c.kind === 'line' ? [c.a, c.b] : [c.start, c.end];
+  const byPoint = new Map<SketchId, (SketchLine | SketchArc)[]>();
+  for (const c of curves) for (const p of ends(c)) byPoint.set(p, [...(byPoint.get(p) ?? []), c]);
+  if ([...byPoint.values()].some((cs) => cs.length > 2)) return null;
+  const loose = [...byPoint].filter(([, cs]) => cs.length === 1).map(([p]) => p);
+  if (loose.length !== 0 && loose.length !== 2) return null;
+  let at = loose[0] ?? ends(curves[0]!)[0];
+  const used = new Set<SketchId>();
+  const segments: ProfileSegment[] = [];
+  for (;;) {
+    const current = (byPoint.get(at) ?? []).find((c) => !used.has(c.id));
+    if (!current) break;
+    used.add(current.id);
+    const [e0, e1] = ends(current);
+    const forward = e0 === at;
+    segments.push(segmentOf(s, current, forward));
+    at = forward ? e1 : e0;
+  }
+  return used.size === curves.length ? segments : null;
+}
+
 function segmentOf(s: Sketch, c: SketchLine | SketchArc, forward: boolean): ProfileSegment {
   const xy = (id: SketchId): Vec2 => {
     const p = pointOf(s, id)!;

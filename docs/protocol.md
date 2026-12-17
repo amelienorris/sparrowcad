@@ -12,6 +12,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `extrude`    | `profile` on a plane, `depth`, `direction`   | `shape`                                       |
 | `revolve`    | `profile`, `axis` in the plane, `angle` °    | `shape`                                       |
 | `loft`       | `profiles` (2 or more, no holes), `ruled`    | `shape`                                       |
+| `sweep`      | `profile`, `path` on a plane                 | `shape`                                       |
 | `fuse`       | `shapes` (2 or more)                         | `shape`                                       |
 | `cut`        | `shape`, `tools` (1 or more)                 | `shape`                                       |
 | `fillet`     | `shape`, `radius`, `edges` selector          | `shape`                                       |
@@ -41,7 +42,11 @@ round `axis` (`origin` and `direction` in plane coordinates) by `angle` degrees;
 a full turn has no start or end caps. `loft` joins two or more profiles, in
 order, into one solid; each must be a single outline with no holes. Its sides
 are named after the first profile's curves, its caps `start` (first profile)
-and `end` (last). `ruled` uses straight surfaces between neighbours. To remove material, extrude the profile as a
+and `end` (last). `ruled` uses straight surfaces between neighbours. `sweep` moves a profile
+along a `path` (`plane`, optional `offset`, and `segments` joined head to tail,
+open or closed), keeping it at the same angle to the path, with square corners
+where the path turns. Sides are named `side:<profile tag>.<path tag>`, caps
+`start` and `end` after the profile's first tag. To remove material, extrude the profile as a
 tool and pass it to `cut`.
 
 ## Holes

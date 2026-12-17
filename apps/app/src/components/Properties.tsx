@@ -31,7 +31,7 @@ interface Props {
   axisLines: { id: string; label: string }[];
   /** Names of the features the selected pattern repeats. */
   patternSeeds: string[];
-  /** Sketches above the selected feature, in tree order, for a loft to pass through. */
+  /** Sketches above the selected feature, in tree order, for a loft or sweep to use. */
   sketchNames: { id: string; name: string }[];
   /** Ties a setting to an expression over the part's variables; null unties it. */
   onBind: (key: string, expr: string | null) => boolean;
@@ -103,6 +103,7 @@ export function Properties({
                     extrude: 'Extrude',
                     revolve: 'Revolve',
                     loft: 'Loft',
+                    sweep: 'Sweep',
                     cut: 'Cut',
                     fillet: 'Fillet',
                     chamfer: 'Chamfer',
@@ -304,6 +305,22 @@ export function Properties({
                     uiId="ruled"
                     checked={feature.ruled}
                     onChange={(ruled) => onChange({ ruled })}
+                  />
+                </>
+              )}
+              {feature.type === 'sweep' && (
+                <>
+                  <Select
+                    label="Outline"
+                    value={feature.sketch}
+                    options={sketchNames.map((s) => [s.id, s.name])}
+                    onChange={(sketch) => onChange({ sketch })}
+                  />
+                  <Select
+                    label="Path"
+                    value={feature.path}
+                    options={sketchNames.map((s) => [s.id, s.name])}
+                    onChange={(path) => onChange({ path })}
                   />
                 </>
               )}

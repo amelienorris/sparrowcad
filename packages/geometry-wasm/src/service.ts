@@ -2,6 +2,7 @@ import {
   BooleanOp,
   OcctError,
   OcctErrorCode,
+  TransitionMode,
   type EvolutionData,
   type OcctKernel,
   type ShapeHandle,
@@ -33,6 +34,7 @@ const OPS: GeometryOp[] = [
   'extrude',
   'revolve',
   'loft',
+  'sweep',
   'fuse',
   'cut',
   'fillet',
@@ -105,6 +107,8 @@ export class OcctGeometryService {
         return { shape: this.revolve(req) };
       case 'loft':
         return { shape: this.loft(req) };
+      case 'sweep':
+        return { shape: this.sweepAlong(req) };
       case 'fuse': {
         const ids = req.shapes;
         let acc = { shape: this.get(ids[0]!), names: this.names(ids[0]!) };
@@ -268,6 +272,101 @@ export class OcctGeometryService {
       return this.keep(ev.result, names);
     } finally {
       for (const h of temp) this.k.release(h);
+    }
+  }
+
+  /**
+   * Moves a profile along a path. Each outline is swept on its own, with
+   * square corners where the path turns, and the holes are cut from the
+   * outer one. Sides are named after both the profile and the path curves.
+   */
+  private sweepAlong(req: Extract<GeometryRequest, { op: 'sweep' }>): ShapeId {
+    const name = req.name ?? 'sweep';
+    const temp: ShapeHandle[] = [];
+    const t = <H extends ShapeHandle>(h: H): H => (temp.push(h), h);
+    const nearest = (edges: ShapeHandle[], centres: { x: number; y: number; z: number }[]) =>
+      edges.map((e) => {
+        const c = this.k.getLinearCenterOfMass(e);
+        let best = 0;
+        let bestD = Infinity;
+        centres.forEach((m, i) => {
+          const d = (m.x - c.x) ** 2 + (m.y - c.y) ** 2 + (m.z - c.z) ** 2;
+          if (d < bestD) [best, bestD] = [i, d];
+        });
+        return best;
+      });
+    const solids: Named[] = [];
+    try {
+      const pathAt = frameAt(
+        profileFrame({
+          kind: 'polygon',
+          plane: req.path.plane,
+          offset: req.path.offset,
+          points: [],
+        }),
+      );
+      const pathEdges = req.path.segments.map((s) =>
+        t(
+          s.kind === 'line'
+            ? this.k.makeLineEdge(pathAt(s.from), pathAt(s.to))
+            : this.k.makeArcEdge(pathAt(s.from), pathAt(s.mid), pathAt(s.to)),
+        ),
+      );
+      const spine = t(this.k.makeWire(pathEdges));
+      const spineTags = nearest(
+        this.k.getSubShapes(spine, 'edge').map(t),
+        pathEdges.map((e) => this.k.getLinearCenterOfMass(e)),
+      ).map((i) => req.path.segments[i]?.tag ?? `path${i}`);
+
+      const frame = profileFrame(req.profile);
+      const loops = loopsOf(req.profile);
+      let cap = 'profile';
+      loops.forEach((loop, li) => {
+        const tagged: { edge: ShapeHandle; tag: string; loop: number }[] = [];
+        const wire = this.wire(frame.normal, loop, frameAt(frame), t, tagged, li);
+        if (li === 0) cap = [...tagged.map((x) => x.tag)].sort()[0] ?? cap;
+        const edgeTag = nearest(
+          this.k.getSubShapes(wire, 'edge').map(t),
+          tagged.map((x) => this.k.getLinearCenterOfMass(x.edge)),
+        ).map((i) => tagged[i]?.tag ?? 'edge');
+        let ev: EvolutionData;
+        try {
+          ev = this.k.sweepWithHistory(wire, spine, [], HASH_BOUND, {
+            transitionMode: TransitionMode.RightCorner,
+          });
+        } catch (e) {
+          throw new ServiceError('CONSTRUCTION_FAILED', `sweep failed: ${(e as Error).message}`);
+        }
+        const names = carryNames(
+          this.k,
+          ev,
+          [],
+          (out) => {
+            const sg = ev.spineGeneratedIndexed;
+            for (let i = 0; i + 2 < sg.length;) {
+              const [spineEdge, profileEdge, count] = [sg[i]!, sg[i + 1]!, sg[i + 2]!];
+              const tag = `${edgeTag[profileEdge] ?? 'edge'}.${spineTags[spineEdge] ?? 'path'}`;
+              for (const pos of sg.slice(i + 3, i + 3 + count)) out[pos] ??= `${name}/side:${tag}`;
+              i += 3 + count;
+            }
+            for (const g of historyGroups(ev.edgeGeneratedIndexed))
+              for (const pos of g.faces) out[pos] ??= `${name}/side:${edgeTag[g.sub] ?? 'edge'}`;
+            for (const pos of ev.firstShapeIndexed) out[pos] ??= `${name}/start:${cap}`;
+            for (const pos of ev.lastShapeIndexed) out[pos] ??= `${name}/end:${cap}`;
+          },
+          `${name}/face`,
+        );
+        solids.push({ shape: ev.result, names });
+      });
+      if (solids.length === 1) {
+        const only = solids.pop()!;
+        return this.keep(only.shape, only.names);
+      }
+      const out = this.cutAll(solids[0]!, solids.slice(1));
+      return this.keep(out.shape, out.names);
+    } finally {
+      for (const h of temp) this.k.release(h);
+      for (const s of solids) this.k.release(s.shape);
     }
   }
 
@@ -593,6 +692,17 @@ interface Named {
 }
 
 /** A profile's plane, moved `offset` along its normal. */
+/** Maps plane (u, v) coordinates to world points. */
+function frameAt(frame: PlaneFrame) {
+  const { origin: o, u, v } = frame;
+  return (p: Vec2) =>
+    xyz([
+      o[0] + p[0] * u[0] + p[1] * v[0],
+      o[1] + p[0] * u[1] + p[1] * v[1],
+      o[2] + p[0] * u[2] + p[1] * v[2],
+    ]);
+}
+
 function profileFrame(profile: Profile): PlaneFrame {
   const f = PLANE_FRAMES[profile.plane];
   return { ...f, origin: add(f.origin, f.normal, profile.offset ?? 0) };
