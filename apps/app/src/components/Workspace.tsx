@@ -53,12 +53,27 @@ import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
+import { CommandPalette } from './CommandPalette';
+import type { PaletteAction } from '../palette';
 import { readAutosave, writeAutosave } from '../autosave';
 import { ExplainCard, hasExplain } from './Explain';
 
 const PLA_DENSITY = 1.24; // g/cm³
 
 const COACH_KEY = 'sparrowcad.coach.done';
+
+/** Plain words people search the palette with, and what each tool needs first. */
+const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'feature' }> = {
+  extrude: { words: ['solid', 'pull', 'thicken', 'pad', '3d'], needs: 'sketch' },
+  revolve: { words: ['spin', 'lathe', 'turn', 'rotate', 'axis'], needs: 'sketch' },
+  cut: { words: ['remove', 'pocket', 'subtract', 'carve'], needs: 'sketch' },
+  hole: { words: ['drill', 'bore', 'screw'], needs: 'sketch' },
+  pattern: { words: ['repeat', 'array', 'copy', 'grid'], needs: 'feature' },
+  mirror: { words: ['flip', 'symmetry', 'reflect', 'copy'], needs: 'feature' },
+  fillet: { words: ['round', 'edges', 'smooth', 'corner'] },
+  shell: { words: ['hollow', 'wall', 'thickness', 'box'] },
+  chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
+};
 
 export function Workspace({
   geometry,
@@ -108,6 +123,7 @@ export function Workspace({
   const [editing, setEditing] = useState<Id | null>(null);
   const [solver, setSolver] = useState<SketchSolver | null>(null);
   const [engineName, setEngineName] = useState<Engine | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => {
     void engine.then(setEngineName);
   }, [engine]);
@@ -424,11 +440,186 @@ export function Workspace({
       } else if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void keys.current.openFile();
+      } else if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [bus]);
+
+  const paletteActions = (): PaletteAction[] => {
+    const needsSolid = hasBody ? undefined : 'Make a solid first';
+    const planes = [
+      ['top', 'XY', 'Top'],
+      ['front', 'XZ', 'Front'],
+      ['right', 'YZ', 'Right'],
+    ] as const;
+    const list: PaletteAction[] = [
+      ...planes.map(([id, plane, label]) => ({
+        id: `create.sketch.${id}`,
+        title: `New sketch on ${label}`,
+        group: 'Create' as const,
+        keywords: ['draw', 'plane', plane, 'rectangle', 'circle', 'line'],
+        run: () => add(makeSketch(doc, plane)),
+      })),
+      // Every toolbar tool, so the palette never falls behind the toolbar.
+      ...tools
+        .filter((t) => t.id !== 'sketch')
+        .map((t) => {
+          const k = TOOL_KEYWORDS[t.id];
+          return {
+            id: `create.${t.id}`,
+            title: t.id === 'extrude' && freeSketch ? `Extrude ${freeSketch.name}` : t.label,
+            group: 'Create' as const,
+            keywords: k?.words,
+            disabledReason: t.enabled
+              ? undefined
+              : k?.needs === 'sketch' && !freeSketch
+                ? 'Draw a sketch first'
+                : k?.needs === 'feature' && !seed
+                  ? 'Add a feature to repeat first'
+                  : needsSolid,
+            run: t.act,
+          };
+        }),
+      {
+        id: 'edit.undo',
+        title: bus.undoLabel ? `Undo ${bus.undoLabel}` : 'Undo',
+        group: 'Edit',
+        shortcut: 'Ctrl+Z',
+        disabledReason: bus.canUndo ? undefined : 'Nothing to undo',
+        run: () => bus.undo(),
+      },
+      {
+        id: 'edit.redo',
+        title: bus.redoLabel ? `Redo ${bus.redoLabel}` : 'Redo',
+        group: 'Edit',
+        shortcut: 'Ctrl+Shift+Z',
+        disabledReason: bus.canRedo ? undefined : 'Nothing to redo',
+        run: () => bus.redo(),
+      },
+    ];
+    if (feature) {
+      const f = feature;
+      list.push(
+        {
+          id: 'edit.feature.edit',
+          title: f.type === 'sketch' ? `Edit ${f.name}` : `Change ${f.name}`,
+          group: 'Edit',
+          keywords: ['selected', 'modify', 'open'],
+          run: () => {
+            setSelected(f.id);
+            if (f.type === 'sketch') setEditing(f.id);
+          },
+        },
+        {
+          id: 'edit.feature.suppress',
+          title: `${f.suppressed ? 'Unsuppress' : 'Suppress'} ${f.name}`,
+          group: 'Edit',
+          keywords: ['selected', 'hide', 'show', 'disable', 'enable', 'skip'],
+          run: () => run({ type: 'feature.suppress', id: f.id, suppressed: !f.suppressed }),
+        },
+        {
+          id: 'edit.feature.delete',
+          title: `Delete ${f.name}`,
+          group: 'Edit',
+          keywords: ['selected', 'remove'],
+          run: () => run({ type: 'feature.remove', id: f.id }),
+        },
+      );
+    }
+    if (part.rollback !== null)
+      list.push({
+        id: 'edit.rollback.end',
+        title: 'Move rollback bar to the end',
+        group: 'Edit',
+        keywords: ['roll forward', 'all features', 'history'],
+        run: () => run({ type: 'part.rollback', position: null }),
+      });
+    list.push(
+      {
+        id: 'edit.rename',
+        title: 'Rename document',
+        group: 'Edit',
+        keywords: ['name', 'title'],
+        run: () =>
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLInputElement>('[data-ui-id="header.docname"]')?.select(),
+          ),
+      },
+      {
+        id: 'file.open',
+        title: 'Open file',
+        group: 'File',
+        shortcut: 'Ctrl+O',
+        keywords: ['load', 'spcad'],
+        run: () => void openFile(),
+      },
+      {
+        id: 'file.save',
+        title: 'Save',
+        group: 'File',
+        shortcut: 'Ctrl+S',
+        keywords: ['download', 'spcad', 'keep'],
+        run: () => void save(),
+      },
+      {
+        id: 'file.export.step',
+        title: 'Export STEP',
+        group: 'File',
+        keywords: ['download', 'cad', 'stp'],
+        disabledReason: needsSolid,
+        run: () => void exportAs('step'),
+      },
+      {
+        id: 'file.export.stl',
+        title: 'Export STL',
+        group: 'File',
+        keywords: ['download', '3d print', 'printing', 'mesh', 'slicer'],
+        disabledReason: needsSolid,
+        run: () => void exportAs('stl'),
+      },
+      {
+        id: 'file.export.3mf',
+        title: 'Export 3MF',
+        group: 'File',
+        keywords: ['download', '3d print', 'printing', 'slicer'],
+        disabledReason: needsSolid,
+        run: () => void exportAs('3mf'),
+      },
+      {
+        id: 'view.fit',
+        title: 'Zoom to fit',
+        group: 'View',
+        keywords: ['camera', 'center', 'frame', 'reset view'],
+        run: () => setFitKey((k) => k + 1),
+      },
+      {
+        id: 'view.theme',
+        title: prefs.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
+        group: 'View',
+        keywords: ['theme', 'colors', 'night', 'day'],
+        run: () => onPrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' }),
+      },
+      {
+        id: 'view.settings',
+        title: 'Experience settings',
+        group: 'View',
+        keywords: ['preferences', 'mouse', 'beginner', 'expert', 'level'],
+        run: onReopenWelcome,
+      },
+      ...part.features.map((f) => ({
+        id: `go.${f.id}`,
+        title: f.name,
+        group: 'Go to' as const,
+        keywords: ['select', 'feature', f.type],
+        run: () => setSelected(f.id),
+      })),
+    );
+    return list;
+  };
 
   const startPicking = async (f: Feature) => {
     if (!usesEdges(f) && f.type !== 'shell') return;
@@ -552,8 +743,8 @@ export function Workspace({
           flex: 'none',
           display: 'flex',
           alignItems: 'center',
-          gap: 12,
-          padding: '0 16px',
+          gap: 'var(--space-3)',
+          padding: '0 var(--space-4)',
           background: 'var(--surface)',
           borderBottom: '1px solid var(--line)',
         }}
@@ -576,7 +767,7 @@ export function Workspace({
           onRename={(name) => run({ type: 'document.rename', name })}
           saved={!unsaved}
         />
-        <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
+        <div style={{ display: 'flex', gap: 2, marginLeft: 'var(--space-2)' }}>
           <button
             className="btn ghost icon"
             data-ui-id="header.undo"
@@ -599,6 +790,15 @@ export function Workspace({
           </button>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            className="btn ghost icon"
+            data-ui-id="header.palette"
+            aria-label="Find an action"
+            title="Find an action (Ctrl+K)"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Icon name="search" />
+          </button>
           <button
             className="btn ghost"
             data-ui-id="header.open"
@@ -791,7 +991,7 @@ export function Workspace({
               scrollbarWidth: 'thin',
               display: 'flex',
               gap: 2,
-              padding: 4,
+              padding: 'var(--space-1)',
               background: 'var(--surface)',
               border: '1px solid var(--line)',
               borderRadius: 12,
@@ -903,7 +1103,7 @@ export function Workspace({
                 bottom: 20,
                 display: 'flex',
                 alignItems: 'center',
-                gap: 12,
+                gap: 'var(--space-3)',
                 padding: '10px 14px',
                 borderRadius: 12,
                 background: 'var(--surface)',
@@ -1014,6 +1214,9 @@ export function Workspace({
         </div>
       </div>
 
+      {paletteOpen && (
+        <CommandPalette actions={paletteActions()} onClose={() => setPaletteOpen(false)} />
+      )}
       <footer
         data-ui-id="status"
         style={{
@@ -1021,8 +1224,8 @@ export function Workspace({
           flex: 'none',
           display: 'flex',
           alignItems: 'center',
-          gap: 16,
-          padding: '0 16px',
+          gap: 'var(--space-4)',
+          padding: '0 var(--space-4)',
           background: 'var(--surface)',
           borderTop: '1px solid var(--line)',
           fontSize: 'var(--text-sm)',

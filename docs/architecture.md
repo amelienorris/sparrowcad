@@ -64,7 +64,12 @@
   edits saved in the app are never overwritten. Exports land only next to the
   file.
 
+- **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
+  (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round
+  edges" finds Fillet), stay listed when they can't run with the reason why,
+  and each has a stable id used as `palette.item.<id>` for lessons.
+
 ## What comes next
 
-1. Command palette, context bar on selection, explain-on-hover, first walkthroughs.
+1. Context bar on selection, explain-on-hover, first walkthroughs.
 2. Live link between the MCP server and a running app, so assistant previews show in the viewport for a person to accept.

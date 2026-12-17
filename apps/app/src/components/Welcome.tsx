@@ -74,7 +74,13 @@ export function Welcome({
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <header
-        style={{ height: 64, display: 'flex', alignItems: 'center', gap: 12, padding: '0 24px' }}
+        style={{
+          height: 64,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 'var(--space-3)',
+          padding: '0 var(--space-6)',
+        }}
       >
         <Logo theme={prefs.theme} size={38} />
         <span style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 18 }}>
@@ -97,13 +103,18 @@ export function Welcome({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 24,
+          padding: 'var(--space-6)',
           overflow: 'auto',
         }}
       >
         {step === 0 ? (
           <section
-            style={{ width: 'min(880px, 100%)', display: 'flex', flexDirection: 'column', gap: 32 }}
+            style={{
+              width: 'min(880px, 100%)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--space-8)',
+            }}
           >
             <h1
               className="pop"
@@ -123,7 +134,7 @@ export function Welcome({
               style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-                gap: 16,
+                gap: 'var(--space-4)',
               }}
             >
               {LEVELS.map((l, i) => (
@@ -160,7 +171,12 @@ export function Welcome({
           </section>
         ) : (
           <section
-            style={{ width: 'min(720px, 100%)', display: 'flex', flexDirection: 'column', gap: 32 }}
+            style={{
+              width: 'min(720px, 100%)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--space-8)',
+            }}
           >
             <h1
               className="pop"
@@ -180,7 +196,7 @@ export function Welcome({
               style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                gap: 16,
+                gap: 'var(--space-4)',
               }}
             >
               {PRESETS.map((p, i) => (
@@ -201,9 +217,9 @@ export function Welcome({
                     style={{
                       display: 'grid',
                       gridTemplateColumns: 'auto 1fr',
-                      gap: '4px 12px',
+                      gap: 'var(--space-1) var(--space-3)',
                       fontSize: 'var(--text-sm)',
-                      marginTop: 8,
+                      marginTop: 'var(--space-2)',
                     }}
                   >
                     <span style={{ color: 'var(--muted)' }}>Orbit</span>
@@ -214,7 +230,7 @@ export function Welcome({
                 </Card>
               ))}
             </div>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-3)' }}>
               <button
                 className="btn"
                 style={{ height: 44, padding: '0 20px' }}

@@ -133,7 +133,7 @@ export function FeatureTree({
       }}
       style={{
         height: 3,
-        margin: '0 8px',
+        margin: '0 var(--space-2)',
         borderRadius: 2,
         background: over === pos ? 'var(--brand-strong)' : 'transparent',
       }}
@@ -171,7 +171,7 @@ export function FeatureTree({
         style={{
           display: 'flex',
           flexDirection: 'column',
-          padding: '0 8px 12px',
+          padding: '0 var(--space-2) var(--space-3)',
           overflowY: 'auto',
           flex: 1,
           minHeight: 0,
@@ -338,7 +338,10 @@ export function FeatureTree({
                     }}
                   />
                 )}
-                <span className="row-actions" style={{ display: 'flex', paddingRight: 4 }}>
+                <span
+                  className="row-actions"
+                  style={{ display: 'flex', paddingRight: 'var(--space-1)' }}
+                >
                   <button
                     type="button"
                     className="btn ghost icon"
@@ -578,7 +581,7 @@ function RollbackBar({
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 8,
+        gap: 'var(--space-2)',
         width: '100%',
         padding: '6px 8px',
         border: 0,

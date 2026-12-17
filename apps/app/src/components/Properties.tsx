@@ -74,8 +74,10 @@ export function Properties({
         }}
       >
         {!feature ? (
-          <div style={{ padding: 16, color: 'var(--muted)', fontSize: 'var(--text-md)' }}>
-            <h2 className="eyebrow" style={{ marginBottom: 8 }}>
+          <div
+            style={{ padding: 'var(--space-4)', color: 'var(--muted)', fontSize: 'var(--text-md)' }}
+          >
+            <h2 className="eyebrow" style={{ marginBottom: 'var(--space-2)' }}>
               Properties
             </h2>
             Select a feature to edit it.
@@ -84,11 +86,11 @@ export function Properties({
           <>
             <div
               style={{
-                padding: 16,
+                padding: 'var(--space-4)',
                 borderBottom: '1px solid var(--line)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 4,
+                gap: 'var(--space-1)',
               }}
             >
               <span className="eyebrow" style={{ fontSize: 'var(--text-xs)' }}>
@@ -114,19 +116,19 @@ export function Properties({
                 role="alert"
                 data-ui-id="properties.error"
                 style={{
-                  margin: 16,
+                  margin: 'var(--space-4)',
                   marginBottom: 0,
-                  padding: 12,
+                  padding: 'var(--space-3)',
                   borderRadius: 12,
                   background: 'var(--redtint)',
                   color: 'var(--redtext)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 8,
+                  gap: 'var(--space-2)',
                   fontSize: 'var(--text-md)',
                 }}
               >
-                <span style={{ display: 'flex', gap: 8, fontWeight: 600 }}>
+                <span style={{ display: 'flex', gap: 'var(--space-2)', fontWeight: 600 }}>
                   <Icon name="alert" />
                   {status.message}
                 </span>
@@ -144,7 +146,14 @@ export function Properties({
                 )}
               </div>
             )}
-            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div
+              style={{
+                padding: 'var(--space-4)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 'var(--space-4)',
+              }}
+            >
               {feature.type === 'sketch' && (
                 <>
                   <Select
@@ -302,7 +311,7 @@ export function Properties({
                     }}
                   >
                     <span style={{ fontWeight: 500 }}>Open faces</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                       <span data-ui-id="properties.faces" style={{ flex: 1 }}>
                         {picking === null
                           ? `${feature.faces.length} picked`
@@ -383,7 +392,7 @@ export function Properties({
                   >
                     <span style={{ fontWeight: 500 }}>Edges</span>
                     {picking === null ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                         <span data-ui-id="properties.edges" style={{ flex: 1 }}>
                           {feature.edges.kind === 'all'
                             ? 'All edges'
@@ -409,7 +418,7 @@ export function Properties({
                         </button>
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                         <span data-ui-id="properties.edges" style={{ flex: 1 }}>
                           {picking === 0 ? 'Click edges in the view' : `${picking} picked`}
                         </span>
@@ -499,7 +508,7 @@ function SketchHelp() {
 
 function Legend({ color, text }: { color: string; text: string }) {
   return (
-    <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+    <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
       <span style={{ width: 10, height: 3, borderRadius: 2, background: color }} />
       {text}
     </span>
@@ -615,7 +624,7 @@ function NumberField({
   const key = uiId ?? label.toLowerCase();
   const id = `field-${key}`;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
       <label
         htmlFor={id}
         style={{
@@ -650,7 +659,7 @@ function NumberField({
             style={{
               width: expr !== undefined || !Number.isFinite(Number(draft)) ? 128 : 72,
               height: 32,
-              padding: '0 8px',
+              padding: '0 var(--space-2)',
               textAlign: 'right',
               border: `1px solid ${expr !== undefined ? 'var(--brand)' : 'var(--line)'}`,
               borderRadius: 8,
@@ -899,7 +908,7 @@ function Check({
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 8,
+        gap: 'var(--space-2)',
         fontSize: 'var(--text-md)',
         fontWeight: 500,
       }}
