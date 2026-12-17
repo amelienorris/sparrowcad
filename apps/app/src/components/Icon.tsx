@@ -36,6 +36,7 @@ const PATHS = {
   arc: 'M5 18a9 9 0 0 1 14-10M12 18h.01',
   slot: 'M8 8h8a4 4 0 0 1 0 8H8a4 4 0 0 1 0-8zM8 12h.01M16 12h.01',
   trim: 'M6 7a2 2 0 1 0 0 .01M6 17a2 2 0 1 0 0 .01M7.5 8.5L19 18M7.5 15.5L19 6',
+  offset: 'M4 9h11a3 3 0 0 1 3 3v8M4 4h12a7 7 0 0 1 7 7v9',
   // Welcome: experience levels without a tool of their own.
   start: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   expert: 'M4 7h16M4 12h10M4 17h6M17 14l3 3-3 3',
