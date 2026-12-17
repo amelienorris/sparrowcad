@@ -853,7 +853,7 @@ export function Workspace({
               >
                 Start with a sketch
               </p>
-              <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--muted)' }}>
+              <p style={{ margin: '6px 0 0', fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
                 Then extrude it into a solid.
               </p>
             </div>
@@ -896,7 +896,7 @@ export function Workspace({
                 background: 'var(--surface)',
                 border: '1px solid var(--line)',
                 boxShadow: '0 12px 32px rgba(22,33,58,.18)',
-                fontSize: 13,
+                fontSize: 'var(--text-md)',
               }}
             >
               <span style={{ color: 'var(--red)', display: 'flex' }}>
@@ -934,7 +934,7 @@ export function Workspace({
                 background: 'var(--surface)',
                 border: '1px solid var(--line)',
                 boxShadow: '0 12px 32px rgba(22,33,58,.18)',
-                fontSize: 13,
+                fontSize: 'var(--text-md)',
               }}
             >
               <span style={{ color: 'var(--brand-strong)', display: 'flex' }}>
@@ -1001,7 +1001,7 @@ export function Workspace({
           padding: '0 16px',
           background: 'var(--surface)',
           borderTop: '1px solid var(--line)',
-          fontSize: 12,
+          fontSize: 'var(--text-sm)',
           color: 'var(--muted)',
         }}
       >
@@ -1134,11 +1134,13 @@ function DocName({
           padding: 0,
           border: 0,
           background: 'transparent',
-          fontSize: 13,
+          fontSize: 'var(--text-md)',
           fontWeight: 600,
         }}
       />
-      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{saved ? 'Saved' : 'Not saved'}</span>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
+        {saved ? 'Saved' : 'Not saved'}
+      </span>
     </div>
   );
 }
@@ -1170,7 +1172,9 @@ function MenuItem({
       }}
     >
       <span style={{ fontWeight: 600 }}>{label}</span>
-      <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>{sub}</span>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)', fontWeight: 400 }}>
+        {sub}
+      </span>
     </button>
   );
 }

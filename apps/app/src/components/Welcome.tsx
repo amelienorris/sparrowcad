@@ -139,8 +139,10 @@ export function Welcome({
                   <span style={{ color: 'var(--accenttext)', display: 'flex' }}>
                     <Icon name={l.icon} size={28} />
                   </span>
-                  <span style={{ fontWeight: 600, fontSize: 16 }}>{l.title}</span>
-                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>{l.desc}</span>
+                  <span style={{ fontWeight: 600, fontSize: 'var(--text-lg)' }}>{l.title}</span>
+                  <span style={{ fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
+                    {l.desc}
+                  </span>
                 </Card>
               ))}
             </div>
@@ -191,14 +193,16 @@ export function Welcome({
                   delay={i}
                   uiId={`welcome.mouse.${p.id}`}
                 >
-                  <span style={{ fontWeight: 600, fontSize: 16 }}>{p.title}</span>
-                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>{p.desc}</span>
+                  <span style={{ fontWeight: 600, fontSize: 'var(--text-lg)' }}>{p.title}</span>
+                  <span style={{ fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
+                    {p.desc}
+                  </span>
                   <span
                     style={{
                       display: 'grid',
                       gridTemplateColumns: 'auto 1fr',
                       gap: '4px 12px',
-                      fontSize: 12,
+                      fontSize: 'var(--text-sm)',
                       marginTop: 8,
                     }}
                   >

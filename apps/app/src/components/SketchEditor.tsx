@@ -935,7 +935,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
             borderRadius: 10,
             background: 'var(--surface)',
             border: '1px solid var(--line)',
-            fontSize: 12,
+            fontSize: 'var(--text-sm)',
           }}
         >
           <span
@@ -960,7 +960,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
               position: 'absolute',
               right: 12,
               bottom: 12,
-              fontSize: 12,
+              fontSize: 'var(--text-sm)',
               color: 'var(--muted)',
               fontVariantNumeric: 'tabular-nums',
             }}
@@ -1509,7 +1509,7 @@ function TypedSize({
         borderRadius: 8,
         background: 'var(--surface)',
         fontWeight: 600,
-        fontSize: 13,
+        fontSize: 'var(--text-md)',
       }}
     />
   );
@@ -1566,7 +1566,7 @@ function DimensionInput({
         borderRadius: 8,
         background: 'var(--surface)',
         fontWeight: 600,
-        fontSize: 13,
+        fontSize: 'var(--text-md)',
       }}
     />
   );
@@ -1621,7 +1621,7 @@ function ConstrainMenu({ actions }: { actions: MenuAction[] }) {
               borderRadius: 9,
               background: 'var(--minttint)',
               color: 'var(--accenttext)',
-              fontSize: 11,
+              fontSize: 'var(--text-xs)',
               fontWeight: 600,
               display: 'inline-flex',
               alignItems: 'center',
