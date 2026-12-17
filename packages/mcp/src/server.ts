@@ -16,6 +16,13 @@ const shape = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('circle'), radius: z.number(), center: point.optional() }),
   z.object({ kind: z.literal('point'), center: point }),
+  z.object({
+    kind: z.literal('slot'),
+    length: z.number().describe('mm between the centres of the round ends'),
+    width: z.number(),
+    center: point.optional(),
+    angle: z.number().optional().describe('degrees from the X axis, default 0'),
+  }),
 ]);
 const plane = z.enum(['top', 'front', 'right']);
 const direction = z.enum(['one', 'symmetric', 'reverse']);

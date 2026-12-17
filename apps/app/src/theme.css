@@ -267,6 +267,12 @@ button:disabled {
 .sketch-toolbar > * {
   flex: none;
 }
+@container (max-width: 1000px) {
+  .sketch-toolbar .minor .tool-label,
+  .wide-only {
+    display: none !important;
+  }
+}
 @container (max-width: 760px) {
   .tool-label,
   .wide-only {
