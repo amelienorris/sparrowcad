@@ -42,7 +42,6 @@ class Kernel {
   nlohmann::json revolve(const nlohmann::json& req);
   nlohmann::json loft(const nlohmann::json& req);
   nlohmann::json draft(const nlohmann::json& req);
-  nlohmann::json thread(const nlohmann::json& req);
   nlohmann::json sweepAlong(const nlohmann::json& req);
   nlohmann::json fuse(const nlohmann::json& req);
   nlohmann::json cut(const nlohmann::json& req);
@@ -63,8 +62,7 @@ class Kernel {
   };
   Kept sweep(const std::vector<nlohmann::json>& loops, const Frame& frame, const std::string& name,
              const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>& make);
-  /// Unifies split faces afterwards unless `simplify` is off, which helical faces need.
-  Kept cutAll(const Kept& body, const std::vector<Kept>& tools, bool simplify = true);
+  Kept cutAll(const Kept& body, const std::vector<Kept>& tools);
   nlohmann::json edgeOp(const nlohmann::json& req);
   const Kept& get(const nlohmann::json& id) const;
   std::string keep(TopoDS_Shape shape, Names faces);

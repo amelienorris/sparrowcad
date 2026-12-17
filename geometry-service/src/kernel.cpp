@@ -27,13 +27,7 @@
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
-#include <BRepAlgoAPI_Common.hxx>
-#include <BRepLib.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
-#include <BRepPrimAPI_MakeCylinder.hxx>
-#include <BRepTools.hxx>
-#include <Geom2d_Line.hxx>
-#include <Geom_CylindricalSurface.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
@@ -512,13 +506,13 @@ json Kernel::cut(const json& req) {
 }
 
 /// Cuts tools from a body one by one.
-Kernel::Kept Kernel::cutAll(const Kept& body, const std::vector<Kept>& tools, bool simplify) {
+Kernel::Kept Kernel::cutAll(const Kept& body, const std::vector<Kept>& tools) {
   TopoDS_Shape acc = body.shape;
   Names accNames = body.faces;
   for (const Kept& tool : tools) {
     BRepAlgoAPI_Cut op(acc, tool.shape);
     if (!op.IsDone() || op.HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "cut failed");
-    if (simplify) op.SimplifyResult(Standard_True, Standard_True, 1e-6);
+    op.SimplifyResult(Standard_True, Standard_True, 1e-6);
     const TopoDS_Shape result = op.Shape();
     Names names = carryNames(
         op, result, {{acc, accNames}, {tool.shape, tool.faces}}, [](const auto&, auto&) {},
@@ -654,106 +648,6 @@ json Kernel::draft(const json& req) {
       },
       req.value("name", "draft") + "/face");
   return {{"shape", keep(result, std::move(names))}};
-}
-
-/// Cuts an ISO metric thread into a cylindrical face, along its whole length.
-/// The groove is a trapezoid in the meridian plane swept along a helix, run a
-/// turn past each end and trimmed flat level with the face's ends.
-json Kernel::thread(const json& req) {
-  const Kept& src = get(req["shape"]);
-  const std::string faceName = req["face"];
-  const std::string name = req.value("name", "thread");
-  const auto r = resolveEdges(src.faces, {faceName});
-  if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing faces: " + faceName);
-  const TopoDS_Face face = TopoDS::Face(subShapes(src.shape, TopAbs_FACE)(r.positions[0] + 1));
-  BRepAdaptor_Surface surf(face);
-  if (surf.GetType() != GeomAbs_Cylinder) throw ServiceError("BAD_REQUEST", faceName + " is not round");
-  const gp_Cylinder cyl = surf.Cylinder();
-  const gp_Ax3 pos = cyl.Position();
-  const gp_Dir axis = pos.Direction();
-  const gp_Dir xDir = pos.XDirection();
-  double u0, u1, v0, v1;
-  BRepTools::UVBounds(face, u0, u1, v0, v1);
-  const double um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
-  // The normal points out of the material: away from the axis on a shaft.
-  BRepLProp_SLProps props(surf, um, vm, 1, 1e-7);
-  gp_Dir n = props.Normal();
-  if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
-  const gp_Pnt p = props.Value();
-  const gp_Pnt onAxis = pos.Location().Translated(gp_Vec(axis) * vm);
-  const bool inside = gp_Vec(n).Dot(gp_Vec(onAxis, p)) < 0;
-
-  const double pitch = req["pitch"].get<double>();
-  const double radius = cyl.Radius();
-  const double depth = 5.0 / 8 * std::sqrt(3.0) * pitch / 2;
-  const double root = inside ? radius + depth : radius - depth;
-  const double coverHalf = inside ? 3 * pitch / 8 : 7 * pitch / 16;
-  const double rootHalf = inside ? pitch / 16 : pitch / 8;
-  if (root <= 0) throw ServiceError("BAD_REQUEST", "the pitch is too coarse for this face");
-
-  // Carry the flanks a little past the cover so no face lies on the cylinder.
-  const double s = 0.2;
-  const double outer = radius + s * (radius - root);
-  const double outerHalf = coverHalf + s * (coverHalf - rootHalf);
-  const double start = v0 - pitch;
-  const gp_Pnt base = pos.Location().Translated(gp_Vec(axis) * start);
-  auto at = [&](double rad, double z) {
-    return base.Translated(gp_Vec(xDir) * rad + gp_Vec(axis) * z);
-  };
-  BRepBuilderAPI_MakeWire profile;
-  const gp_Pnt q[4] = {at(outer, -outerHalf), at(root, -rootHalf), at(root, rootHalf),
-                       at(outer, outerHalf)};
-  for (int i = 0; i < 4; ++i) profile.Add(BRepBuilderAPI_MakeEdge(q[i], q[(i + 1) % 4]));
-
-  const double mid = (outer + root) / 2;
-  Handle(Geom_CylindricalSurface) helixSurf =
-      new Geom_CylindricalSurface(gp_Ax3(base, axis, xDir), mid);
-  const gp_Vec2d lead(2 * M_PI, pitch);
-  Handle(Geom2d_Line) line = new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(lead));
-  const double turns = (v1 - v0) / pitch + 2;
-  TopoDS_Edge helix = BRepBuilderAPI_MakeEdge(line, helixSurf, 0, turns * lead.Magnitude());
-  BRepLib::BuildCurves3d(helix);
-  const TopoDS_Wire spine = BRepBuilderAPI_MakeWire(helix);
-
-  BRepOffsetAPI_MakePipeShell pipe(spine);
-  pipe.SetMode(axis);
-  pipe.Add(profile.Wire());
-  pipe.Build();
-  if (!pipe.IsDone() || !pipe.MakeSolid()) throw ServiceError("CONSTRUCTION_FAILED", "thread failed");
-  const TopoDS_Shape slab =
-      BRepPrimAPI_MakeCylinder(gp_Ax2(pos.Location().Translated(gp_Vec(axis) * v0), axis, xDir),
-                               std::max(outer, root) + pitch, v1 - v0)
-          .Shape();
-  BRepAlgoAPI_Common trim(pipe.Shape(), slab);
-  if (!trim.IsDone() || trim.HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "thread failed");
-  const TopoDS_Shape groove = trim.Shape();
-
-  // Name the groove's faces by where they lie; any crest left keeps the face's name.
-  const auto gFaces = subShapes(groove, TopAbs_FACE);
-  Names names;
-  for (int i = 1; i <= gFaces.Extent(); ++i) {
-    const TopoDS_Face g = TopoDS::Face(gFaces(i));
-    BRepAdaptor_Surface gs(g);
-    if (gs.GetType() == GeomAbs_Plane) {
-      names.push_back(name + "/end");
-      continue;
-    }
-    if (gs.GetType() == GeomAbs_Cylinder) {
-      names.push_back(std::abs(gs.Cylinder().Radius() - root) < 1e-6 * (1 + root) ? name + "/root"
-                                                                               : faceName);
-      continue;
-    }
-    double a0, a1, b0, b1;
-    BRepTools::UVBounds(g, a0, a1, b0, b1);
-    BRepLProp_SLProps gp(gs, (a0 + a1) / 2, (b0 + b1) / 2, 1, 1e-7);
-    gp_Dir gn = gp.Normal();
-    if (g.Orientation() == TopAbs_REVERSED) gn.Reverse();
-    // The groove's own normal: the lower flank faces down the axis.
-    names.push_back(name + (gn.Dot(axis) < 0 ? "/flank:lower" : "/flank:upper"));
-  }
-  // Unifying faces round a helix can take minutes, so leave them split.
-  Kept out = cutAll(src, {{groove, std::move(names)}}, false);
-  return {{"shape", keep(out.shape, std::move(out.faces))}};
 }
 
 json Kernel::tessellate(const json& req) {

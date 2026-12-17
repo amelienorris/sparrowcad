@@ -654,7 +654,13 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         ).rejects.toMatchObject({ code: 'NOT_FOUND' });
       });
 
-      it('threads a shaft and a bore', async () => {
+      it('threads a shaft and a bore, where the service can', async () => {
+        if (!(await client.hello()).ops.includes('thread')) {
+          await expect(
+            client.request({ op: 'thread', shape: 'x', face: 'f', pitch: 1 }),
+          ).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+          return;
+        }
         const rod = await client.request({
           op: 'extrude',
           profile: {
