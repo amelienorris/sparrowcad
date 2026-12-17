@@ -15,6 +15,7 @@ import {
   sketch as emptySketchFeature,
   rectangleSketch,
   revolve,
+  loft,
   shell,
   hole,
   pattern,
@@ -263,6 +264,38 @@ describe('rebuild', () => {
   let geometry: GeometryClient;
   beforeAll(async () => {
     ({ client: geometry } = await createNodeGeometryClient());
+  });
+
+  it('lofts a square into a smaller one above it, and guards its sketches', async () => {
+    const bus = new CommandBus(createDocument());
+    const base = rectangleSketch(bus.doc, 'XY', 20, 20);
+    bus.execute({ type: 'feature.add', feature: base });
+    const top = { ...rectangleSketch(bus.doc, 'XY', 10, 10), offset: 20 };
+    bus.execute({ type: 'feature.add', feature: top });
+    const l = loft(bus.doc, [base, top]);
+    bus.execute({ type: 'feature.add', feature: { ...l, ruled: true } });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.status.get(l.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeCloseTo((20 / 3) * (400 + 100 + 200), 1);
+    expect(r.body!.mesh.faceNames.filter((n) => n.startsWith(`${l.id}/side:`))).toHaveLength(4);
+    // Its sketches can't go, or move below it.
+    expect(() => bus.execute({ type: 'feature.remove', id: top.id })).toThrow(/Loft 1 uses/);
+    expect(() => bus.execute({ type: 'feature.move', id: top.id, to: 3 })).toThrow(
+      /Loft 1 builds on Sketch 2/,
+    );
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: l.id, params: { sketches: [base.id] } }),
+    ).toThrow(/at least two/);
+    // A sketch with two outlines can't be lofted.
+    const two = addRectangle(top.sketch, 20, 20, 30, 30).sketch;
+    bus.execute({ type: 'sketch.set', id: top.id, sketch: two });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(l.id)).toMatchObject({ state: 'error', message: /exactly one outline/ });
+    bus.undo();
+    bus.execute({ type: 'feature.update', id: l.id, params: { ruled: false } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(l.id)).toEqual({ state: 'ok' });
   });
 
   it('exports a closed 3MF mesh in millimetres from the service STL', async () => {

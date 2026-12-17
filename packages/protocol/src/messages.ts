@@ -95,6 +95,12 @@ export type GeometryRequest =
    * <= 360), counterclockwise looking down the axis direction.
    */
   | { op: 'revolve'; profile: Profile; axis: Axis2; angle: number; name?: string }
+  /**
+   * A solid through two or more outlines, in order. Each profile is a single
+   * outline with no holes. `ruled` joins neighbours with straight surfaces
+   * instead of smooth ones. Sides are named after the first profile's curves.
+   */
+  | { op: 'loft'; profiles: readonly Profile[]; ruled?: boolean; name?: string }
   | { op: 'fuse'; shapes: ShapeId[] }
   /** Removes every tool from the shape. Faces the tools leave behind keep the tools' names. */
   | { op: 'cut'; shape: ShapeId; tools: ShapeId[] }
@@ -182,6 +188,7 @@ export interface RequestResultMap {
   hello: HelloResult;
   extrude: ShapeResult;
   revolve: ShapeResult;
+  loft: ShapeResult;
   fuse: ShapeResult;
   cut: ShapeResult;
   fillet: ShapeResult;

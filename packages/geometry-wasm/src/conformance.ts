@@ -433,6 +433,59 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(ring.faceNames.filter((n) => n.startsWith('r2/side:'))).toHaveLength(4);
       });
 
+      it('lofts a square into a smaller square and a circle, and names it', async () => {
+        const small = {
+          kind: 'polygon' as const,
+          plane: 'XY' as const,
+          offset: 20,
+          points: [
+            [5, 5],
+            [15, 5],
+            [15, 15],
+            [5, 15],
+          ] as [number, number][],
+        };
+        const { shape } = await client.request({
+          op: 'loft',
+          profiles: [tagged(20, 20), small],
+          ruled: true,
+          name: 'L1',
+        });
+        const v = await client.request({ op: 'measure', shape });
+        // A frustum: h/3 (A1 + A2 + sqrt(A1 A2)).
+        expect(v.volume).toBeCloseTo((20 / 3) * (400 + 100 + 200), 1);
+        const m = await mesh(shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'L1/end:b',
+          'L1/side:b',
+          'L1/side:l',
+          'L1/side:r',
+          'L1/side:t',
+          'L1/start:b',
+        ]);
+        const round = await client.request({
+          op: 'loft',
+          profiles: [
+            tagged(20, 20),
+            {
+              kind: 'region',
+              plane: 'XY',
+              offset: 30,
+              outer: { kind: 'circle', center: [10, 10], radius: 6, tag: 'c' },
+              holes: [],
+            },
+          ],
+          name: 'L2',
+        });
+        const r = await client.request({ op: 'measure', shape: round.shape });
+        expect(r.bbox.max[2]).toBeCloseTo(30, 4);
+        expect(r.volume).toBeGreaterThan(30 * Math.PI * 36);
+        expect(r.volume).toBeLessThan(30 * 400);
+        await expect(
+          client.request({ op: 'loft', profiles: [tagged(20, 20)] } as never),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
       it('fillets only the named edges', async () => {
         const { shape } = await box(40, 20);
         const f = await client.request({

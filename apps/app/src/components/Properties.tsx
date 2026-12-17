@@ -31,6 +31,8 @@ interface Props {
   axisLines: { id: string; label: string }[];
   /** Names of the features the selected pattern repeats. */
   patternSeeds: string[];
+  /** Sketches above the selected feature, in tree order, for a loft to pass through. */
+  sketchNames: { id: string; name: string }[];
   /** Ties a setting to an expression over the part's variables; null unties it. */
   onBind: (key: string, expr: string | null) => boolean;
 }
@@ -55,6 +57,7 @@ export function Properties({
   onCancelPick,
   axisLines,
   patternSeeds,
+  sketchNames,
   onBind,
 }: Props) {
   return (
@@ -99,6 +102,7 @@ export function Properties({
                     sketch: 'Sketch',
                     extrude: 'Extrude',
                     revolve: 'Revolve',
+                    loft: 'Loft',
                     cut: 'Cut',
                     fillet: 'Fillet',
                     chamfer: 'Chamfer',
@@ -258,6 +262,48 @@ export function Properties({
                           : { kind: v },
                       })
                     }
+                  />
+                </>
+              )}
+              {feature.type === 'loft' && (
+                <>
+                  <fieldset
+                    data-ui-id="properties.sketches"
+                    style={{
+                      border: 0,
+                      padding: 0,
+                      margin: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <legend
+                      style={{ fontSize: 'var(--text-md)', fontWeight: 500, marginBottom: 8 }}
+                    >
+                      Through, in tree order
+                    </legend>
+                    {sketchNames.map((s) => (
+                      <Check
+                        key={s.id}
+                        label={s.name}
+                        uiId={`sketch:${s.name}`}
+                        checked={feature.sketches.includes(s.id)}
+                        onChange={(on) =>
+                          onChange({
+                            sketches: sketchNames
+                              .map((x) => x.id)
+                              .filter((id) => (id === s.id ? on : feature.sketches.includes(id))),
+                          })
+                        }
+                      />
+                    ))}
+                  </fieldset>
+                  <Check
+                    label="Ruled (straight between sketches)"
+                    uiId="ruled"
+                    checked={feature.ruled}
+                    onChange={(ruled) => onChange({ ruled })}
                   />
                 </>
               )}

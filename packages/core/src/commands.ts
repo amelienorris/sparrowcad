@@ -84,7 +84,11 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
     case 'feature.remove': {
       const index = part.features.findIndex((f) => f.id === cmd.id);
       if (index < 0) throw new CommandError('That feature no longer exists.');
-      const dependents = part.features.filter((f) => usesSketch(f) && f.sketch === cmd.id);
+      const dependents = part.features.filter(
+        (f) =>
+          (usesSketch(f) && f.sketch === cmd.id) ||
+          (f.type === 'loft' && f.sketches.includes(cmd.id)),
+      );
       if (dependents.length)
         throw new CommandError(
           `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
@@ -236,6 +240,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   extrude: ['depth', 'direction'],
   cut: ['depth', 'direction'],
   revolve: ['axis', 'angle'],
+  loft: ['sketches', 'ruled'],
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
@@ -269,6 +274,7 @@ export function featureInputs(doc: SparrowDocument, f: Feature): Id[] {
   const ids = new Set(doc.part.features.map((x) => x.id));
   const out = new Set<Id>();
   if (usesSketch(f)) out.add(f.sketch);
+  if (f.type === 'loft') f.sketches.forEach((id) => out.add(id));
   if (f.type === 'pattern' || f.type === 'mirror') f.features.forEach((id) => out.add(id));
   const names =
     f.type === 'fillet' || f.type === 'chamfer'
@@ -355,6 +361,19 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
           throw new CommandError(`Pick a line in ${sketch.name} as the axis.`);
       } else if (axis?.kind !== 'horizontal' && axis?.kind !== 'vertical')
         throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
+      return;
+    }
+    case 'loft': {
+      if (typeof f.ruled !== 'boolean') throw new CommandError('Ruled is on or off.');
+      if (!Array.isArray(f.sketches) || f.sketches.length < 2)
+        throw new CommandError('Pick at least two sketches to loft through.');
+      if (new Set(f.sketches).size !== f.sketches.length)
+        throw new CommandError('Each sketch can be used once.');
+      for (const id of f.sketches) {
+        const s = findFeature(doc, id);
+        if (!s || s.type !== 'sketch')
+          throw new CommandError('A sketch to loft through is missing.');
+      }
       return;
     }
     case 'hole': {

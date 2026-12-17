@@ -173,6 +173,31 @@ if (bin && modeling) {
       }
     });
 
+    it('names a loft the same way', async () => {
+      const wasm = (await createNodeGeometryClient()).client;
+      const native = await start();
+      const req: GeometryRequest = {
+        op: 'loft',
+        name: 'L1',
+        profiles: [knob.profile, { ...knob.profile, plane: 'XZ', offset: -12 }],
+      };
+      try {
+        const [a, b] = await Promise.all(
+          [wasm, native].map(async (c) => {
+            const { shape } = await c.request(req);
+            const mesh = await c.request({ op: 'tessellate', shape });
+            const m = await c.request({ op: 'measure', shape });
+            return { faces: [...mesh.faceNames].sort(), v: m.volume };
+          }),
+        );
+        expect(a!.faces).toContain('L1/side:a');
+        expect(b!.faces).toEqual(a!.faces);
+        expect(b!.v).toBeCloseTo(a!.v, 3);
+      } finally {
+        native.close();
+      }
+    });
+
     async function run(client: GeometryClient) {
       const a = await client.request(steps[0] as Extract<GeometryRequest, { op: 'extrude' }>);
       const b = await client.request(steps[1] as Extract<GeometryRequest, { op: 'extrude' }>);

@@ -11,6 +11,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `hello`      | `clientVersion`                              | `protocolVersion`, `service`, `kernel`, `ops` |
 | `extrude`    | `profile` on a plane, `depth`, `direction`   | `shape`                                       |
 | `revolve`    | `profile`, `axis` in the plane, `angle` °    | `shape`                                       |
+| `loft`       | `profiles` (2 or more, no holes), `ruled`    | `shape`                                       |
 | `fuse`       | `shapes` (2 or more)                         | `shape`                                       |
 | `cut`        | `shape`, `tools` (1 or more)                 | `shape`                                       |
 | `fillet`     | `shape`, `radius`, `edges` selector          | `shape`                                       |
@@ -37,7 +38,10 @@ Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
 Both take an optional `offset`: mm along the plane normal, so a profile can
 sit above the origin (a sketch on top of a part). Both are additive in version 1. `revolve` takes the same profiles and turns them
 round `axis` (`origin` and `direction` in plane coordinates) by `angle` degrees;
-a full turn has no start or end caps. To remove material, extrude the profile as a
+a full turn has no start or end caps. `loft` joins two or more profiles, in
+order, into one solid; each must be a single outline with no holes. Its sides
+are named after the first profile's curves, its caps `start` (first profile)
+and `end` (last). `ruled` uses straight surfaces between neighbours. To remove material, extrude the profile as a
 tool and pass it to `cut`.
 
 ## Holes

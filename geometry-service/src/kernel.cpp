@@ -28,6 +28,7 @@
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Tool.hxx>
@@ -95,6 +96,66 @@ gp_Pnt centreOf(const TopoDS_Shape& s, bool face) {
   else
     BRepGProp::LinearProperties(s, props);
   return props.CentreOfMass();
+}
+
+/// An edge of an outline and the tag of the sketch curve it came from.
+struct TaggedEdge {
+  TopoDS_Edge edge;
+  std::string tag;
+  std::size_t loop;
+};
+
+/// Builds one closed outline in a frame, adding its edges to `tagged`.
+TopoDS_Wire buildWire(const json& loop, const Frame& f, std::size_t li,
+                      std::vector<TaggedEdge>* tagged) {
+  auto at = [&](const json& p) {
+    return f.o.Translated(f.u * p[0].get<double>() + f.v * p[1].get<double>());
+  };
+  BRepBuilderAPI_MakeWire mw;
+  if (loop["kind"] == "circle") {
+    gp_Circ c(gp_Ax2(at(loop["center"]), gp_Dir(f.n)), loop["radius"].get<double>());
+    TopoDS_Edge e = BRepBuilderAPI_MakeEdge(c);
+    if (tagged) tagged->push_back({e, loop.value("tag", "loop" + std::to_string(li)), li});
+    mw.Add(e);
+  } else {
+    const auto& segs = loop["segments"];
+    for (std::size_t i = 0; i < segs.size(); ++i) {
+      const json& s = segs[i];
+      TopoDS_Edge e;
+      if (s["kind"] == "line") {
+        e = BRepBuilderAPI_MakeEdge(at(s["from"]), at(s["to"]));
+      } else {
+        GC_MakeArcOfCircle arc(at(s["from"]), at(s["mid"]), at(s["to"]));
+        if (!arc.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "arc points are in a line");
+        e = BRepBuilderAPI_MakeEdge(arc.Value());
+      }
+      if (tagged)
+        tagged->push_back(
+            {e, s.value("tag", "loop" + std::to_string(li) + "." + std::to_string(i)), li});
+      mw.Add(e);
+    }
+  }
+  if (!mw.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "outline does not close");
+  return mw.Wire();
+}
+
+/// The tag of the tagged edge nearest each of a shape's edges, by centre.
+std::vector<std::string> edgeTags(const TopTools_IndexedMapOfShape& edges,
+                                  const std::vector<TaggedEdge>& tagged) {
+  std::vector<gp_Pnt> centres;
+  for (const auto& t : tagged) centres.push_back(centreOf(t.edge, false));
+  std::vector<std::string> out;
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    const gp_Pnt c = centreOf(edges(i), false);
+    std::size_t best = 0;
+    double bestD = 1e300;
+    for (std::size_t j = 0; j < centres.size(); ++j) {
+      const double d = c.SquareDistance(centres[j]);
+      if (d < bestD) best = j, bestD = d;
+    }
+    out.push_back(tagged.empty() ? "edge" : tagged[best].tag);
+  }
+  return out;
 }
 
 /// Normal of a flat face, following its orientation.
@@ -176,6 +237,51 @@ json Kernel::revolve(const json& req) {
   return {{"shape", keep(out.shape, std::move(out.faces))}};
 }
 
+/// A solid through each profile's outline in turn. Sides are named after the
+/// first outline's curves, caps after its first tag.
+json Kernel::loft(const json& req) {
+  const std::string name = req.value("name", "loft");
+  BRepOffsetAPI_ThruSections op(Standard_True, req.value("ruled", false));
+  std::vector<TaggedEdge> tagged;
+  TopoDS_Wire first;
+  const auto& profiles = req["profiles"];
+  for (std::size_t i = 0; i < profiles.size(); ++i) {
+    const TopoDS_Wire w =
+        buildWire(loopsOf(profiles[i])[0], profileFrame(profiles[i]), 0, i == 0 ? &tagged : nullptr);
+    if (i == 0) first = w;
+    op.AddWire(w);
+  }
+  op.CheckCompatibility(Standard_True);
+  op.Build();
+  if (!op.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "loft failed");
+  const TopoDS_Shape solid = op.Shape();
+  const auto firstEdges = subShapes(first, TopAbs_EDGE);
+  const std::vector<std::string> edgeTag = edgeTags(firstEdges, tagged);
+  std::string cap = "profile";
+  for (const auto& t : tagged)
+    if (cap == "profile" || t.tag < cap) cap = t.tag;
+  Names names = carryNames(
+      op, solid, {},
+      [&](const TopTools_IndexedMapOfShape& faces, std::vector<std::optional<std::string>>& out) {
+        for (int i = 1; i <= firstEdges.Extent(); ++i) {
+          const TopoDS_Shape g = op.GeneratedFace(firstEdges(i));
+          if (g.IsNull()) continue;
+          const int pos = faces.FindIndex(g);
+          if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + "/side:" + edgeTag[i - 1];
+        }
+        for (const auto& [cap_shape, label] :
+             {std::pair{op.FirstShape(), "/start:"}, std::pair{op.LastShape(), "/end:"}}) {
+          const auto capFaces = subShapes(cap_shape, TopAbs_FACE);
+          for (int c = 1; c <= capFaces.Extent(); ++c) {
+            const int pos = faces.FindIndex(capFaces(c));
+            if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + label + cap;
+          }
+        }
+      },
+      name + "/face");
+  return {{"shape", keep(solid, std::move(names))}};
+}
+
 /// Turns each hole's outline round its axis and cuts it from the shape. The
 /// outline lies in the plane through the axis and the sketch's u direction.
 json Kernel::hole(const json& req) {
@@ -233,45 +339,9 @@ json Kernel::hole(const json& req) {
 Kernel::Kept Kernel::sweep(
     const std::vector<json>& loops, const Frame& f, const std::string& name,
     const std::function<std::unique_ptr<BRepPrimAPI_MakeSweep>(const TopoDS_Face&)>& make) {
-  auto at = [&](const json& p) {
-    return f.o.Translated(f.u * p[0].get<double>() + f.v * p[1].get<double>());
-  };
-
-  struct Tagged {
-    TopoDS_Edge edge;
-    std::string tag;
-    std::size_t loop;
-  };
-  std::vector<Tagged> tagged;
+  std::vector<TaggedEdge> tagged;
   std::vector<TopoDS_Wire> wires;
-  for (std::size_t li = 0; li < loops.size(); ++li) {
-    const json& loop = loops[li];
-    BRepBuilderAPI_MakeWire mw;
-    if (loop["kind"] == "circle") {
-      gp_Circ c(gp_Ax2(at(loop["center"]), gp_Dir(f.n)), loop["radius"].get<double>());
-      TopoDS_Edge e = BRepBuilderAPI_MakeEdge(c);
-      tagged.push_back({e, loop.value("tag", "loop" + std::to_string(li)), li});
-      mw.Add(e);
-    } else {
-      const auto& segs = loop["segments"];
-      for (std::size_t i = 0; i < segs.size(); ++i) {
-        const json& s = segs[i];
-        TopoDS_Edge e;
-        if (s["kind"] == "line") {
-          e = BRepBuilderAPI_MakeEdge(at(s["from"]), at(s["to"]));
-        } else {
-          GC_MakeArcOfCircle arc(at(s["from"]), at(s["mid"]), at(s["to"]));
-          if (!arc.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "arc points are in a line");
-          e = BRepBuilderAPI_MakeEdge(arc.Value());
-        }
-        tagged.push_back(
-            {e, s.value("tag", "loop" + std::to_string(li) + "." + std::to_string(i)), li});
-        mw.Add(e);
-      }
-    }
-    if (!mw.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "outline does not close");
-    wires.push_back(mw.Wire());
-  }
+  for (std::size_t li = 0; li < loops.size(); ++li) wires.push_back(buildWire(loops[li], f, li, &tagged));
 
   BRepBuilderAPI_MakeFace mf(wires[0], Standard_True);
   if (!mf.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "outline is not flat");
@@ -287,19 +357,7 @@ Kernel::Kept Kernel::sweep(
 
   // Match the face's edges to our tagged edges by their centres.
   const auto faceEdges = subShapes(face, TopAbs_EDGE);
-  std::vector<gp_Pnt> centres;
-  for (const auto& t : tagged) centres.push_back(centreOf(t.edge, false));
-  std::vector<std::string> edgeTag;
-  for (int i = 1; i <= faceEdges.Extent(); ++i) {
-    const gp_Pnt c = centreOf(faceEdges(i), false);
-    std::size_t best = 0;
-    double bestD = 1e300;
-    for (std::size_t j = 0; j < centres.size(); ++j) {
-      const double d = c.SquareDistance(centres[j]);
-      if (d < bestD) best = j, bestD = d;
-    }
-    edgeTag.push_back(tagged.empty() ? "edge" : tagged[best].tag);
-  }
+  const std::vector<std::string> edgeTag = edgeTags(faceEdges, tagged);
   std::string cap = "profile";
   for (const auto& t : tagged)
     if (t.loop == 0 && (cap == "profile" || t.tag < cap)) cap = t.tag;

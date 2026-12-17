@@ -32,6 +32,7 @@ const OPS: GeometryOp[] = [
   'hello',
   'extrude',
   'revolve',
+  'loft',
   'fuse',
   'cut',
   'fillet',
@@ -102,6 +103,8 @@ export class OcctGeometryService {
         return { shape: this.extrude(req) };
       case 'revolve':
         return { shape: this.revolve(req) };
+      case 'loft':
+        return { shape: this.loft(req) };
       case 'fuse': {
         const ids = req.shapes;
         let acc = { shape: this.get(ids[0]!), names: this.names(ids[0]!) };
@@ -205,6 +208,67 @@ export class OcctGeometryService {
       this.turn(face, point, direction, req.angle),
     );
     return this.keep(out.shape, out.names);
+  }
+
+  /**
+   * A solid through each profile's outline in turn. Sides are named after the
+   * first outline's curves, caps after its first tag.
+   */
+  private loft(req: Extract<GeometryRequest, { op: 'loft' }>): ShapeId {
+    const name = req.name ?? 'loft';
+    const temp: ShapeHandle[] = [];
+    const t = <H extends ShapeHandle>(h: H): H => (temp.push(h), h);
+    const tagged: { edge: ShapeHandle; tag: string; loop: number }[] = [];
+    try {
+      const wires = req.profiles.map((profile, i) => {
+        const frame = profileFrame(profile);
+        const at = (p: Vec2) => {
+          const { origin: o, u, v } = frame;
+          return xyz([
+            o[0] + p[0] * u[0] + p[1] * v[0],
+            o[1] + p[0] * u[1] + p[1] * v[1],
+            o[2] + p[0] * u[2] + p[1] * v[2],
+          ]);
+        };
+        // Only the first outline's curves name the sides.
+        return this.wire(frame.normal, loopsOf(profile)[0]!, at, t, i === 0 ? tagged : [], 0);
+      });
+      const firstEdges = this.k.getSubShapes(wires[0]!, 'edge').map(t);
+      const centres = tagged.map((x) => this.k.getLinearCenterOfMass(x.edge));
+      const edgeTag = firstEdges.map((e) => {
+        const c = this.k.getLinearCenterOfMass(e);
+        let best = 0;
+        let bestD = Infinity;
+        centres.forEach((m, i) => {
+          const d = (m.x - c.x) ** 2 + (m.y - c.y) ** 2 + (m.z - c.z) ** 2;
+          if (d < bestD) [best, bestD] = [i, d];
+        });
+        return tagged[best]?.tag ?? 'edge';
+      });
+      const cap = [...tagged.map((x) => x.tag)].sort()[0] ?? 'profile';
+      let ev: EvolutionData;
+      try {
+        ev = this.k.loftWithHistory(wires, true, req.ruled ?? false, [], HASH_BOUND);
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `loft failed: ${(e as Error).message}`);
+      }
+      const names = carryNames(
+        this.k,
+        ev,
+        [],
+        (out) => {
+          for (const g of historyGroups(ev.edgeGeneratedIndexed))
+            if (g.input === 0)
+              for (const pos of g.faces) out[pos] ??= `${name}/side:${edgeTag[g.sub] ?? 'edge'}`;
+          for (const pos of ev.firstShapeIndexed) out[pos] ??= `${name}/start:${cap}`;
+          for (const pos of ev.lastShapeIndexed) out[pos] ??= `${name}/end:${cap}`;
+        },
+        `${name}/face`,
+      );
+      return this.keep(ev.result, names);
+    } finally {
+      for (const h of temp) this.k.release(h);
+    }
   }
 
   private turn(face: ShapeHandle, point: Vec3, direction: Vec3, degrees: number) {

@@ -19,6 +19,7 @@ import {
   PATTERNABLE,
   extrude as makeExtrude,
   revolve as makeRevolve,
+  loft as makeLoft,
   fillet as makeFillet,
   pointOf,
   sketch as makeSketch,
@@ -66,6 +67,7 @@ const COACH_KEY = 'sparrowcad.coach.done';
 const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'feature' }> = {
   extrude: { words: ['solid', 'pull', 'thicken', 'pad', '3d'], needs: 'sketch' },
   revolve: { words: ['spin', 'lathe', 'turn', 'rotate', 'axis'], needs: 'sketch' },
+  loft: { words: ['blend', 'transition', 'between', 'profiles'], needs: 'sketch' },
   cut: { words: ['remove', 'pocket', 'subtract', 'carve'], needs: 'sketch' },
   hole: { words: ['drill', 'bore', 'screw'], needs: 'sketch' },
   pattern: { words: ['repeat', 'array', 'copy', 'grid'], needs: 'feature' },
@@ -144,7 +146,13 @@ export function Workspace({
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
-  const used = new Set(active.filter(usesSketch).map((f) => f.sketch));
+  const used = new Set(
+    active.flatMap((f) => (usesSketch(f) ? [f.sketch] : f.type === 'loft' ? f.sketches : [])),
+  );
+  // A loft goes through every unused sketch, in tree order.
+  const loftable = active.filter(
+    (f): f is SketchFeature => f.type === 'sketch' && !f.suppressed && !used.has(f.id),
+  );
   const freeSketch =
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
@@ -199,6 +207,13 @@ export function Workspace({
         label: 'Revolve',
         enabled: !!freeSketch,
         act: () => freeSketch && add(makeRevolve(doc, freeSketch)),
+      },
+      {
+        id: 'loft',
+        icon: 'loft',
+        label: 'Loft',
+        enabled: loftable.length >= 2,
+        act: () => loftable.length >= 2 && add(makeLoft(doc, loftable)),
       },
       {
         id: 'cut',
@@ -297,6 +312,7 @@ export function Workspace({
             },
             { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
             { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
+            ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
             ...(hasBody
               ? [
                   { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
@@ -306,7 +322,9 @@ export function Workspace({
                 ]
               : []),
           ]
-        : PATTERNABLE.includes(feature.type) || feature.type === 'revolve'
+        : PATTERNABLE.includes(feature.type) ||
+            feature.type === 'revolve' ||
+            feature.type === 'loft'
           ? [
               ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
               byId('fillet'),
@@ -1006,7 +1024,11 @@ export function Workspace({
                 {...explainProps(t.id, !t.enabled)}
               >
                 <button
-                  className="btn ghost toolbar-tool"
+                  className={
+                    t.id === 'loft' || t.id === 'mirror'
+                      ? 'btn ghost toolbar-tool minor'
+                      : 'btn ghost toolbar-tool'
+                  }
                   data-ui-id={`toolbar.${t.id}`}
                   disabled={!t.enabled}
                   onClick={() => (setExplain(null), t.act())}
@@ -1203,6 +1225,16 @@ export function Workspace({
             onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
             onCancelPick={() => setPicking(null)}
             axisLines={axisLines}
+            sketchNames={part.features
+              .slice(
+                0,
+                Math.max(
+                  0,
+                  part.features.findIndex((f) => f.id === feature?.id),
+                ),
+              )
+              .filter((f) => f.type === 'sketch')
+              .map((f) => ({ id: f.id, name: f.name }))}
             patternSeeds={
               feature?.type === 'pattern' || feature?.type === 'mirror'
                 ? feature.features.map(
