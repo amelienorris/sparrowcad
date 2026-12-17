@@ -243,6 +243,7 @@ export const BINDABLE: Record<Feature['type'], readonly string[]> = {
   chamfer: ['distance'],
   shell: ['thickness'],
   draft: ['angle', 'offset'],
+  thread: ['pitch'],
   hole: [
     'diameter',
     'depth',

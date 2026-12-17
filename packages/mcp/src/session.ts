@@ -23,6 +23,7 @@ import {
   loft,
   sweep,
   draft,
+  thread,
   pattern,
   mirror,
   newId,
@@ -95,6 +96,14 @@ export type FeatureSpec =
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
   | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
   | { type: 'shell'; name?: string; thickness: number; faces: string[] }
+  | {
+      type: 'thread';
+      name?: string;
+      /** mm per turn; default 1.25. */
+      pitch?: number;
+      /** Round faces to thread, by names from get_tree. */
+      faces: string[];
+    }
   | {
       type: 'draft';
       name?: string;
@@ -602,6 +611,10 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         countersink: spec.countersink ?? base.countersink,
       };
     }
+    case 'thread':
+      if (!spec.faces.length)
+        throw new CommandError('Pick at least one round face to thread, by a name from get_tree.');
+      return { ...thread(doc, spec.pitch), name, faces: spec.faces };
     case 'draft':
       if (!spec.faces.length)
         throw new CommandError('Pick at least one face to tilt, by a name from get_tree.');
@@ -692,6 +705,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
   shell: ['name', 'suppressed', 'thickness', 'faces'],
   draft: ['name', 'suppressed', 'angle', 'plane', 'offset', 'faces'],
+  thread: ['name', 'suppressed', 'pitch', 'faces'],
   mirror: ['name', 'suppressed', 'features', 'across'],
   pattern: ['name', 'suppressed', 'features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: [
@@ -847,6 +861,8 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       };
     case 'shell':
       return { ...common, thickness: f.thickness, faces: f.faces };
+    case 'thread':
+      return { ...common, pitch: f.pitch, faces: f.faces };
     case 'draft':
       return {
         ...common,

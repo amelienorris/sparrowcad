@@ -9,6 +9,7 @@ import {
   type SweepFeature,
   type ShellFeature,
   type DraftFeature,
+  type ThreadFeature,
   type HoleFeature,
   type PatternFeature,
   type MirrorFeature,
@@ -130,6 +131,11 @@ export function sweep(
 
 export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
   return { id: newId(), type: 'shell', name: nextName(doc, 'shell'), thickness, faces: [] };
+}
+
+/** An M8-coarse 1.25 mm pitch thread, faces still to pick. */
+export function thread(doc: SparrowDocument, pitch = 1.25): ThreadFeature {
+  return { id: newId(), type: 'thread', name: nextName(doc, 'thread'), pitch, faces: [] };
 }
 
 /** A 3° draft away from the top plane, faces still to pick. */

@@ -470,7 +470,7 @@ button[aria-disabled='true'] {
   }
 }
 /* Less used tools give up their names first. */
-@media (max-width: 1720px) {
+@media (max-width: 1760px) {
   .toolbar-tool.minor .toolbar-label {
     display: none;
   }

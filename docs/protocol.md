@@ -18,7 +18,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `fillet`     | `shape`, `radius`, `edges` selector            | `shape`                                       |
 | `shell`      | `shape`, `thickness`, `faces` to open          | `shape`                                       |
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset` | `shape`                                       |
-| `thread`     | `shape`, `face` (round), `pitch`               | `shape` (WebAssembly service only for now)    |
+| `thread`     | `shape`, `face` (round), `pitch`               | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
 | `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
@@ -65,9 +65,7 @@ that way; a negative one widens it. Drafted faces keep their names.
 face along its whole length: outside on a shaft (the face is the major
 diameter), inside in a bore (the face is the minor diameter). Whatever crest
 is left keeps the face's name; new faces are `<name>/root`,
-`<name>/flank:lower` and `<name>/flank:upper`. The native service answers
-`UNSUPPORTED` for now, because Open CASCADE 7.6 trims helical sweeps
-unreliably.
+`<name>/flank:lower` and `<name>/flank:upper`.
 
 ## Holes
 

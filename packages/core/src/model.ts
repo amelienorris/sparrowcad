@@ -131,6 +131,15 @@ export interface DraftFeature extends FeatureBase {
   faces: string[];
 }
 
+/** Cuts ISO metric threads into picked round faces: shafts outside, bores inside. */
+export interface ThreadFeature extends FeatureBase {
+  type: 'thread';
+  /** mm per turn. */
+  pitch: number;
+  /** Round faces to thread, by generated name (never by index). Empty until picked. */
+  faces: string[];
+}
+
 export type HoleKind = 'simple' | 'counterbore' | 'countersink';
 
 /**
@@ -212,6 +221,7 @@ export type Feature =
   | ChamferFeature
   | ShellFeature
   | DraftFeature
+  | ThreadFeature
   | HoleFeature
   | PatternFeature
   | MirrorFeature;
@@ -230,24 +240,26 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
           ? { distance?: number; edges?: EdgeSelector }
           : T extends 'shell'
             ? { thickness?: number; faces?: string[] }
-            : T extends 'draft'
-              ? Partial<Pick<DraftFeature, 'angle' | 'plane' | 'offset' | 'faces'>>
-              : T extends 'hole'
-                ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
-                : T extends 'pattern'
-                  ? Partial<
-                      Pick<
-                        PatternFeature,
-                        'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+            : T extends 'thread'
+              ? Partial<Pick<ThreadFeature, 'pitch' | 'faces'>>
+              : T extends 'draft'
+                ? Partial<Pick<DraftFeature, 'angle' | 'plane' | 'offset' | 'faces'>>
+                : T extends 'hole'
+                  ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
+                  : T extends 'pattern'
+                    ? Partial<
+                        Pick<
+                          PatternFeature,
+                          'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+                        >
                       >
-                    >
-                  : T extends 'mirror'
-                    ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
-                    : T extends 'loft'
-                      ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
-                      : T extends 'sweep'
-                        ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
-                        : never;
+                    : T extends 'mirror'
+                      ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
+                      : T extends 'loft'
+                        ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
+                        : T extends 'sweep'
+                          ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
+                          : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -279,8 +291,8 @@ export function sketchesOf(f: Feature): Id[] {
 }
 
 /** Features that work on picked faces of the body. */
-export function usesFaces(f: Feature): f is ShellFeature | DraftFeature {
-  return f.type === 'shell' || f.type === 'draft';
+export function usesFaces(f: Feature): f is ShellFeature | DraftFeature | ThreadFeature {
+  return f.type === 'shell' || f.type === 'draft' || f.type === 'thread';
 }
 
 /** Features that work on picked edges of the body. */
@@ -310,6 +322,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     chamfer: 'Chamfer',
     shell: 'Shell',
     draft: 'Draft',
+    thread: 'Thread',
     hole: 'Hole',
     pattern: 'Pattern',
     mirror: 'Mirror',

@@ -12,6 +12,7 @@ import {
   chamfer as makeChamfer,
   shell as makeShell,
   draft as makeDraft,
+  thread as makeThread,
   usesFaces,
   cut as makeCut,
   hole as makeHole,
@@ -81,6 +82,7 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   fillet: { words: ['round', 'edges', 'smooth', 'corner'] },
   shell: { words: ['hollow', 'wall', 'thickness', 'box'] },
   draft: { words: ['taper', 'mould', 'mold', 'tilt', 'angle', 'cast'] },
+  thread: { words: ['screw', 'bolt', 'tap', 'metric', 'helix', 'nut'] },
   chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
 };
 
@@ -323,6 +325,18 @@ export function Workspace({
         },
       },
       {
+        id: 'thread',
+        icon: 'thread',
+        label: 'Thread',
+        enabled: hasBody,
+        act: () => {
+          const f = makeThread(doc);
+          add(f);
+          // A thread needs round faces, so start picking them straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -395,6 +409,7 @@ export function Workspace({
               byId('chamfer'),
               byId('shell'),
               byId('draft'),
+              byId('thread'),
             ].filter((t) => t.enabled)
           : [];
   const anchor = useMemo(() => {
@@ -1106,7 +1121,11 @@ export function Workspace({
               >
                 <button
                   className={
-                    t.id === 'loft' || t.id === 'sweep' || t.id === 'mirror' || t.id === 'draft'
+                    t.id === 'loft' ||
+                    t.id === 'sweep' ||
+                    t.id === 'mirror' ||
+                    t.id === 'draft' ||
+                    t.id === 'thread'
                       ? 'btn ghost toolbar-tool minor'
                       : 'btn ghost toolbar-tool'
                   }
