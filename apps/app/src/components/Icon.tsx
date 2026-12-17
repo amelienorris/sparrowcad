@@ -28,6 +28,7 @@ const PATHS = {
   chevronDown: 'M6 9l6 6 6-6',
   list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   close: 'M6 6l12 12M18 6L6 18',
+  plus: 'M12 5v14M5 12h14',
   // Sketch tools.
   select: 'M5 3l14 8-6 2-3 6z',
   point: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3',

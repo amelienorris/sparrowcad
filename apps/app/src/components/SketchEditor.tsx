@@ -52,6 +52,11 @@ interface Props {
   learner: boolean;
   /** Commits a solved sketch as one undo step. Returns false if refused. */
   onCommit: (sketch: Sketch, label: string) => boolean;
+  /**
+   * Ties a dimension ("dim:<id>") to an expression, or with null unties it,
+   * committing the sketch given in the same step.
+   */
+  onBind: (key: string, expr: string | null, sketch?: Sketch) => boolean;
   onDone: () => void;
   onMessage: (message: string) => void;
 }
@@ -76,7 +81,16 @@ const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
-export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMessage }: Props) {
+export function SketchEditor({
+  feature,
+  solver,
+  learner,
+  onCommit,
+  onBind,
+  onDone,
+  onMessage,
+}: Props) {
+  const bindings = feature.bindings ?? {};
   const host = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
 
@@ -936,6 +950,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
             constraints={committed.constraints}
             selection={selection}
             problems={problems}
+            bindings={bindings}
             onPick={(id, add) => toggle(id, add)}
             onEdit={setEditing}
           />
@@ -1010,16 +1025,29 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
             v={v}
             s={shown}
             c={committed.constraints.find((c) => c.id === editing)}
+            expr={bindings[`dim:${editing}`]}
             onDone={(value) => {
               setEditing(null);
               if (value === null) return;
+              const key = `dim:${editing}`;
+              if (typeof value === 'string') {
+                onBind(key, value);
+                return;
+              }
               const next: Sketch = {
                 ...committed,
                 constraints: committed.constraints.map((c) =>
                   c.id === editing && isDimension(c) ? { ...c, value } : c,
                 ),
               };
-              commit(next, 'Change dimension');
+              if (!bindings[key]) {
+                commit(next, 'Change dimension');
+                return;
+              }
+              // A plain number over an expression: unlink it, in the same step.
+              const r = solver.solve(next);
+              if (r.state === 'over') onMessage("Those sizes don't fit together.");
+              else onBind(key, null, r.sketch);
             }}
           />
         )}
@@ -1486,6 +1514,7 @@ function Glyphs({
   constraints,
   selection,
   problems,
+  bindings,
   onPick,
   onEdit,
 }: {
@@ -1494,6 +1523,8 @@ function Glyphs({
   constraints: SketchConstraint[];
   selection: Set<SketchId>;
   problems: Set<SketchId>;
+  /** Dimensions that follow an expression get an ƒ in front. */
+  bindings: Record<string, string>;
   onPick: (id: SketchId, add: boolean) => void;
   onEdit: (id: SketchId) => void;
 }) {
@@ -1518,7 +1549,9 @@ function Glyphs({
       'data-id': c.id,
     };
     if (isDimension(c)) {
-      const label = c.kind === 'radius' ? `R${fmt(c.value)}` : fmt(c.value);
+      const label =
+        (bindings[`dim:${c.id}`] ? 'ƒ ' : '') +
+        (c.kind === 'radius' ? `R${fmt(c.value)}` : fmt(c.value));
       let pos: [number, number] | null;
       if (c.kind === 'distance') {
         const [ax, ay] = scr(v, s, c.a);
@@ -1673,14 +1706,18 @@ function DimensionInput({
   v,
   s,
   c,
+  expr,
   onDone,
 }: {
   v: View;
   s: Sketch;
   c: SketchConstraint | undefined;
-  onDone: (value: number | null) => void;
+  /** The expression the dimension follows, if any. */
+  expr: string | undefined;
+  /** A number, an expression to follow, or null for no change. */
+  onDone: (value: number | string | null) => void;
 }) {
-  const [draft, setDraft] = useState(c && isDimension(c) ? fmt(c.value) : '');
+  const [draft, setDraft] = useState(expr ?? (c && isDimension(c) ? fmt(c.value) : ''));
   if (!c || !isDimension(c)) return null;
   let pos: [number, number] | null;
   if (c.kind === 'distance') {
@@ -1690,15 +1727,18 @@ function DimensionInput({
   } else pos = anchor(v, s, c.kind === 'length' ? c.line : c.curve, -18);
   if (!pos) return null;
   const finish = () => {
-    const n = Number(draft);
-    onDone(Number.isFinite(n) && n > 0 && n !== c.value ? n : null);
+    const text = draft.trim();
+    if (!text || text === expr) return onDone(null);
+    const n = Number(text);
+    if (!Number.isFinite(n)) return onDone(text);
+    onDone(n > 0 && (n !== c.value || expr !== undefined) ? n : null);
   };
   return (
     <input
       autoFocus
       aria-label={c.kind === 'radius' ? 'Radius' : c.kind === 'length' ? 'Length' : 'Distance'}
       data-ui-id="sketch.dimension.input"
-      inputMode="decimal"
+      inputMode="text"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onFocus={(e) => e.target.select()}
@@ -1711,9 +1751,9 @@ function DimensionInput({
       }}
       style={{
         position: 'absolute',
-        left: pos[0] - 40,
+        left: pos[0] - 60,
         top: pos[1] - 15,
-        width: 80,
+        width: 120,
         height: 30,
         textAlign: 'center',
         border: '2px solid var(--brand-strong)',

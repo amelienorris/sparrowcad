@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import {
   CommandBus,
   CommandError,
+  ExpressionError,
   Rebuilder,
   applyCommand,
   createDocument,
+  settle,
   type Command,
   type RebuildResult,
   type SparrowDocument,
 } from '@sparrowcad/core';
 import type { GeometryClient } from '@sparrowcad/protocol';
+import { solverNow } from './solver';
 
 export type ServiceState = 'starting' | 'ready' | 'failed';
 
@@ -86,13 +89,23 @@ export function useDocument(geometry: GeometryClient) {
     }
   };
 
+  /**
+   * Runs commands as one undo step. When variables are in play, the numbers
+   * bound to them are brought in line in the same step.
+   */
   const run = (commands: Command | Command[], label?: string): boolean => {
     try {
-      bus.execute(commands, label ? { label } : {});
+      let list = Array.isArray(commands) ? commands : [commands];
+      if (bus.doc.part.variables || list.some((c) => c.type === 'feature.bind')) {
+        let after = bus.doc;
+        for (const c of list) after = applyCommand(after, c).doc;
+        list = [...list, ...settle(after, solverNow())];
+      }
+      bus.execute(list, label ? { label } : {});
       setError(null);
       return true;
     } catch (e) {
-      if (e instanceof CommandError) {
+      if (e instanceof CommandError || e instanceof ExpressionError) {
         setError(e.message);
         return false;
       }

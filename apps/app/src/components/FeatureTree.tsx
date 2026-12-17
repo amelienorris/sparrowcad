@@ -8,6 +8,7 @@ import {
   type Part,
 } from '@sparrowcad/core';
 import { Icon, type IconName } from './Icon';
+import { Variables } from './Variables';
 
 const ICON: Record<Feature['type'], IconName> = {
   sketch: 'sketch',
@@ -73,6 +74,8 @@ interface Props {
   /** Double-click: open a sketch for editing. */
   onEdit: (id: Id) => void;
   onRename: (id: Id, name: string) => void;
+  /** Adds, changes or (with null) deletes a variable. */
+  onSetVariable: (name: string, expr: string | null) => boolean;
 }
 
 export function FeatureTree({
@@ -86,6 +89,7 @@ export function FeatureTree({
   onMove,
   onEdit,
   onRename,
+  onSetVariable,
 }: Props) {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
@@ -169,6 +173,8 @@ export function FeatureTree({
           flexDirection: 'column',
           padding: '0 var(--space-2) var(--space-3)',
           overflowY: 'auto',
+          flex: 1,
+          minHeight: 0,
         }}
         onClick={(e) => e.target === e.currentTarget && onSelect(null)}
       >
@@ -405,6 +411,7 @@ export function FeatureTree({
             />
           );
         })()}
+      <Variables variables={part.variables ?? []} onSet={onSetVariable} />
     </aside>
   );
 }

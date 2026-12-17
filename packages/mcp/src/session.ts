@@ -3,7 +3,9 @@ import { basename, dirname, extname, join } from 'node:path';
 import {
   CommandBus,
   CommandError,
+  ExpressionError,
   Rebuilder,
+  SketchSolver,
   addCircle,
   addConstraint,
   addPoint,
@@ -11,6 +13,9 @@ import {
   addSlot,
   createDocument,
   emptySketch,
+  evaluateVariables,
+  isBindable,
+  settle,
   findFeature,
   hole,
   holeCenters,
@@ -140,6 +145,8 @@ export interface TreeView {
   name: string;
   units: 'mm';
   rollback: number | null;
+  /** Named values settings can use, with what each works out to. */
+  variables: { name: string; expr: string; value: number | null }[];
   features: FeatureView[];
   body: BodyView | null;
   pending: string[];
@@ -154,6 +161,7 @@ export class AgentSession {
   private fileHistory: HistoryEntry[] = [];
   private mtime = 0;
   private queue: PendingChange[] = [];
+  private solver: SketchSolver | undefined;
 
   private constructor(
     readonly path: string,
@@ -170,6 +178,7 @@ export class AgentSession {
       throw new Error('Point the server at a .spcad file.');
     const name = basename(path, extname(path));
     const session = new AgentSession(path, geometry, createDocument(name));
+    session.solver = await SketchSolver.create();
     await session.reloadIfChanged();
     return session;
   }
@@ -182,9 +191,23 @@ export class AgentSession {
     return this.queue;
   }
 
+  /**
+   * Every pending command, plus the updates that keep numbers tied to
+   * variables in line with them.
+   */
+  private commands(extra: Command[] = []): Command[] {
+    const list = [...this.queue.flatMap((c) => c.commands), ...extra];
+    try {
+      return [...list, ...settle(this.bus.preview(list), this.solver)];
+    } catch (e) {
+      if (e instanceof ExpressionError) throw new CommandError(e.message);
+      throw e;
+    }
+  }
+
   /** The document with every pending change applied. */
   private staged(extra: Command[] = []): SparrowDocument {
-    return this.bus.preview([...this.queue.flatMap((c) => c.commands), ...extra]);
+    return this.bus.preview(this.commands(extra));
   }
 
   /** Checks commands against the staged document, then queues them. */
@@ -217,8 +240,24 @@ export class AgentSession {
     const doc = this.staged();
     const f = resolveFeature(doc, ref);
     const cmd = parameterCommand(doc, f, parameter, value);
-    this.stage(`Set ${f.name} ${parameter} to ${JSON.stringify(value)}`, [cmd]);
+    this.stage(
+      `Set ${f.name} ${parameter} to ${JSON.stringify(value)}`,
+      Array.isArray(cmd) ? cmd : [cmd],
+    );
     return { feature: f.name, pending: this.summaries() };
+  }
+
+  /** Adds or changes a named value; null deletes it. */
+  async setVariable(
+    name: string,
+    value: string | number | null,
+  ): Promise<{ variables: TreeView['variables']; pending: string[] }> {
+    await this.reloadIfChanged();
+    const expr = value === null ? null : String(value);
+    this.stage(value === null ? `Delete variable ${name}` : `Set variable ${name} = ${expr}`, [
+      { type: 'variable.set', name: name.trim(), expr },
+    ]);
+    return { variables: variablesView(this.staged()), pending: this.summaries() };
   }
 
   /** Moves a feature directly above or below another one, or to the top or bottom of the tree. */
@@ -274,10 +313,10 @@ export class AgentSession {
     if (!this.queue.length)
       throw new CommandError('Nothing to apply. Add or change a feature first.');
     const applied = this.summaries();
-    this.bus.execute(
-      this.queue.flatMap((c) => c.commands),
-      { source: 'agent', label: label?.trim() || applied.join('; ') },
-    );
+    this.bus.execute(this.commands(), {
+      source: 'agent',
+      label: label?.trim() || applied.join('; '),
+    });
     this.queue = [];
     await this.save();
     return { applied, saved: this.path, tree: await this.getTree() };
@@ -334,11 +373,15 @@ export class AgentSession {
       name: doc.name,
       units: doc.units,
       rollback: doc.part.rollback,
+      variables: variablesView(doc),
       features: doc.part.features.map((f) => ({
         id: f.id,
         name: f.name,
         type: f.type,
-        params: describeParams(doc, f),
+        params: {
+          ...describeParams(doc, f),
+          ...(f.bindings ? { linked: bindingsView(f) } : {}),
+        },
         status: r.status.get(f.id) ?? { state: 'ok' },
       })),
       body: bodyView(r),
@@ -373,6 +416,28 @@ export class AgentSession {
     await rename(tmp, this.path);
     this.mtime = (await stat(this.path)).mtimeMs;
   }
+}
+
+function variablesView(doc: SparrowDocument): TreeView['variables'] {
+  const vars = doc.part.variables ?? [];
+  const values = evaluateVariables(vars).values;
+  return vars.map((v) => ({ ...v, value: values?.get(v.name) ?? null }));
+}
+
+/** Bound settings by the names set_parameter uses. */
+function bindingsView(f: Feature): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, expr] of Object.entries(f.bindings ?? {})) {
+    const [a, b] = key.split('.');
+    out[b ? a + b[0]!.toUpperCase() + b.slice(1) : key] = expr;
+  }
+  return out;
+}
+
+/** The binding key behind a set_parameter name: counterboreDepth is counterbore.depth. */
+function bindKey(parameter: string): string {
+  const m = /^(counterbore|countersink)([A-Z]\w*)$/.exec(parameter);
+  return m ? `${m[1]}.${m[2]!.toLowerCase()}` : parameter;
 }
 
 function bodyView(r: RebuildResult): BodyView | null {
@@ -577,11 +642,23 @@ function parameterCommand(
   f: Feature,
   parameter: string,
   value: unknown,
-): Command {
+): Command | Command[] {
   if (!PARAMETERS[f.type].includes(parameter))
     throw new CommandError(
       `${f.name} has no setting called ${parameter}. Try ${PARAMETERS[f.type].join(', ')}.`,
     );
+  // A number setting given text follows that expression; a plain number unlinks it.
+  const key = bindKey(parameter);
+  if (isBindable(f, key)) {
+    if (typeof value === 'string' && !Number.isFinite(Number(value)))
+      return { type: 'feature.bind', id: f.id, key, expr: value };
+    if (typeof value === 'string') value = Number(value);
+    if (f.bindings?.[key] !== undefined)
+      return [
+        { type: 'feature.bind', id: f.id, key, expr: null },
+        parameterCommand(doc, { ...f, bindings: {} } as Feature, parameter, value) as Command,
+      ];
+  }
   switch (parameter) {
     case 'name':
       if (typeof value !== 'string') throw new CommandError('Names are text.');

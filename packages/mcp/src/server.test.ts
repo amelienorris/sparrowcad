@@ -41,6 +41,7 @@ describe('MCP server', () => {
         'move_feature',
         'preview_changes',
         'set_parameter',
+        'set_variable',
         'undo',
       ].sort(),
     );
