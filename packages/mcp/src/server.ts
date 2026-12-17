@@ -228,7 +228,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane, offset. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across.',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane, offset. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across. Number settings also take an expression over the part variables as a string, such as "wall * 2".',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),
@@ -236,6 +236,20 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
       },
     },
     ({ feature, parameter, value }) => run(() => session.setParameter(feature, parameter, value)),
+  );
+
+  server.registerTool(
+    'set_variable',
+    {
+      title: 'Set variable',
+      description:
+        'Stages adding or changing a named value for the part, such as wall = 2 or width = "inner + 2 * wall". Any number setting can then follow it: pass an expression string as the value to set_parameter, for example depth "wall * 3". A number passed later unlinks the setting. Value null deletes the variable once nothing uses it. Expressions use + - * / ^, parentheses, pi, and sqrt abs round floor ceil min max sin cos tan (degrees).',
+      inputSchema: {
+        name: z.string().describe('Letters, digits and _, starting with a letter'),
+        value: z.union([z.number(), z.string(), z.null()]),
+      },
+    },
+    ({ name, value }) => run(() => session.setVariable(name, value)),
   );
 
   server.registerTool(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { PLANE_FRAMES, PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
 import {
   suggestFillet,
@@ -31,7 +31,15 @@ interface Props {
   axisLines: { id: string; label: string }[];
   /** Names of the features the selected pattern repeats. */
   patternSeeds: string[];
+  /** Ties a setting to an expression over the part's variables; null unties it. */
+  onBind: (key: string, expr: string | null) => boolean;
 }
+
+/** Lets number fields take expressions such as "width / 2". */
+const BindContext = createContext<{
+  bindings: Record<string, string>;
+  onBind: (key: string, expr: string | null) => boolean;
+} | null>(null);
 
 export function Properties({
   feature,
@@ -47,263 +55,364 @@ export function Properties({
   onCancelPick,
   axisLines,
   patternSeeds,
+  onBind,
 }: Props) {
   return (
-    <aside
-      aria-label="Properties"
-      data-ui-id="properties"
-      style={{
-        width: 312,
-        flex: 'none',
-        background: 'var(--surface)',
-        borderLeft: '1px solid var(--line)',
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        overflowY: 'auto',
-      }}
-    >
-      {!feature ? (
-        <div style={{ padding: 16, color: 'var(--muted)', fontSize: 'var(--text-md)' }}>
-          <h2 className="eyebrow" style={{ marginBottom: 8 }}>
-            Properties
-          </h2>
-          Select a feature to edit it.
-        </div>
-      ) : (
-        <>
-          <div
-            style={{
-              padding: 16,
-              borderBottom: '1px solid var(--line)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-            }}
-          >
-            <span className="eyebrow" style={{ fontSize: 'var(--text-xs)' }}>
-              {
-                {
-                  sketch: 'Sketch',
-                  extrude: 'Extrude',
-                  revolve: 'Revolve',
-                  cut: 'Cut',
-                  fillet: 'Fillet',
-                  chamfer: 'Chamfer',
-                  shell: 'Shell',
-                  hole: 'Hole',
-                  pattern: 'Pattern',
-                  mirror: 'Mirror',
-                }[feature.type]
-              }
-            </span>
-            <NameField key={feature.id} value={feature.name} onCommit={onRename} />
+    <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
+      <aside
+        aria-label="Properties"
+        data-ui-id="properties"
+        style={{
+          width: 312,
+          flex: 'none',
+          background: 'var(--surface)',
+          borderLeft: '1px solid var(--line)',
+          display: 'flex',
+          flexDirection: 'column',
+          minHeight: 0,
+          overflowY: 'auto',
+        }}
+      >
+        {!feature ? (
+          <div style={{ padding: 16, color: 'var(--muted)', fontSize: 'var(--text-md)' }}>
+            <h2 className="eyebrow" style={{ marginBottom: 8 }}>
+              Properties
+            </h2>
+            Select a feature to edit it.
           </div>
-          {status?.state === 'error' && (
+        ) : (
+          <>
             <div
-              role="alert"
-              data-ui-id="properties.error"
               style={{
-                margin: 16,
-                marginBottom: 0,
-                padding: 12,
-                borderRadius: 12,
-                background: 'var(--redtint)',
-                color: 'var(--redtext)',
+                padding: 16,
+                borderBottom: '1px solid var(--line)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 8,
-                fontSize: 'var(--text-md)',
+                gap: 4,
               }}
             >
-              <span style={{ display: 'flex', gap: 8, fontWeight: 600 }}>
-                <Icon name="alert" />
-                {status.message}
+              <span className="eyebrow" style={{ fontSize: 'var(--text-xs)' }}>
+                {
+                  {
+                    sketch: 'Sketch',
+                    extrude: 'Extrude',
+                    revolve: 'Revolve',
+                    cut: 'Cut',
+                    fillet: 'Fillet',
+                    chamfer: 'Chamfer',
+                    shell: 'Shell',
+                    hole: 'Hole',
+                    pattern: 'Pattern',
+                    mirror: 'Mirror',
+                  }[feature.type]
+                }
               </span>
-              {status.hint && <span>{status.hint}</span>}
-              {status.fix && (
-                <button
-                  type="button"
-                  className="btn"
-                  data-ui-id="properties.fix"
-                  style={{ alignSelf: 'flex-start', height: 32 }}
-                  onClick={() => onChange(status.fix!.params)}
-                >
-                  {status.fix.label}
-                </button>
-              )}
+              <NameField key={feature.id} value={feature.name} onCommit={onRename} />
             </div>
-          )}
-          <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {feature.type === 'sketch' && (
-              <>
-                <Select
-                  label="Plane"
-                  value={feature.plane}
-                  options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [p, PLANE_NAMES[p]])}
-                  onChange={(plane) => onChange({ plane })}
-                />
-                <NumberField
-                  label="Offset"
-                  unit="mm"
-                  value={feature.offset ?? 0}
-                  min={-1000}
-                  max={1000}
-                  step={0.5}
-                  onPreview={(offset) => onPreview(offset === null ? null : { offset })}
-                  onCommit={(offset) => onChange({ offset })}
-                />
-                {measure && partTop(measure, feature.plane) !== (feature.offset ?? 0) && (
+            {status?.state === 'error' && (
+              <div
+                role="alert"
+                data-ui-id="properties.error"
+                style={{
+                  margin: 16,
+                  marginBottom: 0,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'var(--redtint)',
+                  color: 'var(--redtext)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  fontSize: 'var(--text-md)',
+                }}
+              >
+                <span style={{ display: 'flex', gap: 8, fontWeight: 600 }}>
+                  <Icon name="alert" />
+                  {status.message}
+                </span>
+                {status.hint && <span>{status.hint}</span>}
+                {status.fix && (
                   <button
                     type="button"
                     className="btn"
-                    data-ui-id="properties.offsetToPart"
-                    onClick={() => onChange({ offset: partTop(measure, feature.plane) })}
-                    style={{ alignSelf: 'flex-start' }}
+                    data-ui-id="properties.fix"
+                    style={{ alignSelf: 'flex-start', height: 32 }}
+                    onClick={() => onChange(status.fix!.params)}
                   >
-                    Move onto the part
+                    {status.fix.label}
                   </button>
                 )}
-                {!editing && (
-                  <button
-                    type="button"
-                    className="btn cta"
-                    data-ui-id="properties.editSketch"
-                    onClick={onEditSketch}
-                    style={{ alignSelf: 'flex-start' }}
+              </div>
+            )}
+            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {feature.type === 'sketch' && (
+                <>
+                  <Select
+                    label="Plane"
+                    value={feature.plane}
+                    options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [
+                      p,
+                      PLANE_NAMES[p],
+                    ])}
+                    onChange={(plane) => onChange({ plane })}
+                  />
+                  <NumberField
+                    label="Offset"
+                    bind="offset"
+                    unit="mm"
+                    value={feature.offset ?? 0}
+                    min={-1000}
+                    max={1000}
+                    step={0.5}
+                    onPreview={(offset) => onPreview(offset === null ? null : { offset })}
+                    onCommit={(offset) => onChange({ offset })}
+                  />
+                  {measure && partTop(measure, feature.plane) !== (feature.offset ?? 0) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      data-ui-id="properties.offsetToPart"
+                      onClick={() => onChange({ offset: partTop(measure, feature.plane) })}
+                      style={{ alignSelf: 'flex-start' }}
+                    >
+                      Move onto the part
+                    </button>
+                  )}
+                  {!editing && (
+                    <button
+                      type="button"
+                      className="btn cta"
+                      data-ui-id="properties.editSketch"
+                      onClick={onEditSketch}
+                      style={{ alignSelf: 'flex-start' }}
+                    >
+                      <Icon name="sketch" /> Edit sketch
+                    </button>
+                  )}
+                  {editing && <SketchHelp />}
+                </>
+              )}
+              {(feature.type === 'extrude' || feature.type === 'cut') && (
+                <>
+                  <NumberField
+                    label="Depth"
+                    bind="depth"
+                    unit="mm"
+                    value={feature.depth}
+                    min={0.5}
+                    max={niceCeil(Math.max(20, feature.depth * 3))}
+                    step={0.5}
+                    slider
+                    onPreview={(depth) => onPreview(depth === null ? null : { depth })}
+                    onCommit={(depth) => onChange({ depth })}
+                  />
+                  <Select
+                    label="Direction"
+                    value={feature.direction}
+                    options={[
+                      ['one', 'One direction'],
+                      ['symmetric', 'Both ways'],
+                      ['reverse', 'Reversed'],
+                    ]}
+                    onChange={(direction) => onChange({ direction })}
+                  />
+                </>
+              )}
+              {feature.type === 'revolve' && (
+                <>
+                  <NumberField
+                    label="Angle"
+                    bind="angle"
+                    unit="°"
+                    value={feature.angle}
+                    min={1}
+                    max={360}
+                    step={1}
+                    slider
+                    onPreview={(angle) => onPreview(angle === null ? null : { angle })}
+                    onCommit={(angle) => onChange({ angle })}
+                  />
+                  <Select
+                    label="Axis"
+                    value={
+                      feature.axis.kind === 'line' ? `line:${feature.axis.line}` : feature.axis.kind
+                    }
+                    options={[
+                      ['vertical', 'Vertical axis'],
+                      ['horizontal', 'Horizontal axis'],
+                      ...axisLines.map((l): [string, string] => [`line:${l.id}`, l.label]),
+                    ]}
+                    onChange={(v) =>
+                      onChange({
+                        axis: v.startsWith('line:')
+                          ? { kind: 'line', line: v.slice(5) }
+                          : { kind: v },
+                      })
+                    }
+                  />
+                </>
+              )}
+              {feature.type === 'mirror' && (
+                <>
+                  <span data-ui-id="properties.repeats" style={{ fontSize: 'var(--text-md)' }}>
+                    Mirrors {patternSeeds.join(', ') || 'nothing'}
+                  </span>
+                  <Select
+                    label="Across"
+                    value={feature.across}
+                    options={[
+                      ['vertical', 'Vertical axis'],
+                      ['horizontal', 'Horizontal axis'],
+                    ]}
+                    onChange={(across) => onChange({ across })}
+                  />
+                </>
+              )}
+              {feature.type === 'pattern' && (
+                <PatternFields
+                  pattern={feature}
+                  seedNames={patternSeeds}
+                  onChange={onChange}
+                  onPreview={onPreview}
+                />
+              )}
+              {feature.type === 'hole' && (
+                <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
+              )}
+              {feature.type === 'shell' && (
+                <>
+                  <NumberField
+                    label="Thickness"
+                    bind="thickness"
+                    unit="mm"
+                    value={feature.thickness}
+                    min={0.1}
+                    max={Math.max(feature.thickness, measure ? suggestShell(measure) * 2 : 10)}
+                    step={0.1}
+                    slider
+                    onPreview={(thickness) => onPreview(thickness === null ? null : { thickness })}
+                    onCommit={(thickness) => onChange({ thickness })}
+                  />
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      fontSize: 'var(--text-md)',
+                    }}
                   >
-                    <Icon name="sketch" /> Edit sketch
-                  </button>
-                )}
-                {editing && <SketchHelp />}
-              </>
-            )}
-            {(feature.type === 'extrude' || feature.type === 'cut') && (
-              <>
-                <NumberField
-                  label="Depth"
-                  unit="mm"
-                  value={feature.depth}
-                  min={0.5}
-                  max={niceCeil(Math.max(20, feature.depth * 3))}
-                  step={0.5}
-                  slider
-                  onPreview={(depth) => onPreview(depth === null ? null : { depth })}
-                  onCommit={(depth) => onChange({ depth })}
-                />
-                <Select
-                  label="Direction"
-                  value={feature.direction}
-                  options={[
-                    ['one', 'One direction'],
-                    ['symmetric', 'Both ways'],
-                    ['reverse', 'Reversed'],
-                  ]}
-                  onChange={(direction) => onChange({ direction })}
-                />
-              </>
-            )}
-            {feature.type === 'revolve' && (
-              <>
-                <NumberField
-                  label="Angle"
-                  unit="°"
-                  value={feature.angle}
-                  min={1}
-                  max={360}
-                  step={1}
-                  slider
-                  onPreview={(angle) => onPreview(angle === null ? null : { angle })}
-                  onCommit={(angle) => onChange({ angle })}
-                />
-                <Select
-                  label="Axis"
-                  value={
-                    feature.axis.kind === 'line' ? `line:${feature.axis.line}` : feature.axis.kind
-                  }
-                  options={[
-                    ['vertical', 'Vertical axis'],
-                    ['horizontal', 'Horizontal axis'],
-                    ...axisLines.map((l): [string, string] => [`line:${l.id}`, l.label]),
-                  ]}
-                  onChange={(v) =>
-                    onChange({
-                      axis: v.startsWith('line:')
-                        ? { kind: 'line', line: v.slice(5) }
-                        : { kind: v },
-                    })
-                  }
-                />
-              </>
-            )}
-            {feature.type === 'mirror' && (
-              <>
-                <span data-ui-id="properties.repeats" style={{ fontSize: 'var(--text-md)' }}>
-                  Mirrors {patternSeeds.join(', ') || 'nothing'}
-                </span>
-                <Select
-                  label="Across"
-                  value={feature.across}
-                  options={[
-                    ['vertical', 'Vertical axis'],
-                    ['horizontal', 'Horizontal axis'],
-                  ]}
-                  onChange={(across) => onChange({ across })}
-                />
-              </>
-            )}
-            {feature.type === 'pattern' && (
-              <PatternFields
-                pattern={feature}
-                seedNames={patternSeeds}
-                onChange={onChange}
-                onPreview={onPreview}
-              />
-            )}
-            {feature.type === 'hole' && (
-              <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
-            )}
-            {feature.type === 'shell' && (
-              <>
-                <NumberField
-                  label="Thickness"
-                  unit="mm"
-                  value={feature.thickness}
-                  min={0.1}
-                  max={Math.max(feature.thickness, measure ? suggestShell(measure) * 2 : 10)}
-                  step={0.1}
-                  slider
-                  onPreview={(thickness) => onPreview(thickness === null ? null : { thickness })}
-                  onCommit={(thickness) => onChange({ thickness })}
-                />
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    fontSize: 'var(--text-md)',
-                  }}
-                >
-                  <span style={{ fontWeight: 500 }}>Open faces</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span data-ui-id="properties.faces" style={{ flex: 1 }}>
-                      {picking === null
-                        ? `${feature.faces.length} picked`
-                        : picking === 0
-                          ? 'Click faces in the view'
-                          : `${picking} picked`}
-                    </span>
+                    <span style={{ fontWeight: 500 }}>Open faces</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span data-ui-id="properties.faces" style={{ flex: 1 }}>
+                        {picking === null
+                          ? `${feature.faces.length} picked`
+                          : picking === 0
+                            ? 'Click faces in the view'
+                            : `${picking} picked`}
+                      </span>
+                      {picking === null ? (
+                        <button
+                          type="button"
+                          className="btn cta"
+                          data-ui-id="properties.pickFaces"
+                          onClick={() => onPickEdges(true)}
+                        >
+                          Pick faces
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn"
+                            data-ui-id="properties.cancelPick"
+                            onClick={onCancelPick}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="btn cta"
+                            data-ui-id="properties.donePick"
+                            disabled={picking === 0}
+                            onClick={() => onPickEdges(false)}
+                          >
+                            Done
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+              {(feature.type === 'fillet' || feature.type === 'chamfer') && (
+                <>
+                  {feature.type === 'fillet' ? (
+                    <NumberField
+                      label="Radius"
+                      bind="radius"
+                      unit="mm"
+                      value={feature.radius}
+                      min={0.1}
+                      max={Math.max(feature.radius, measure ? suggestFillet(measure) : 10)}
+                      step={0.1}
+                      slider
+                      onPreview={(radius) => onPreview(radius === null ? null : { radius })}
+                      onCommit={(radius) => onChange({ radius })}
+                    />
+                  ) : (
+                    <NumberField
+                      label="Distance"
+                      bind="distance"
+                      unit="mm"
+                      value={feature.distance}
+                      min={0.1}
+                      max={Math.max(feature.distance, measure ? suggestFillet(measure) : 10)}
+                      step={0.1}
+                      slider
+                      onPreview={(distance) => onPreview(distance === null ? null : { distance })}
+                      onCommit={(distance) => onChange({ distance })}
+                    />
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      fontSize: 'var(--text-md)',
+                    }}
+                  >
+                    <span style={{ fontWeight: 500 }}>Edges</span>
                     {picking === null ? (
-                      <button
-                        type="button"
-                        className="btn cta"
-                        data-ui-id="properties.pickFaces"
-                        onClick={() => onPickEdges(true)}
-                      >
-                        Pick faces
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span data-ui-id="properties.edges" style={{ flex: 1 }}>
+                          {feature.edges.kind === 'all'
+                            ? 'All edges'
+                            : `${feature.edges.names.length} picked`}
+                        </span>
+                        {feature.edges.kind === 'names' && (
+                          <button
+                            type="button"
+                            className="btn"
+                            data-ui-id="properties.allEdges"
+                            onClick={() => onChange({ edges: { kind: 'all' } })}
+                          >
+                            Use all
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn cta"
+                          data-ui-id="properties.pickEdges"
+                          onClick={() => onPickEdges(true)}
+                        >
+                          Pick edges
+                        </button>
+                      </div>
                     ) : (
-                      <>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span data-ui-id="properties.edges" style={{ flex: 1 }}>
+                          {picking === 0 ? 'Click edges in the view' : `${picking} picked`}
+                        </span>
                         <button
                           type="button"
                           className="btn"
@@ -321,105 +430,16 @@ export function Properties({
                         >
                           Done
                         </button>
-                      </>
+                      </div>
                     )}
                   </div>
-                </div>
-              </>
-            )}
-            {(feature.type === 'fillet' || feature.type === 'chamfer') && (
-              <>
-                {feature.type === 'fillet' ? (
-                  <NumberField
-                    label="Radius"
-                    unit="mm"
-                    value={feature.radius}
-                    min={0.1}
-                    max={Math.max(feature.radius, measure ? suggestFillet(measure) : 10)}
-                    step={0.1}
-                    slider
-                    onPreview={(radius) => onPreview(radius === null ? null : { radius })}
-                    onCommit={(radius) => onChange({ radius })}
-                  />
-                ) : (
-                  <NumberField
-                    label="Distance"
-                    unit="mm"
-                    value={feature.distance}
-                    min={0.1}
-                    max={Math.max(feature.distance, measure ? suggestFillet(measure) : 10)}
-                    step={0.1}
-                    slider
-                    onPreview={(distance) => onPreview(distance === null ? null : { distance })}
-                    onCommit={(distance) => onChange({ distance })}
-                  />
-                )}
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    fontSize: 'var(--text-md)',
-                  }}
-                >
-                  <span style={{ fontWeight: 500 }}>Edges</span>
-                  {picking === null ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span data-ui-id="properties.edges" style={{ flex: 1 }}>
-                        {feature.edges.kind === 'all'
-                          ? 'All edges'
-                          : `${feature.edges.names.length} picked`}
-                      </span>
-                      {feature.edges.kind === 'names' && (
-                        <button
-                          type="button"
-                          className="btn"
-                          data-ui-id="properties.allEdges"
-                          onClick={() => onChange({ edges: { kind: 'all' } })}
-                        >
-                          Use all
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn cta"
-                        data-ui-id="properties.pickEdges"
-                        onClick={() => onPickEdges(true)}
-                      >
-                        Pick edges
-                      </button>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span data-ui-id="properties.edges" style={{ flex: 1 }}>
-                        {picking === 0 ? 'Click edges in the view' : `${picking} picked`}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn"
-                        data-ui-id="properties.cancelPick"
-                        onClick={onCancelPick}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="btn cta"
-                        data-ui-id="properties.donePick"
-                        disabled={picking === 0}
-                        onClick={() => onPickEdges(false)}
-                      >
-                        Done
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </>
-      )}
-    </aside>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+    </BindContext.Provider>
   );
 }
 
@@ -535,6 +555,7 @@ function NumberField({
   max,
   step = 1,
   slider,
+  bind,
   onPreview,
   onCommit,
 }: {
@@ -547,12 +568,17 @@ function NumberField({
   max: number;
   step?: number;
   slider?: boolean;
+  /** The setting's key, when it can take an expression instead of a number. */
+  bind?: string;
   /** Live value while dragging or stepping with arrow keys; null when it ends. */
   onPreview?: (v: number | null) => void;
   /** Returns false when the value was refused; the field then shows the last good value. */
   onCommit: (v: number) => boolean;
 }) {
-  const [draft, setDraft] = useState(String(value));
+  const ctx = useContext(BindContext);
+  const expr = bind ? ctx?.bindings[bind] : undefined;
+  const shown = expr ?? String(value);
+  const [draft, setDraft] = useState(shown);
   // The range is fixed while the slider moves, so the thumb never jumps under the pointer.
   const range = useRef(max);
   // True only after the person moves the slider. Focus alone (or a Tab keyup)
@@ -560,12 +586,17 @@ function NumberField({
   // quietly change the value and add an undo step.
   const sliderMoved = useRef(false);
   if (!sliderMoved.current) range.current = max;
-  useEffect(() => setDraft(String(value)), [value]);
+  useEffect(() => setDraft(shown), [shown]);
   const commit = (raw: string) => {
     onPreview?.(null);
-    const n = Number(raw);
-    if (Number.isFinite(n) && n !== value && onCommit(n)) return;
-    setDraft(String(value));
+    const text = raw.trim();
+    if (text === expr) return;
+    const n = Number(text);
+    // A plain number replaces an expression; anything else becomes one.
+    if (text !== '' && Number.isFinite(n)) {
+      if ((n !== value || expr !== undefined) && onCommit(n)) return;
+    } else if (text && bind && ctx?.onBind(bind, text)) return;
+    setDraft(shown);
   };
   const decimals = (String(step).split('.')[1] ?? '').length;
   const nudge = (dir: 1 | -1, big: boolean) => {
@@ -600,7 +631,9 @@ function NumberField({
           <input
             id={id}
             data-ui-id={`properties.${key}`}
-            inputMode="decimal"
+            data-bound={expr !== undefined || undefined}
+            inputMode={bind ? 'text' : 'decimal'}
+            title={expr !== undefined ? `= ${Number(value.toFixed(4))} ${unit}` : undefined}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={(e) => commit(e.target.value)}
@@ -608,20 +641,21 @@ function NumberField({
               if (e.key === 'Enter') e.currentTarget.blur();
               else if (e.key === 'Escape') {
                 onPreview?.(null);
-                setDraft(String(value));
+                setDraft(shown);
               } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                 e.preventDefault();
                 nudge(e.key === 'ArrowUp' ? 1 : -1, e.shiftKey);
               }
             }}
             style={{
-              width: 72,
+              width: expr !== undefined || !Number.isFinite(Number(draft)) ? 128 : 72,
               height: 32,
               padding: '0 8px',
               textAlign: 'right',
-              border: '1px solid var(--line)',
+              border: `1px solid ${expr !== undefined ? 'var(--brand)' : 'var(--line)'}`,
               borderRadius: 8,
-              background: 'var(--surface)',
+              background: expr !== undefined ? 'var(--minttint)' : 'var(--surface)',
+              color: expr !== undefined ? 'var(--brand-strong)' : undefined,
               fontWeight: 600,
             }}
           />
@@ -635,7 +669,7 @@ function NumberField({
           min={min}
           max={range.current}
           step={step}
-          value={Number(draft) || 0}
+          value={Number.isFinite(Number(draft)) ? Number(draft) : value}
           onChange={(e) => {
             sliderMoved.current = true;
             setDraft(e.target.value);
@@ -693,6 +727,7 @@ function PatternFields({
       />
       <NumberField
         label="Count"
+        bind="count"
         unit="in all"
         value={f.count}
         min={2}
@@ -705,6 +740,7 @@ function PatternFields({
         <>
           <NumberField
             label="Spacing"
+            bind="spacing"
             unit="mm"
             value={f.spacing}
             min={0.5}
@@ -723,6 +759,7 @@ function PatternFields({
       ) : (
         <NumberField
           label="Angle"
+          bind="angle"
           unit="°"
           value={f.angle}
           min={1}
@@ -764,6 +801,7 @@ function HoleFields({
       />
       <NumberField
         label="Diameter"
+        bind="diameter"
         unit="mm"
         value={f.diameter}
         min={0.5}
@@ -781,6 +819,7 @@ function HoleFields({
       {!f.through && (
         <NumberField
           label="Depth"
+          bind="depth"
           unit="mm"
           value={f.depth}
           min={0.5}
@@ -793,6 +832,7 @@ function HoleFields({
       {f.kind !== 'simple' && (
         <NumberField
           label="Head width"
+          bind={`${f.kind}.diameter`}
           uiId="headDiameter"
           unit="mm"
           value={head.diameter}
@@ -806,6 +846,7 @@ function HoleFields({
       {f.kind === 'counterbore' && (
         <NumberField
           label="Head depth"
+          bind="counterbore.depth"
           uiId="headDepth"
           unit="mm"
           value={f.counterbore.depth}

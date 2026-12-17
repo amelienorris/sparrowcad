@@ -28,12 +28,26 @@ export interface Part {
    * sits at the end and every feature is active.
    */
   rollback: number | null;
+  /** Named values that settings and dimensions can use. Left out when there are none. */
+  variables?: Variable[];
+}
+
+/** A named value: a number, or an expression over other variables. */
+export interface Variable {
+  name: string;
+  expr: string;
 }
 
 interface FeatureBase {
   id: Id;
   name: string;
   suppressed?: boolean;
+  /**
+   * Settings that follow an expression, by key: "depth", "counterbore.depth",
+   * or "dim:<constraint id>" for a sketch dimension. The stored number is
+   * kept in line by settle().
+   */
+  bindings?: Record<string, string>;
 }
 
 export interface SketchFeature extends FeatureBase {

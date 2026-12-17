@@ -2,6 +2,15 @@ import { countersinkDepth } from '@sparrowcad/protocol';
 import type { Sketch } from './sketch/model.js';
 import { checkSketch } from './sketch/check.js';
 import {
+  ExpressionError,
+  checkVariableName,
+  evaluateExpression,
+  evaluateVariables,
+  expressionNames,
+  isBindable,
+  variableUsers,
+} from './variables.js';
+import {
   activeFeatures,
   findFeature,
   PATTERNABLE,
@@ -30,6 +39,13 @@ export type Command =
    */
   | { type: 'feature.move'; id: Id; to: number; rollback?: number | null }
   | { type: 'part.rollback'; position: number | null }
+  /**
+   * Adds or changes a variable; expr null removes it. Run settle() on the
+   * result and execute its commands in the same step.
+   */
+  | { type: 'variable.set'; name: string; expr: string | null; index?: number }
+  /** Binds a feature setting or sketch dimension to an expression; null unbinds. */
+  | { type: 'feature.bind'; id: Id; key: string; expr: string | null }
   | { type: 'document.rename'; name: string };
 
 export type CommandType = Command['type'];
@@ -154,6 +170,57 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       part.rollback = p === part.features.length ? null : p;
       return { doc: next, inverse: { type: 'part.rollback', position: old } };
     }
+    case 'variable.set': {
+      const vars = (part.variables ??= []);
+      const at = vars.findIndex((v) => v.name === cmd.name);
+      const old = at >= 0 ? vars[at]! : null;
+      const inverse: Command = {
+        type: 'variable.set',
+        name: cmd.name,
+        expr: old?.expr ?? null,
+        ...(old ? { index: at } : {}),
+      };
+      if (cmd.expr === null) {
+        if (!old) throw new CommandError(`There is no variable called ${cmd.name}.`);
+        const users = variableUsers(part, cmd.name);
+        const others = vars.filter((v) => v.name !== cmd.name && safeUses(v.expr, cmd.name));
+        if (users.length || others.length)
+          throw new CommandError(
+            `${[...new Set([...users.map((u) => u.feature.name), ...others.map((v) => v.name)])].join(', ')} uses ${cmd.name}. Change ${users.length + others.length > 1 ? 'those' : 'it'} first.`,
+          );
+        vars.splice(at, 1);
+      } else {
+        const bad = checkVariableName(cmd.name);
+        if (bad) throw new CommandError(bad);
+        const expr = cmd.expr.trim();
+        if (old) vars[at] = { name: cmd.name, expr };
+        else vars.splice(cmd.index ?? vars.length, 0, { name: cmd.name, expr });
+        const r = evaluateVariables(vars);
+        if (r.error !== null) throw new CommandError(r.error);
+      }
+      if (!vars.length) delete part.variables;
+      return { doc: next, inverse };
+    }
+    case 'feature.bind': {
+      const f = findFeature(next, cmd.id);
+      if (!f) throw new CommandError('That feature no longer exists.');
+      if (!isBindable(f, cmd.key))
+        throw new CommandError(`${f.name} can't take an expression there.`);
+      const old = f.bindings?.[cmd.key] ?? null;
+      if (cmd.expr === null) {
+        if (f.bindings) delete f.bindings[cmd.key];
+      } else {
+        try {
+          evaluateExpression(part, cmd.expr);
+        } catch (e) {
+          if (e instanceof ExpressionError) throw new CommandError(e.message);
+          throw e;
+        }
+        (f.bindings ??= {})[cmd.key] = cmd.expr.trim();
+      }
+      if (f.bindings && !Object.keys(f.bindings).length) delete f.bindings;
+      return { doc: next, inverse: { type: 'feature.bind', id: cmd.id, key: cmd.key, expr: old } };
+    }
     case 'document.rename': {
       const name = cmd.name.trim();
       if (!name) throw new CommandError('Names cannot be empty.');
@@ -176,6 +243,14 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
 };
+
+function safeUses(expr: string, name: string): boolean {
+  try {
+    return expressionNames(expr).includes(name);
+  } catch {
+    return false;
+  }
+}
 
 /** Writes params into a feature; returns the previous values for the inverse. */
 function updateParams(f: Feature, params: Record<string, unknown>): Record<string, unknown> {

@@ -264,6 +264,34 @@ describe('AgentSession', () => {
     ).rejects.toThrow(/not both/);
   });
 
+  it('drives settings from variables, and unlinks them with a plain number', async () => {
+    const s = await open();
+    await box(s);
+    await s.setVariable('wall', 2);
+    await s.setVariable('tall', 'wall * 6');
+    await s.setParameter('Extrude 1', 'depth', 'tall + 3');
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.variables).toEqual([
+      { name: 'wall', expr: '2', value: 2 },
+      { name: 'tall', expr: 'wall * 6', value: 12 },
+    ]);
+    expect(tree.features[1]).toMatchObject({
+      params: { depth: 15, linked: { depth: 'tall + 3' } },
+    });
+    expect(tree.body!.volume).toBeCloseTo(40 * 20 * 15, 1);
+    await s.setVariable('wall', 1);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo(40 * 20 * 9, 1);
+    await expect(s.setVariable('tall', null)).rejects.toThrow(/Extrude 1 uses tall/);
+    await expect(s.setParameter('Extrude 1', 'depth', 'nope')).rejects.toThrow(/no variable/);
+    await s.setParameter('Extrude 1', 'depth', 5);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.features[1]!.params).not.toHaveProperty('linked');
+    expect(tree.body!.volume).toBeCloseTo(4000, 1);
+    // Saved with the file.
+    expect((await onDisk()).doc.part.variables).toHaveLength(2);
+  });
+
   it('repeats a hole round the origin and edits the pattern', async () => {
     const s = await open();
     await box(s);

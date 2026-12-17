@@ -6,3 +6,4 @@ export * from './rebuild.js';
 export * from './spcad.js';
 export * from './sketch/index.js';
 export * from './threemf.js';
+export * from './variables.js';

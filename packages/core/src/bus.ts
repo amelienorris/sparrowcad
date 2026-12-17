@@ -170,5 +170,9 @@ function describe(list: Command[]): string {
       return 'Move rollback bar';
     case 'document.rename':
       return `Rename to ${first.name}`;
+    case 'variable.set':
+      return first.expr === null ? `Delete ${first.name}` : `Set ${first.name}`;
+    case 'feature.bind':
+      return first.expr === null ? 'Unlink value' : 'Link value';
   }
 }

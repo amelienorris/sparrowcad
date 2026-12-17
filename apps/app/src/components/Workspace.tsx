@@ -22,6 +22,7 @@ import {
   fillet as makeFillet,
   pointOf,
   sketch as makeSketch,
+  type Command,
   type Feature,
   type Id,
   type SketchFeature,
@@ -689,6 +690,7 @@ export function Workspace({
             onDelete={(id) => run({ type: 'feature.remove', id })}
             onMove={(id, to) => run({ type: 'feature.move', id, to })}
             onRename={(id, name) => run({ type: 'feature.rename', id, name })}
+            onSetVariable={(name, expr) => run({ type: 'variable.set', name, expr })}
             onEdit={(id) => {
               setSelected(id);
               if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
@@ -868,6 +870,17 @@ export function Workspace({
               onCommit={(sketch, label) =>
                 run({ type: 'sketch.set', id: editingSketch.id, sketch }, label)
               }
+              onBind={(key, expr, sketch) =>
+                run(
+                  [
+                    ...(sketch
+                      ? [{ type: 'sketch.set' as const, id: editingSketch.id, sketch }]
+                      : []),
+                    { type: 'feature.bind', id: editingSketch.id, key, expr },
+                  ],
+                  'Change dimension',
+                )
+              }
               onDone={() => {
                 setEditing(null);
                 setFitKey((k) => k + 1);
@@ -963,7 +976,18 @@ export function Workspace({
             status={feature ? status?.get(feature.id) : undefined}
             onChange={(params) =>
               feature
-                ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+                ? run(
+                    [
+                      { type: 'feature.update', id: feature.id, params },
+                      ...unbound(feature, params),
+                    ],
+                    `Edit ${feature.name}`,
+                  )
+                : false
+            }
+            onBind={(key, expr) =>
+              feature
+                ? run({ type: 'feature.bind', id: feature.id, key, expr }, `Edit ${feature.name}`)
                 : false
             }
             onPreview={(params) =>
@@ -1177,4 +1201,17 @@ function MenuItem({
       </span>
     </button>
   );
+}
+
+/** Typing a plain number over a setting that follows an expression unlinks it. */
+function unbound(f: Feature, params: Record<string, unknown>): Command[] {
+  return Object.keys(f.bindings ?? {})
+    .filter((key) => {
+      const [a, b] = key.split('.') as [string, string | undefined];
+      if (!(a in params)) return false;
+      if (b === undefined) return true;
+      const before = (f as unknown as Record<string, Record<string, unknown> | undefined>)[a];
+      return (params[a] as Record<string, unknown> | undefined)?.[b] !== before?.[b];
+    })
+    .map((key) => ({ type: 'feature.bind', id: f.id, key, expr: null }));
 }
