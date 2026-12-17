@@ -178,6 +178,22 @@ function constraintPrimitives(s: Sketch, c: SketchConstraint): SketchPrimitive[]
       return [{ id: c.id, type: 'parallel', l1_id: c.a, l2_id: c.b }];
     case 'perpendicular':
       return [{ id: c.id, type: 'perpendicular_ll', l1_id: c.a, l2_id: c.b }];
+    case 'symmetric': {
+      if (!c.square)
+        return [{ id: c.id, type: 'p2p_symmetric_ppl', p1_id: c.a, p2_id: c.b, l_id: c.line }];
+      const l = geometryOf(s, c.line);
+      if (l?.kind !== 'line') return [];
+      return [
+        {
+          id: c.id,
+          type: 'perpendicular_pppp',
+          l1p1_id: c.a,
+          l1p2_id: c.b,
+          l2p1_id: l.a,
+          l2p2_id: l.b,
+        },
+      ];
+    }
     case 'tangent': {
       const l = geometryOf(s, c.a);
       const g = geometryOf(s, c.b);
