@@ -102,16 +102,41 @@ export function Workspace({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
+  const exportTrigger = () =>
+    exportRef.current?.querySelector<HTMLButtonElement>('[data-ui-id="header.export"]')?.focus();
   useEffect(() => {
     if (!exportOpen) return;
     const onPointer = (e: PointerEvent) => {
       if (!exportRef.current?.contains(e.target as Node)) setExportOpen(false);
     };
+    const items = () => [
+      ...(exportRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []),
+    ];
+    items()[0]?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setExportOpen(false);
-      exportRef.current?.querySelector<HTMLButtonElement>('[data-ui-id="header.export"]')?.focus();
+      if (e.key === 'Escape') {
+        setExportOpen(false);
+        exportTrigger();
+        return;
+      }
+      if (e.key === 'Tab') return setExportOpen(false);
+      const all = items();
+      const i = all.indexOf(document.activeElement as HTMLButtonElement);
+      const to =
+        e.key === 'ArrowDown'
+          ? (i + 1) % all.length
+          : e.key === 'ArrowUp'
+            ? (i - 1 + all.length) % all.length
+            : e.key === 'Home'
+              ? 0
+              : e.key === 'End'
+                ? all.length - 1
+                : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      all[to]?.focus();
     };
     window.addEventListener('pointerdown', onPointer);
     window.addEventListener('keydown', onKey);
@@ -403,21 +428,26 @@ export function Workspace({
   };
   const exportAs = async (format: 'step' | 'stl' | '3mf') => {
     setExportOpen(false);
+    exportTrigger();
     if (!result?.body) return;
-    // 3MF is made from the service's STL, so both share one tessellation.
-    const r = await geometry.request({
-      op: 'export',
-      shape: result.body.shape,
-      format: format === '3mf' ? 'stl' : format,
-    });
-    const name = `${safeName(doc.name)}.${format}`;
-    const [data, mime] =
-      format === '3mf' ? [stlTo3mf(r.data, doc.name), THREEMF_MIME] : [r.data, r.mimeType];
+    setExporting(true);
     try {
+      // 3MF is made from the service's STL, so both share one tessellation.
+      const r = await geometry.request({
+        op: 'export',
+        shape: result.body.shape,
+        format: format === '3mf' ? 'stl' : format,
+      });
+      const name = `${safeName(doc.name)}.${format}`;
+      const [data, mime] =
+        format === '3mf' ? [stlTo3mf(r.data, doc.name), THREEMF_MIME] : [r.data, r.mimeType];
       const saved = await saveFile(data, name, mime, EXPORT_TYPES[format]);
       if (saved) setNotice(`Exported ${saved.name}`);
     } catch (e) {
       setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setExporting(false);
+      exportTrigger();
     }
   };
 
@@ -822,10 +852,13 @@ export function Workspace({
               className="btn cta"
               data-ui-id="header.export"
               disabled={!hasBody}
+              aria-haspopup="menu"
               aria-expanded={exportOpen}
-              onClick={() => setExportOpen((o) => !o)}
+              aria-busy={exporting}
+              onClick={() => !exporting && setExportOpen((o) => !o)}
             >
-              <Icon name="download" /> Export
+              {exporting ? <span className="spinner" aria-hidden /> : <Icon name="download" />}{' '}
+              Export
             </button>
             {exportOpen && (
               <div

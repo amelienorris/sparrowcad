@@ -271,6 +271,10 @@ button:disabled {
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
+.btn .spinner {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+}
 
 /* The sketch toolbar stays one row: tool names give way to icons when they don't fit. */
 .sketch-bar {
