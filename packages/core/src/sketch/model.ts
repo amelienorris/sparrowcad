@@ -52,6 +52,8 @@ export type SketchConstraint =
   | { id: SketchId; kind: 'vertical'; line: SketchId }
   | { id: SketchId; kind: 'parallel'; a: SketchId; b: SketchId }
   | { id: SketchId; kind: 'perpendicular'; a: SketchId; b: SketchId }
+  /** A line (a) touching a circle or arc (b) without crossing it. */
+  | { id: SketchId; kind: 'tangent'; a: SketchId; b: SketchId }
   /** Equal length for two lines, equal radius for two circles or arcs. */
   | { id: SketchId; kind: 'equal'; a: SketchId; b: SketchId }
   | { id: SketchId; kind: 'length'; line: SketchId; value: number }
