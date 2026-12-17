@@ -48,7 +48,7 @@ interface Scene {
   controls: OrbitControls;
   model: THREE.Group;
   sketches: THREE.Group;
-  grid: THREE.GridHelper;
+  grid: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   materials: {
     face: THREE.MeshStandardMaterial;
     edge: THREE.LineBasicMaterial;
@@ -117,7 +117,9 @@ export function Viewport({
     camera.add(key);
     scene.add(camera);
 
-    const grid = new THREE.GridHelper(400, 40);
+    const helper = new THREE.GridHelper(400, 40);
+    const grid = new THREE.LineSegments(helper.geometry, gridMaterial());
+    (helper.material as THREE.Material).dispose();
     grid.rotation.x = Math.PI / 2; // GridHelper lies on XZ; turn it onto XY.
     scene.add(grid);
 
@@ -170,6 +172,12 @@ export function Viewport({
       frame = requestAnimationFrame(loop);
       const v = s.current;
       if (v?.move) step(v, performance.now());
+      if (v) {
+        // Fade the grid from 1.5x to 3x the viewing distance.
+        const d = camera.position.distanceTo(controls.target);
+        v.grid.material.uniforms.fadeFrom!.value = d * 1.5;
+        v.grid.material.uniforms.fadeTo!.value = d * 3;
+      }
       controls.update();
       renderer.render(scene, camera);
       if (v) placeBar(v, bar.current, el, coverRef.current?.current ?? null);
@@ -215,10 +223,9 @@ export function Viewport({
     v.materials.picked.color = c('--brand');
     v.materials.faceHover.color = c('--sel');
     v.materials.facePicked.color = c('--brand');
-    const gridMat = v.grid.material as THREE.LineBasicMaterial;
-    gridMat.color = c('--grid');
-    gridMat.transparent = true;
-    gridMat.opacity = theme === 'dark' ? 0.9 : 0.8;
+    const gridMat = v.grid.material;
+    gridMat.uniforms.color!.value = c('--grid');
+    gridMat.uniforms.opacity!.value = theme === 'dark' ? 0.9 : 0.8;
   }, [theme]);
 
   // Mouse preset: which button orbits and which pans.
@@ -544,6 +551,42 @@ function clear(g: THREE.Group) {
 }
 
 /** Frames an object from an isometric-ish direction. */
+/**
+ * Grid lines that fade with distance from the camera, so the far lines don't
+ * crowd into a dense, shimmering band near the horizon.
+ */
+function gridMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      color: { value: new THREE.Color('#888') },
+      opacity: { value: 0.8 },
+      fadeFrom: { value: 60 },
+      fadeTo: { value: 190 },
+    },
+    vertexShader: `
+      varying vec3 vWorld;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform float opacity;
+      uniform float fadeFrom;
+      uniform float fadeTo;
+      varying vec3 vWorld;
+      void main() {
+        float d = distance(vWorld, cameraPosition);
+        float a = opacity * (1.0 - smoothstep(fadeFrom, fadeTo, d));
+        if (a <= 0.0) discard;
+        gl_FragColor = vec4(color, a);
+      }`,
+  });
+}
+
 interface CameraMove {
   t0: number;
   fromPos: THREE.Vector3;
