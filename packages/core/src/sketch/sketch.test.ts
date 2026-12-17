@@ -11,6 +11,7 @@ import {
   addSlot,
   trimCurve,
   trimSpan,
+  mirrorSketch,
   emptySketch,
   removeFromSketch,
   sampleLoop,
@@ -312,6 +313,82 @@ describe('trim', () => {
     expect(arcs).toHaveLength(2);
     expect(out.constraints.filter((c) => c.kind === 'equal')).toHaveLength(1);
     expect(solver.solve(out).problems).toEqual([]);
+  });
+});
+
+describe('mirror', () => {
+  it('mirrors lines, arcs and circles across a line and keeps them mirrored', () => {
+    // Axis: the vertical line x = 0. A half-outline on the right: an L of lines plus a quarter arc,
+    // with both ends on the axis, and a circle.
+    let s = emptySketch();
+    const ids: string[] = [];
+    for (const [x, y] of [
+      [0, -20],
+      [0, 20],
+      [0, -10],
+      [10, -10],
+      [10, 0],
+      [0, 0],
+      [8, 8],
+    ] as const) {
+      const p = addPoint(s, x, y);
+      s = p.sketch;
+      ids.push(p.ids[0]!);
+    }
+    const [ax0, ax1, p0, p1, p2, o, kc] = ids as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    const axis = addLine(s, ax0, ax1);
+    s = addConstraint(axis.sketch, { kind: 'vertical', line: axis.ids[0]! }).sketch;
+    s = addConstraint(s, { kind: 'fix', point: ax0 }).sketch;
+    const l1 = addLine(s, p0, p1);
+    s = l1.sketch;
+    const l2 = addLine(s, p1, p2);
+    s = l2.sketch;
+    // Quarter arc from (10, 0) round to (0, 10) about the origin-side point o.
+    const top = addPoint(s, 0, 10);
+    s = top.sketch;
+    const arc = addArc(s, o, p2, top.ids[0]!);
+    s = arc.sketch;
+    const k = addCircle(s, kc, 2);
+    s = k.sketch;
+    const picked = [l1.ids[0]!, l2.ids[0]!, arc.ids[0]!, k.ids[0]!];
+    const m = mirrorSketch(s, picked, axis.ids[0]!)!;
+    // Points on the axis are shared, the rest are new: p1, p2, the circle centre.
+    expect(m.sketch.constraints.filter((c) => c.kind === 'symmetric')).toHaveLength(3);
+    const r = solver.solve(m.sketch);
+    expect(r.problems).toEqual([]);
+    // The mirrored halves make one closed outline (plus the circles), mirror image of the right.
+    const { regions } = sketchRegions(
+      { ...r.sketch, geometry: r.sketch.geometry.filter((g) => g.id !== axis.ids[0]) },
+      'XY',
+    );
+    const xs = regions.flatMap((g) => sampleLoop(g.outer).map((p) => p[0]));
+    expect(Math.min(...xs)).toBeCloseTo(-10, 3);
+    expect(Math.max(...xs)).toBeCloseTo(10, 3);
+    // Moving an original point moves its mirror image.
+    const dragged = solver.drag(m.sketch, p1, 14, -10);
+    const twin = m.sketch.constraints.find((c) => c.kind === 'symmetric' && c.a === p1)!;
+    expect(pt(dragged, (twin as { b: string }).b)).toEqual([-14, -10]);
+    expect(mirrorSketch(s, picked, l1.ids[0]!)).not.toBeNull();
+
+    // A whole slot off the axis: both arcs are mirrored with nothing on the axis.
+    const slot = addSlot(s, 20, 0, 30, 6, 3);
+    const check = (k: Sketch) => solver.solve(k).problems;
+    const ms = mirrorSketch(slot.sketch, slot.ids.slice(6), axis.ids[0]!)!;
+    expect(check(ms.sketch)).toEqual([]);
+    const moved = solver.drag(ms.sketch, slot.ids[1]!, 34, 10);
+    const centre = ms.sketch.constraints.find(
+      (c) => c.kind === 'symmetric' && c.a === slot.ids[1],
+    ) as { b: string };
+    expect(pt(moved, centre.b)).toEqual([-34, 10]);
+    expect(mirrorSketch(s, picked, k.ids[0]!)).toBeNull();
   });
 });
 

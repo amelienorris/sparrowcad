@@ -10,6 +10,7 @@ import {
   addSlot,
   trimCurve,
   trimSpan,
+  mirrorSketch,
   constraintRefs,
   geometryOf,
   isDimension,
@@ -489,6 +490,22 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
     commit(next, on ? 'Make construction' : 'Make regular');
   };
 
+  // Mirror: copy the selection across a line. The line is the one selected
+  // construction line, or else the last line picked.
+  const mirrorAxis = (() => {
+    const guides = lines.filter((id) => {
+      const g = geometryOf(committed, id);
+      return g?.kind === 'line' && g.construction;
+    });
+    const axis = guides.length === 1 ? guides[0] : lines[lines.length - 1];
+    return axis && selection.size > 1 ? axis : null;
+  })();
+  const mirror = () => {
+    if (!mirrorAxis) return;
+    const m = mirrorSketch(committed, selection, mirrorAxis);
+    if (m && commit(m.sketch, 'Mirror')) setSelection(new Set(m.ids));
+  };
+
   const remove = () => {
     if (!selection.size) return;
     commit(
@@ -710,6 +727,12 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
               label: 'Construction',
               enabled: !!curves.length && curves.length === selection.size,
               run: toggleConstruction,
+            },
+            {
+              id: 'mirror',
+              label: 'Mirror across line',
+              enabled: mirrorAxis !== null,
+              run: mirror,
             },
           ]}
         />
