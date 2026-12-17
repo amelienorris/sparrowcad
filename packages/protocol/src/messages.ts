@@ -32,6 +32,8 @@ export type PlaneId = 'XY' | 'XZ' | 'YZ';
 export interface PolygonProfile {
   kind: 'polygon';
   plane: PlaneId;
+  /** mm along the plane normal; 0 when left out. */
+  offset?: number;
   points: readonly Vec2[];
 }
 
@@ -50,6 +52,8 @@ export type ProfileLoop =
 export interface RegionProfile {
   kind: 'region';
   plane: PlaneId;
+  /** mm along the plane normal; 0 when left out. */
+  offset?: number;
   outer: ProfileLoop;
   holes: readonly ProfileLoop[];
 }
@@ -58,14 +62,67 @@ export type Profile = PolygonProfile | RegionProfile;
 
 export type ExtrudeDirection = 'one' | 'symmetric' | 'reverse';
 
+/** A line in a sketch plane, in plane (u, v) coordinates. */
+export interface Axis2 {
+  origin: Vec2;
+  direction: Vec2;
+}
+
 export type ExportFormat = 'step' | 'stl';
+
+/** A hole's cross-section, from where it starts inward. mm and degrees. */
+export interface HoleSpec {
+  diameter: number;
+  depth: number;
+  /** A wider, flat-bottomed recess at the start, for a bolt head. */
+  counterbore?: { diameter: number; depth: number };
+  /** A cone at the start, `diameter` across its top, `angle` degrees point to point. */
+  countersink?: { diameter: number; angle: number };
+}
+
+/** Where one hole goes, in plane (u, v) coordinates, and the tag its faces are named by. */
+export interface HoleCenter {
+  at: Vec2;
+  tag: string;
+}
 
 /** All requests, keyed by op. Add new ops here and in RequestResultMap. */
 export type GeometryRequest =
   | { op: 'hello'; clientVersion: number }
   | { op: 'extrude'; profile: Profile; depth: number; direction: ExtrudeDirection; name?: string }
+  /**
+   * Sweeps a profile round an axis in its plane by `angle` degrees (0 < angle
+   * <= 360), counterclockwise looking down the axis direction.
+   */
+  | { op: 'revolve'; profile: Profile; axis: Axis2; angle: number; name?: string }
   | { op: 'fuse'; shapes: ShapeId[] }
+  /** Removes every tool from the shape. Faces the tools leave behind keep the tools' names. */
+  | { op: 'cut'; shape: ShapeId; tools: ShapeId[] }
   | { op: 'fillet'; shape: ShapeId; radius: number; edges: EdgeSelector; name?: string }
+  /** Bevels edges by an equal setback on both faces. */
+  | { op: 'chamfer'; shape: ShapeId; distance: number; edges: EdgeSelector; name?: string }
+  /**
+   * Hollows a solid: walls `thickness` thick, measured inward, with the named
+   * faces (at least one) left open.
+   */
+  | { op: 'shell'; shape: ShapeId; thickness: number; faces: readonly string[]; name?: string }
+  /**
+   * Drills round holes into a shape, square to a plane. Each starts `start` mm
+   * along the plane normal and runs against the normal, or with it when
+   * `flip`. The drill reaches 1 mm back past the start so the entry is clean.
+   * Faces are named `<name>/side:<part>.<tag>`, part being bore, bottom,
+   * cbore, seat or csink.
+   */
+  | {
+      op: 'hole';
+      shape: ShapeId;
+      plane: PlaneId;
+      start: number;
+      flip?: boolean;
+      centers: readonly HoleCenter[];
+      hole: HoleSpec;
+      name?: string;
+    }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -124,8 +181,13 @@ export interface ExportResult {
 export interface RequestResultMap {
   hello: HelloResult;
   extrude: ShapeResult;
+  revolve: ShapeResult;
   fuse: ShapeResult;
+  cut: ShapeResult;
   fillet: ShapeResult;
+  chamfer: ShapeResult;
+  shell: ShapeResult;
+  hole: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;
   export: ExportResult;
@@ -136,8 +198,9 @@ export type RequestOf<Op extends GeometryOp> = Extract<GeometryRequest, { op: Op
 export type ResultOf<Op extends GeometryOp> = RequestResultMap[Op];
 
 /**
- * NOT_FOUND also covers named edges that no longer exist; the message then
- * starts with "missing edges:" followed by the names, comma separated.
+ * NOT_FOUND also covers named edges or faces that no longer exist; the message
+ * then starts with "missing edges:" or "missing faces:" followed by the names,
+ * comma separated.
  */
 export type GeometryErrorCode =
   | 'BAD_REQUEST'

@@ -70,6 +70,54 @@ export function addRectangle(s: Sketch, x0: number, y0: number, x1: number, y1: 
   return { sketch: cur, ids: [...pts, ...lines] };
 }
 
+/**
+ * A slot: two straight sides with round ends, around the centres (x0, y0) and
+ * (x1, y1). The sides stay tangent to the ends and the ends stay equal, so it
+ * keeps its shape when dragged. Ids: two centres, the four side corners, the
+ * two sides, then the two ends.
+ */
+export function addSlot(
+  s: Sketch,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  radius: number,
+): Added {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  const nx = -(y1 - y0) / len;
+  const ny = (x1 - x0) / len;
+  let cur = s;
+  const pts: SketchId[] = [];
+  for (const [x, y] of [
+    [x0, y0],
+    [x1, y1],
+    [x0 - nx * radius, y0 - ny * radius],
+    [x1 - nx * radius, y1 - ny * radius],
+    [x1 + nx * radius, y1 + ny * radius],
+    [x0 + nx * radius, y0 + ny * radius],
+  ] as const) {
+    const r = addPoint(cur, x, y);
+    cur = r.sketch;
+    pts.push(r.ids[0]!);
+  }
+  const [c0, c1, a, b, c, d] = pts as [SketchId, SketchId, SketchId, SketchId, SketchId, SketchId];
+  const side1 = addLine(cur, a, b);
+  cur = side1.sketch;
+  const end1 = addArc(cur, c1, b, c);
+  cur = end1.sketch;
+  const side2 = addLine(cur, c, d);
+  cur = side2.sketch;
+  const end0 = addArc(cur, c0, d, a);
+  cur = end0.sketch;
+  const [l1, l2, e1, e0] = [side1.ids[0]!, side2.ids[0]!, end1.ids[0]!, end0.ids[0]!];
+  for (const line of [l1, l2])
+    for (const end of [e0, e1])
+      cur = addConstraint(cur, { kind: 'tangent', a: line, b: end }).sketch;
+  cur = addConstraint(cur, { kind: 'equal', a: e0, b: e1 }).sketch;
+  return { sketch: cur, ids: [c0, c1, a, b, c, d, l1, l2, e0, e1] };
+}
+
 export function addCircle(s: Sketch, center: SketchId, radius: number): Added {
   const id = sketchId(s, 'k');
   return { sketch: add(s, [{ id, kind: 'circle', center, radius }]), ids: [id] };

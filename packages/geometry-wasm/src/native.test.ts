@@ -75,12 +75,110 @@ if (bin && modeling) {
           holes: [],
         },
       },
+      {
+        op: 'extrude',
+        name: 'k1',
+        depth: 4,
+        direction: 'symmetric',
+        profile: {
+          kind: 'region',
+          plane: 'XY',
+          outer: {
+            kind: 'segments',
+            segments: [
+              { kind: 'line', from: [4, -2], to: [8, -2], tag: 'b' },
+              { kind: 'line', from: [8, -2], to: [8, 2], tag: 'r' },
+              { kind: 'line', from: [8, 2], to: [4, 2], tag: 't' },
+              { kind: 'line', from: [4, 2], to: [4, -2], tag: 'l' },
+            ],
+          },
+          holes: [],
+        },
+      },
     ];
+
+    const knob = {
+      op: 'revolve',
+      name: 'v1',
+      angle: 270,
+      axis: { origin: [0, 0], direction: [0, 1] },
+      profile: {
+        kind: 'region',
+        plane: 'XZ',
+        outer: {
+          kind: 'segments',
+          segments: [
+            { kind: 'line', from: [2, 0], to: [6, 0], tag: 'b' },
+            { kind: 'arc', from: [6, 0], mid: [8, 3], to: [6, 6], tag: 'a' },
+            { kind: 'line', from: [6, 6], to: [2, 6], tag: 't' },
+            { kind: 'line', from: [2, 6], to: [2, 0], tag: 'l' },
+          ],
+        },
+        holes: [],
+      },
+    } as const;
+
+    it('names a shell the same way', async () => {
+      const wasm = (await createNodeGeometryClient()).client;
+      const native = await start();
+      try {
+        const [a, b] = await Promise.all(
+          [wasm, native].map(async (c) => {
+            const { shape } = await c.request(knob);
+            const s = await c.request({
+              op: 'shell',
+              shape,
+              thickness: 0.5,
+              faces: ['v1/start:a', 'v1/end:a'],
+              name: 's1',
+            });
+            const mesh = await c.request({ op: 'tessellate', shape: s.shape });
+            const m = await c.request({ op: 'measure', shape: s.shape });
+            return {
+              faces: [...mesh.faceNames].sort(),
+              edges: [...mesh.edgeNames].sort(),
+              v: m.volume,
+            };
+          }),
+        );
+        expect(b!.faces).toEqual(a!.faces);
+        expect(b!.edges).toEqual(a!.edges);
+        expect(b!.v).toBeCloseTo(a!.v, 2);
+      } finally {
+        native.close();
+      }
+    });
+
+    it('names a revolve the same way', async () => {
+      const wasm = (await createNodeGeometryClient()).client;
+      const native = await start();
+      try {
+        const [a, b] = await Promise.all(
+          [wasm, native].map(async (c) => {
+            const { shape } = await c.request(knob);
+            const mesh = await c.request({ op: 'tessellate', shape });
+            const m = await c.request({ op: 'measure', shape });
+            return {
+              faces: [...mesh.faceNames].sort(),
+              edges: [...mesh.edgeNames].sort(),
+              v: m.volume,
+            };
+          }),
+        );
+        expect(b!.faces).toEqual(a!.faces);
+        expect(b!.edges).toEqual(a!.edges);
+        expect(b!.v).toBeCloseTo(a!.v, 3);
+      } finally {
+        native.close();
+      }
+    });
 
     async function run(client: GeometryClient) {
       const a = await client.request(steps[0] as Extract<GeometryRequest, { op: 'extrude' }>);
       const b = await client.request(steps[1] as Extract<GeometryRequest, { op: 'extrude' }>);
-      const fused = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+      const k = await client.request(steps[2] as Extract<GeometryRequest, { op: 'extrude' }>);
+      const joined = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+      const fused = await client.request({ op: 'cut', shape: joined.shape, tools: [k.shape] });
       const before = await client.request({ op: 'tessellate', shape: fused.shape });
       const pick = before.edgeNames.filter((n) => n.includes('e1/end') && n.includes('side:b'));
       const filleted = await client.request({
@@ -90,13 +188,22 @@ if (bin && modeling) {
         edges: { kind: 'names', names: pick },
         name: 'f1',
       });
-      const mesh = await client.request({ op: 'tessellate', shape: filleted.shape });
-      const m = await client.request({ op: 'measure', shape: filleted.shape });
+      const rounded = await client.request({ op: 'tessellate', shape: filleted.shape });
+      const bevel = rounded.edgeNames.filter((n) => n.includes('e1/start') && n.includes('side:l'));
+      const chamfered = await client.request({
+        op: 'chamfer',
+        shape: filleted.shape,
+        distance: 1,
+        edges: { kind: 'names', names: bevel },
+        name: 'c1',
+      });
+      const mesh = await client.request({ op: 'tessellate', shape: chamfered.shape });
+      const m = await client.request({ op: 'measure', shape: chamfered.shape });
       return {
         faces: [...mesh.faceNames].sort(),
         edges: [...mesh.edgeNames].sort(),
         volume: m.volume,
-        pick,
+        pick: [...pick, ...bevel],
       };
     }
 

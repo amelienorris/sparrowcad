@@ -1,7 +1,15 @@
 import {
   newId,
   nextName,
+  type ChamferFeature,
+  type CutFeature,
   type ExtrudeFeature,
+  type RevolveFeature,
+  type ShellFeature,
+  type HoleFeature,
+  type PatternFeature,
+  type MirrorFeature,
+  type Feature,
   type FilletFeature,
   type SketchFeature,
   type SparrowDocument,
@@ -47,6 +55,17 @@ export function extrude(doc: SparrowDocument, sketch: SketchFeature, depth = 10)
   };
 }
 
+export function cut(doc: SparrowDocument, sketch: SketchFeature, depth = 10): CutFeature {
+  return {
+    id: newId(),
+    type: 'cut',
+    name: nextName(doc, 'cut'),
+    sketch: sketch.id,
+    depth,
+    direction: 'one',
+  };
+}
+
 export function fillet(doc: SparrowDocument, radius = 2): FilletFeature {
   return {
     id: newId(),
@@ -54,5 +73,75 @@ export function fillet(doc: SparrowDocument, radius = 2): FilletFeature {
     name: nextName(doc, 'fillet'),
     radius,
     edges: { kind: 'all' },
+  };
+}
+
+export function chamfer(doc: SparrowDocument, distance = 1): ChamferFeature {
+  return {
+    id: newId(),
+    type: 'chamfer',
+    name: nextName(doc, 'chamfer'),
+    distance,
+    edges: { kind: 'all' },
+  };
+}
+
+/** A full turn round the sketch's first construction line, or its vertical axis. */
+export function revolve(doc: SparrowDocument, sketch: SketchFeature, angle = 360): RevolveFeature {
+  const line = sketch.sketch.geometry.find((g) => g.kind === 'line' && g.construction);
+  return {
+    id: newId(),
+    type: 'revolve',
+    name: nextName(doc, 'revolve'),
+    sketch: sketch.id,
+    axis: line ? { kind: 'line', line: line.id } : { kind: 'vertical' },
+    angle,
+  };
+}
+
+export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
+  return { id: newId(), type: 'shell', name: nextName(doc, 'shell'), thickness, faces: [] };
+}
+
+/** A 5 mm through hole at each lone point of the sketch, with M5-sized head recesses ready. */
+export function hole(doc: SparrowDocument, sketch: SketchFeature): HoleFeature {
+  return {
+    id: newId(),
+    type: 'hole',
+    name: nextName(doc, 'hole'),
+    sketch: sketch.id,
+    kind: 'simple',
+    diameter: 5.5,
+    depth: 10,
+    through: true,
+    flip: false,
+    counterbore: { diameter: 10, depth: 5.5 },
+    countersink: { diameter: 11, angle: 90 },
+  };
+}
+
+/** Three in a row, 20 mm apart along the sketch's horizontal axis. */
+export function pattern(doc: SparrowDocument, seeds: Feature[]): PatternFeature {
+  return {
+    id: newId(),
+    type: 'pattern',
+    name: nextName(doc, 'pattern'),
+    features: seeds.map((f) => f.id),
+    kind: 'linear',
+    count: 3,
+    spacing: 20,
+    direction: 0,
+    angle: 360,
+  };
+}
+
+/** A copy reflected across the sketch's vertical axis. */
+export function mirror(doc: SparrowDocument, seeds: Feature[]): MirrorFeature {
+  return {
+    id: newId(),
+    type: 'mirror',
+    name: nextName(doc, 'mirror'),
+    features: seeds.map((f) => f.id),
+    across: 'vertical',
   };
 }

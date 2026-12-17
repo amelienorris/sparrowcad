@@ -65,8 +65,8 @@ json Service::handle(const json& envelope) {
       return ok(id, {{"protocolVersion", kProtocolVersion},
                      {"service", "sparrowcad-geometry-native"},
                      {"kernel", "occt " + Kernel::version()},
-                     {"ops", {"hello", "extrude", "fuse", "fillet", "tessellate", "measure",
-                              "export", "release"}}});
+                     {"ops", {"hello", "extrude", "revolve", "fuse", "cut", "fillet", "chamfer", "shell", "hole",
+                              "tessellate", "measure", "export", "release"}}});
 #else
       return ok(id, {{"protocolVersion", kProtocolVersion},
                      {"service", "sparrowcad-geometry-native"},
@@ -78,8 +78,13 @@ json Service::handle(const json& envelope) {
     try {
       auto& k = impl_->kernel;
       if (op == "extrude") return ok(id, k.extrude(req));
+      if (op == "revolve") return ok(id, k.revolve(req));
       if (op == "fuse") return ok(id, k.fuse(req));
+      if (op == "cut") return ok(id, k.cut(req));
       if (op == "fillet") return ok(id, k.fillet(req));
+      if (op == "chamfer") return ok(id, k.chamfer(req));
+      if (op == "shell") return ok(id, k.shell(req));
+      if (op == "hole") return ok(id, k.hole(req));
       if (op == "tessellate") return ok(id, k.tessellate(req));
       if (op == "measure") return ok(id, k.measure(req));
       if (op == "export") return ok(id, k.exportShape(req));

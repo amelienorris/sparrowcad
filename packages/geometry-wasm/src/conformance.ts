@@ -4,7 +4,12 @@
  * native.test.ts. Behaviour, volumes and generated names must match.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { GeometryServiceError, type GeometryClient } from '@sparrowcad/protocol';
+import {
+  GeometryServiceError,
+  type GeometryClient,
+  type HoleCenter,
+  type HoleSpec,
+} from '@sparrowcad/protocol';
 
 export function geometryConformance(label: string, start: () => Promise<GeometryClient>) {
   let client: GeometryClient;
@@ -111,6 +116,72 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.bbox.max[0]).toBeCloseTo(10, 4);
       });
 
+      it('extrudes and revolves on an offset plane', async () => {
+        const up = await client.request({
+          op: 'extrude',
+          profile: { ...rect(40, 20), offset: 5 },
+          depth: 10,
+          direction: 'one',
+        });
+        const a = await client.request({ op: 'measure', shape: up.shape });
+        expect(a.volume).toBeCloseTo(8000, 3);
+        expect(a.bbox.min[2]).toBeCloseTo(5, 6);
+        expect(a.bbox.max[2]).toBeCloseTo(15, 6);
+        // Front's normal is -Y, so an offset of 3 moves the ring to y = -3.
+        const ring = await client.request({
+          op: 'revolve',
+          profile: {
+            kind: 'polygon',
+            plane: 'XZ',
+            offset: 3,
+            points: [
+              [10, 0],
+              [20, 0],
+              [20, 5],
+              [10, 5],
+            ],
+          },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 360,
+        });
+        const b = await client.request({ op: 'measure', shape: ring.shape });
+        expect(b.volume).toBeCloseTo(Math.PI * 300 * 5, 1);
+        expect((b.bbox.min[1] + b.bbox.max[1]) / 2).toBeCloseTo(-3, 4);
+      });
+
+      it('revolves a rectangle into a ring', async () => {
+        const { shape } = await client.request({
+          op: 'revolve',
+          profile: {
+            kind: 'polygon',
+            plane: 'XZ',
+            points: [
+              [10, 0],
+              [20, 0],
+              [20, 5],
+              [10, 5],
+            ],
+          },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 360,
+        });
+        const m = await client.request({ op: 'measure', shape });
+        expect(m.volume).toBeCloseTo(Math.PI * (400 - 100) * 5, 1);
+        expect(m.bbox.min[0]).toBeCloseTo(-20, 4);
+        expect(m.bbox.max[2]).toBeCloseTo(5, 4);
+      });
+
+      it('rejects a revolve with no angle', async () => {
+        await expect(
+          client.request({
+            op: 'revolve',
+            profile: rect(5, 5),
+            axis: { origin: [0, 0], direction: [0, 1] },
+            angle: 0,
+          }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
       it('fuses two solids into one body', async () => {
         const a = await client.request({
           op: 'extrude',
@@ -138,6 +209,30 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.volume).toBeCloseTo(1500, 3);
       });
 
+      it('cuts a tool out of a body', async () => {
+        const body = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const tool = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [20, 10], radius: 5 },
+            holes: [],
+          },
+          depth: 20,
+          direction: 'symmetric',
+        });
+        const c = await client.request({ op: 'cut', shape: body.shape, tools: [tool.shape] });
+        const m = await client.request({ op: 'measure', shape: c.shape });
+        expect(m.volume).toBeCloseTo(8000 - Math.PI * 25 * 10, 2);
+        expect(m.bbox.max[2]).toBeCloseTo(10, 6);
+      });
+
       it('fillets every edge and loses a little volume', async () => {
         const { shape } = await client.request({
           op: 'extrude',
@@ -149,6 +244,24 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         const m = await client.request({ op: 'measure', shape: f.shape });
         expect(m.volume).toBeLessThan(8000);
         expect(m.volume).toBeGreaterThan(7500);
+      });
+
+      it('chamfers every edge and loses a little volume', async () => {
+        const { shape } = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const c = await client.request({
+          op: 'chamfer',
+          shape,
+          distance: 1,
+          edges: { kind: 'all' },
+        });
+        const m = await client.request({ op: 'measure', shape: c.shape });
+        expect(m.volume).toBeLessThan(8000);
+        expect(m.volume).toBeGreaterThan(7800);
       });
 
       it('reports a too-large fillet as a construction failure', async () => {
@@ -289,6 +402,37 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.edgeNames).toContain('e2/end:c|e2/side:c');
       });
 
+      it('names a partial revolve after its curves and caps', async () => {
+        const { shape } = await client.request({
+          op: 'revolve',
+          profile: { ...tagged(10, 5, 10), plane: 'XZ' },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 90,
+          name: 'r1',
+        });
+        const v = await client.request({ op: 'measure', shape });
+        expect(v.volume).toBeCloseTo((Math.PI * (400 - 100) * 5) / 4, 1);
+        const m = await mesh(shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'r1/end:b',
+          'r1/side:b',
+          'r1/side:l',
+          'r1/side:r',
+          'r1/side:t',
+          'r1/start:b',
+        ]);
+        const full = await client.request({
+          op: 'revolve',
+          profile: { ...tagged(10, 5, 10), plane: 'XZ' },
+          axis: { origin: [0, 0], direction: [0, 1] },
+          angle: 360,
+          name: 'r2',
+        });
+        const ring = await mesh(full.shape);
+        expect(ring.faceNames.some((n) => n.includes('start') || n.includes('end'))).toBe(false);
+        expect(ring.faceNames.filter((n) => n.startsWith('r2/side:'))).toHaveLength(4);
+      });
+
       it('fillets only the named edges', async () => {
         const { shape } = await box(40, 20);
         const f = await client.request({
@@ -307,6 +451,120 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.faceNames).toHaveLength(7);
       });
 
+      it('chamfers only the named edges', async () => {
+        const { shape } = await box(40, 20);
+        const c = await client.request({
+          op: 'chamfer',
+          shape,
+          distance: 2,
+          edges: { kind: 'names', names: ['e1/end:b|e1/side:b'] },
+          name: 'k1',
+        });
+        const v = await client.request({ op: 'measure', shape: c.shape });
+        // One 40 mm edge loses a right triangle with legs of 2 mm.
+        expect(v.volume).toBeCloseTo(8000 - 40 * 2, 3);
+        const m = await mesh(c.shape);
+        expect(m.faceNames).toContain('k1/bevel:e1/end:b&e1/side:b');
+        expect(m.faceNames).toHaveLength(7);
+        expect(m.edgeNames).toContain('e1/end:b|k1/bevel:e1/end:b&e1/side:b');
+      });
+
+      it('shells a box open at the top and names the inside', async () => {
+        const { shape } = await box(40, 20);
+        const s = await client.request({
+          op: 'shell',
+          shape,
+          thickness: 2,
+          faces: ['e1/end:b'],
+          name: 'h1',
+        });
+        const v = await client.request({ op: 'measure', shape: s.shape });
+        expect(v.volume).toBeCloseTo(8000 - 36 * 16 * 8, 3);
+        const m = await mesh(s.shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'e1/end:b',
+          'e1/side:b',
+          'e1/side:l',
+          'e1/side:r',
+          'e1/side:t',
+          'e1/start:b',
+          'h1/inner:e1/side:b',
+          'h1/inner:e1/side:l',
+          'h1/inner:e1/side:r',
+          'h1/inner:e1/side:t',
+          'h1/inner:e1/start:b',
+        ]);
+        await expect(
+          client.request({ op: 'shell', shape, thickness: 2, faces: ['e1/end:x'] }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
+      });
+
+      it('drills plain, counterbored and countersunk holes from the top', async () => {
+        const { shape } = await box(40, 20);
+        const drill = (
+          hole: Partial<HoleSpec>,
+          centers: HoleCenter[] = [{ at: [10, 10], tag: 'p1' }],
+        ) =>
+          client.request({
+            op: 'hole',
+            shape,
+            plane: 'XY',
+            start: 10,
+            centers,
+            hole: { diameter: 4, depth: 6, ...hole },
+            name: 'k1',
+          });
+        const plain = await drill({}, [
+          { at: [10, 10], tag: 'p1' },
+          { at: [30, 10], tag: 'p2' },
+        ]);
+        const pv = await client.request({ op: 'measure', shape: plain.shape });
+        expect(pv.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 6, 2);
+        const pm = await mesh(plain.shape);
+        expect(pm.faceNames).toContain('k1/side:bore.p1');
+        expect(pm.faceNames).toContain('k1/side:bottom.p2');
+        expect(pm.faceNames).toContain('e1/end:b');
+        expect(pm.faceNames.some((n) => n.includes('lead'))).toBe(false);
+
+        const cb = await drill({ counterbore: { diameter: 8, depth: 2 } });
+        const cbv = await client.request({ op: 'measure', shape: cb.shape });
+        expect(cbv.volume).toBeCloseTo(8000 - Math.PI * (16 * 2 + 4 * 4), 2);
+        const cbm = await mesh(cb.shape);
+        expect(cbm.faceNames).toEqual(
+          expect.arrayContaining(['k1/side:cbore.p1', 'k1/side:seat.p1']),
+        );
+
+        // A 90 degree countersink 8 across reaches 2 mm down.
+        const cs = await drill({ countersink: { diameter: 8, angle: 90 } });
+        const csv = await client.request({ op: 'measure', shape: cs.shape });
+        const cone = (Math.PI * 2 * (16 + 8 + 4)) / 3;
+        expect(csv.volume).toBeCloseTo(8000 - cone - Math.PI * 4 * 4, 2);
+        expect((await mesh(cs.shape)).faceNames).toContain('k1/side:csink.p1');
+        await expect(drill({ counterbore: { diameter: 3, depth: 2 } })).rejects.toMatchObject({
+          code: 'BAD_REQUEST',
+          message: 'hole.hole.counterbore must be wider than the hole',
+        });
+      });
+
+      it('drills with the plane normal when flipped, and through', async () => {
+        const { shape } = await box(40, 20);
+        const up = await client.request({
+          op: 'hole',
+          shape,
+          plane: 'XY',
+          start: 0,
+          flip: true,
+          centers: [{ at: [20, 10], tag: 'c' }],
+          hole: { diameter: 6, depth: 11 },
+          name: 'k2',
+        });
+        const v = await client.request({ op: 'measure', shape: up.shape });
+        expect(v.volume).toBeCloseTo(8000 - Math.PI * 9 * 10, 2);
+        const m = await mesh(up.shape);
+        expect(m.faceNames).toContain('k2/side:bore.c');
+        expect(m.faceNames).not.toContain('k2/side:bottom.c');
+      });
+
       it('reports named edges that no longer exist', async () => {
         const { shape } = await box(40, 20);
         await expect(
@@ -320,6 +578,47 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
           code: 'NOT_FOUND',
           message: 'missing edges: e1/side:x|e1/end:b',
         });
+      });
+
+      it('names the faces a cut leaves after the cutting tool', async () => {
+        const { shape } = await box(40, 20);
+        const tool = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [20, 10], radius: 4, tag: 'h' },
+            holes: [],
+          },
+          depth: 4,
+          direction: 'reverse',
+          name: 'c1',
+        });
+        // Move the tool's start to the top face: a blind pocket 4 mm deep.
+        const top = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [20, 10], radius: 4, tag: 'h' },
+            holes: [],
+          },
+          depth: 8,
+          direction: 'symmetric',
+          name: 'c2',
+        });
+        const through = await client.request({ op: 'cut', shape, tools: [tool.shape] });
+        // The reverse tool sits below the box, so nothing is removed.
+        const same = await client.request({ op: 'measure', shape: through.shape });
+        expect(same.volume).toBeCloseTo(8000, 3);
+        const pocket = await client.request({ op: 'cut', shape, tools: [top.shape] });
+        const m = await mesh(pocket.shape);
+        expect(m.faceNames).toContain('c2/side:h');
+        expect(m.faceNames).toContain('c2/end:h');
+        expect(m.faceNames).toContain('e1/start:b');
+        expect(m.edgeNames).toContain('c2/end:h|c2/side:h');
+        const v = await client.request({ op: 'measure', shape: pocket.shape });
+        expect(v.volume).toBeCloseTo(8000 - Math.PI * 16 * 4, 2);
       });
 
       it('carries names through a fuse and numbers split faces', async () => {

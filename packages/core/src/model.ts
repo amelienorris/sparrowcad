@@ -1,5 +1,5 @@
 import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
-import type { Sketch } from './sketch/model.js';
+import type { Sketch, SketchId } from './sketch/model.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -39,12 +39,23 @@ interface FeatureBase {
 export interface SketchFeature extends FeatureBase {
   type: 'sketch';
   plane: PlaneId;
+  /** mm along the plane normal, so a sketch can sit on top of a part. 0 when left out. */
+  offset?: number;
   sketch: Sketch;
 }
 
 export interface ExtrudeFeature extends FeatureBase {
   type: 'extrude';
   /** The sketch whose profile is extruded. */
+  sketch: Id;
+  depth: number;
+  direction: ExtrudeDirection;
+}
+
+/** Removes material: the sketch's profile, extruded, is cut out of the body. */
+export interface CutFeature extends FeatureBase {
+  type: 'cut';
+  /** The sketch whose profile is cut. */
   sketch: Id;
   depth: number;
   direction: ExtrudeDirection;
@@ -57,17 +68,129 @@ export interface FilletFeature extends FeatureBase {
   edges: EdgeSelector;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | FilletFeature;
+/**
+ * The line a revolve turns round: the sketch's own horizontal or vertical
+ * axis through its origin, or a line drawn in the sketch (usually construction).
+ */
+export type RevolveAxis =
+  { kind: 'horizontal' } | { kind: 'vertical' } | { kind: 'line'; line: SketchId };
+
+/** Adds material by turning the sketch's profile round an axis. */
+export interface RevolveFeature extends FeatureBase {
+  type: 'revolve';
+  sketch: Id;
+  axis: RevolveAxis;
+  /** Degrees, more than 0 and at most 360. */
+  angle: number;
+}
+
+/** Bevels edges by an equal setback on both faces. */
+export interface ChamferFeature extends FeatureBase {
+  type: 'chamfer';
+  distance: number;
+  /** Every edge, or edges by generated name (never by index). */
+  edges: EdgeSelector;
+}
+
+/** Hollows the body, leaving the named faces open. */
+export interface ShellFeature extends FeatureBase {
+  type: 'shell';
+  /** Wall thickness, measured inward. */
+  thickness: number;
+  /** Faces to leave open, by generated name (never by index). Empty until picked. */
+  faces: string[];
+}
+
+export type HoleKind = 'simple' | 'counterbore' | 'countersink';
+
+/**
+ * Round holes square to a sketch, one at each lone point in it. A hole starts
+ * where the drill meets the body, coming from the sketch's front, or from its
+ * back when flipped.
+ */
+export interface HoleFeature extends FeatureBase {
+  type: 'hole';
+  /** The sketch whose lone points mark the hole centers. */
+  sketch: Id;
+  kind: HoleKind;
+  diameter: number;
+  depth: number;
+  /** Go all the way through; depth is then ignored. */
+  through: boolean;
+  flip: boolean;
+  counterbore: { diameter: number; depth: number };
+  countersink: { diameter: number; angle: number };
+}
+
+/**
+ * Repeats sketch-based features (extrude, cut, hole) by moving their sketches:
+ * in a row, or round the sketch origin. Copies are counted with the original.
+ */
+export interface PatternFeature extends FeatureBase {
+  type: 'pattern';
+  /** The features to repeat, in tree order. */
+  features: Id[];
+  kind: 'linear' | 'circular';
+  /** How many in all, the original included. At least 2. */
+  count: number;
+  /** Linear: mm between copies. */
+  spacing: number;
+  /** Linear: the direction in the sketch, degrees from its horizontal axis. */
+  direction: number;
+  /** Circular: degrees the copies spread over; 360 spaces them evenly round. */
+  angle: number;
+}
+
+/** Copies sketch-based features (extrude, cut, hole) reflected across a sketch axis. */
+export interface MirrorFeature extends FeatureBase {
+  type: 'mirror';
+  /** The features to mirror, in tree order. */
+  features: Id[];
+  /** The sketch axis to reflect across, through its origin. */
+  across: 'vertical' | 'horizontal';
+}
+
+/** Features a pattern or mirror can repeat. */
+export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
+
+export type Feature =
+  | SketchFeature
+  | ExtrudeFeature
+  | RevolveFeature
+  | CutFeature
+  | FilletFeature
+  | ChamferFeature
+  | ShellFeature
+  | HoleFeature
+  | PatternFeature
+  | MirrorFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
 export type FeatureParams<T extends FeatureType> = T extends 'sketch'
-  ? { plane?: PlaneId }
-  : T extends 'extrude'
+  ? { plane?: PlaneId; offset?: number }
+  : T extends 'extrude' | 'cut'
     ? { depth?: number; direction?: ExtrudeDirection }
-    : T extends 'fillet'
-      ? { radius?: number; edges?: EdgeSelector }
-      : never;
+    : T extends 'revolve'
+      ? { axis?: RevolveAxis; angle?: number }
+      : T extends 'fillet'
+        ? { radius?: number; edges?: EdgeSelector }
+        : T extends 'chamfer'
+          ? { distance?: number; edges?: EdgeSelector }
+          : T extends 'shell'
+            ? { thickness?: number; faces?: string[] }
+            : T extends 'hole'
+              ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
+              : T extends 'pattern'
+                ? Partial<
+                    Pick<
+                      PatternFeature,
+                      'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+                    >
+                  >
+                : T extends 'mirror'
+                  ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
+                  : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -83,6 +206,18 @@ export function createDocument(name = 'Part 1'): SparrowDocument {
   };
 }
 
+/** Features that build from a sketch. */
+export function usesSketch(
+  f: Feature,
+): f is ExtrudeFeature | RevolveFeature | CutFeature | HoleFeature {
+  return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut' || f.type === 'hole';
+}
+
+/** Features that work on picked edges of the body. */
+export function usesEdges(f: Feature): f is FilletFeature | ChamferFeature {
+  return f.type === 'fillet' || f.type === 'chamfer';
+}
+
 /** Features in front of the rollback bar, in order. */
 export function activeFeatures(part: Part): Feature[] {
   return part.rollback === null ? part.features : part.features.slice(0, part.rollback);
@@ -94,7 +229,18 @@ export function findFeature(doc: SparrowDocument, id: Id): Feature | undefined {
 
 /** Next free default name such as "Sketch 2". */
 export function nextName(doc: SparrowDocument, type: FeatureType): string {
-  const base = { sketch: 'Sketch', extrude: 'Extrude', fillet: 'Fillet' }[type];
+  const base = {
+    sketch: 'Sketch',
+    extrude: 'Extrude',
+    revolve: 'Revolve',
+    cut: 'Cut',
+    fillet: 'Fillet',
+    chamfer: 'Chamfer',
+    shell: 'Shell',
+    hole: 'Hole',
+    pattern: 'Pattern',
+    mirror: 'Mirror',
+  }[type];
   const taken = new Set(doc.part.features.map((f) => f.name));
   for (let i = 1; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
 }

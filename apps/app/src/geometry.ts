@@ -12,7 +12,19 @@ import wasmUrl from 'occt-wasm/dist/occt-wasm.wasm?url';
 
 export type Engine = 'native' | 'wasm';
 
-const MODELING: GeometryOp[] = ['extrude', 'fuse', 'fillet', 'tessellate', 'measure', 'export'];
+const MODELING: GeometryOp[] = [
+  'extrude',
+  'revolve',
+  'fuse',
+  'cut',
+  'fillet',
+  'chamfer',
+  'shell',
+  'hole',
+  'tessellate',
+  'measure',
+  'export',
+];
 const PROBE_ID = -1;
 
 /**

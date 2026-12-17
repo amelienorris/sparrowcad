@@ -1,4 +1,5 @@
 import type { GeometryRequest, RequestEnvelope } from './messages.js';
+import { countersinkDepth } from './holes.js';
 
 const PLANES = new Set(['XY', 'XZ', 'YZ']);
 const DIRECTIONS = new Set(['one', 'symmetric', 'reverse']);
@@ -23,42 +24,54 @@ export function validateRequest(req: unknown): string | null {
     case 'hello':
       return isNum(r.clientVersion) ? null : 'hello.clientVersion must be a number';
     case 'extrude': {
-      const p = r.profile;
-      if (!isObj(p) || (p.kind !== 'polygon' && p.kind !== 'region'))
-        return 'extrude.profile must be a polygon or a region';
-      if (!PLANES.has(p.plane as string)) return 'extrude.profile.plane must be XY, XZ or YZ';
-      if (p.kind === 'polygon') {
-        if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
-          return 'extrude.profile.points must hold at least 3 [u, v] pairs';
-      } else {
-        const bad = checkLoop(p.outer, 'outer');
-        if (bad) return bad;
-        if (!Array.isArray(p.holes)) return 'extrude.profile.holes must be a list';
-        for (const h of p.holes) {
-          const badHole = checkLoop(h, 'holes[]');
-          if (badHole) return badHole;
-        }
-      }
+      const bad = checkProfile(r.profile, 'extrude');
+      if (bad) return bad;
       if (!isNum(r.depth) || r.depth <= 0) return 'extrude.depth must be a positive number';
       if (!DIRECTIONS.has(r.direction as string))
         return 'extrude.direction must be one, symmetric or reverse';
       if (!isOptName(r.name)) return 'extrude.name must be a name without |, # or &';
       return null;
     }
+    case 'revolve': {
+      const bad = checkProfile(r.profile, 'revolve');
+      if (bad) return bad;
+      const a = r.axis;
+      if (!isObj(a) || !isVec2(a.origin) || !isVec2(a.direction))
+        return 'revolve.axis needs an origin and a direction';
+      const [dx, dy] = a.direction as [number, number];
+      if (Math.hypot(dx, dy) < 1e-9) return 'revolve.axis.direction must not be zero';
+      if (!isNum(r.angle) || r.angle <= 0 || r.angle > 360)
+        return 'revolve.angle must be more than 0 and at most 360 degrees';
+      if (!isOptName(r.name)) return 'revolve.name must be a name without |, # or &';
+      return null;
+    }
     case 'fuse':
       return Array.isArray(r.shapes) && r.shapes.length >= 2 && r.shapes.every(isStr)
         ? null
         : 'fuse.shapes must list at least 2 shape ids';
+    case 'cut':
+      if (!isStr(r.shape)) return 'cut.shape must be a shape id';
+      return Array.isArray(r.tools) && r.tools.length >= 1 && r.tools.every(isStr)
+        ? null
+        : 'cut.tools must list at least 1 shape id';
     case 'fillet':
-      if (!isStr(r.shape)) return 'fillet.shape must be a shape id';
-      if (!isNum(r.radius) || r.radius <= 0) return 'fillet.radius must be a positive number';
-      if (!isObj(r.edges)) return 'fillet.edges must be an edge selector';
-      if (r.edges.kind === 'names') {
-        if (!Array.isArray(r.edges.names) || !r.edges.names.length || !r.edges.names.every(isStr))
-          return 'fillet.edges.names must list at least one edge name';
-      } else if (r.edges.kind !== 'all') return 'fillet.edges.kind must be all or names';
-      if (!isOptName(r.name)) return 'fillet.name must be a name without |, # or &';
+    case 'chamfer': {
+      if (!isStr(r.shape)) return `${r.op}.shape must be a shape id`;
+      const size = r.op === 'fillet' ? 'radius' : 'distance';
+      if (!isNum(r[size]) || (r[size] as number) <= 0)
+        return `${r.op}.${size} must be a positive number`;
+      return checkEdgeOp(r, r.op as string);
+    }
+    case 'shell':
+      if (!isStr(r.shape)) return 'shell.shape must be a shape id';
+      if (!isNum(r.thickness) || r.thickness <= 0)
+        return 'shell.thickness must be a positive number';
+      if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
+        return 'shell.faces must list at least one face name';
+      if (!isOptName(r.name)) return 'shell.name must be a name without |, # or &';
       return null;
+    case 'hole':
+      return checkHole(r);
     case 'tessellate':
       if (!isStr(r.shape)) return 'tessellate.shape must be a shape id';
       if (r.tolerance !== undefined && (!isNum(r.tolerance) || r.tolerance <= 0))
@@ -78,8 +91,80 @@ export function validateRequest(req: unknown): string | null {
   }
 }
 
-function checkLoop(loop: unknown, where: string): string | null {
-  const at = `extrude.profile.${where}`;
+function checkHole(r: Record<string, unknown>): string | null {
+  if (!isStr(r.shape)) return 'hole.shape must be a shape id';
+  if (!PLANES.has(r.plane as string)) return 'hole.plane must be XY, XZ or YZ';
+  if (!isNum(r.start)) return 'hole.start must be a number';
+  if (r.flip !== undefined && typeof r.flip !== 'boolean') return 'hole.flip must be true or false';
+  if (!isOptName(r.name)) return 'hole.name must be a name without |, # or &';
+  const c = r.centers;
+  if (!Array.isArray(c) || !c.length) return 'hole.centers must list at least one center';
+  const tags = new Set<unknown>();
+  for (const x of c) {
+    if (!isObj(x) || !isVec2(x.at) || !isStr(x.tag) || !isOptName(x.tag))
+      return 'hole.centers need a point and a tag without |, # or &';
+    tags.add(x.tag);
+  }
+  if (tags.size !== c.length) return 'hole.centers tags must be unique';
+  const h = r.hole;
+  if (!isObj(h)) return 'hole.hole must describe the hole';
+  const pos = (x: unknown) => isNum(x) && x > 0;
+  if (!pos(h.diameter)) return 'hole.hole.diameter must be a positive number';
+  if (!pos(h.depth)) return 'hole.hole.depth must be a positive number';
+  const d = h.diameter as number;
+  if (h.counterbore !== undefined && h.countersink !== undefined)
+    return 'hole.hole takes a counterbore or a countersink, not both';
+  if (h.counterbore !== undefined) {
+    const cb = h.counterbore;
+    if (!isObj(cb) || !pos(cb.diameter) || !pos(cb.depth))
+      return 'hole.hole.counterbore needs a positive diameter and depth';
+    if ((cb.diameter as number) <= d) return 'hole.hole.counterbore must be wider than the hole';
+    if ((cb.depth as number) >= (h.depth as number))
+      return 'hole.hole.counterbore must be shallower than the hole';
+  }
+  if (h.countersink !== undefined) {
+    const cs = h.countersink;
+    if (!isObj(cs) || !pos(cs.diameter) || !isNum(cs.angle) || cs.angle <= 0 || cs.angle >= 180)
+      return 'hole.hole.countersink needs a positive diameter and an angle between 0 and 180';
+    if ((cs.diameter as number) <= d) return 'hole.hole.countersink must be wider than the hole';
+    if (countersinkDepth(d, cs.diameter as number, cs.angle) >= (h.depth as number))
+      return 'hole.hole.countersink must be shallower than the hole';
+  }
+  return null;
+}
+
+/** Shape, edge selector and name, shared by the edge operations. */
+function checkEdgeOp(r: Record<string, unknown>, op: string): string | null {
+  if (!isObj(r.edges)) return `${op}.edges must be an edge selector`;
+  if (r.edges.kind === 'names') {
+    if (!Array.isArray(r.edges.names) || !r.edges.names.length || !r.edges.names.every(isStr))
+      return `${op}.edges.names must list at least one edge name`;
+  } else if (r.edges.kind !== 'all') return `${op}.edges.kind must be all or names`;
+  if (!isOptName(r.name)) return `${op}.name must be a name without |, # or &`;
+  return null;
+}
+
+function checkProfile(p: unknown, op: string): string | null {
+  if (!isObj(p) || (p.kind !== 'polygon' && p.kind !== 'region'))
+    return `${op}.profile must be a polygon or a region`;
+  if (!PLANES.has(p.plane as string)) return `${op}.profile.plane must be XY, XZ or YZ`;
+  if (p.offset !== undefined && !isNum(p.offset)) return `${op}.profile.offset must be a number`;
+  if (p.kind === 'polygon') {
+    if (!Array.isArray(p.points) || p.points.length < 3 || !p.points.every(isVec2))
+      return `${op}.profile.points must hold at least 3 [u, v] pairs`;
+    return null;
+  }
+  const bad = checkLoop(p.outer, `${op}.profile.outer`);
+  if (bad) return bad;
+  if (!Array.isArray(p.holes)) return `${op}.profile.holes must be a list`;
+  for (const h of p.holes) {
+    const badHole = checkLoop(h, `${op}.profile.holes[]`);
+    if (badHole) return badHole;
+  }
+  return null;
+}
+
+function checkLoop(loop: unknown, at: string): string | null {
   if (!isObj(loop)) return `${at} must be a loop`;
   if (!isOptName(loop.tag)) return `${at}.tag must be a name without |, # or &`;
   if (loop.kind === 'circle')

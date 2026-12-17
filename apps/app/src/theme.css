@@ -1,5 +1,5 @@
 /* Brand palette: 05668D 028090 00A896 02C39A F0F3BD. Tokens match the UI mockups. */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap');
+/* Fonts are bundled from @fontsource (OFL-1.1) in main.tsx, so nothing loads from a third party. */
 
 :root {
   --brand: #02c39a;
@@ -8,6 +8,11 @@
   --font: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-display: 'Space Grotesk', var(--font);
   --mono: ui-monospace, Menlo, Consolas, monospace;
+  /* Type scale for UI text. Display headings keep their own sizes. */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 16px;
 }
 
 .lt {
@@ -34,6 +39,14 @@
   --redtint: #fdf0ee;
   --redtext: #8f1c14;
   --red: #c2261c;
+  /* Brand green for thin strokes and borders: #02c39a is only 2.3:1 on white. */
+  --brand-strong: #00856b;
+  --axis: #7e8a88;
+  --ax: #d0453a;
+  --ay: #1f9e6e;
+  --az: #3a6fd8;
+  /* Disabled text: about 3:1 on surface and soft, readable but clearly off. */
+  --disabled: #808b89;
   --model: #c9d3d1;
   --model-edge: #46524f;
   color-scheme: light;
@@ -63,6 +76,12 @@
   --redtint: #3a1f1d;
   --redtext: #f3a49c;
   --red: #f0645a;
+  --brand-strong: #02c39a;
+  --axis: #64737f;
+  --ax: #f0645a;
+  --ay: #3cc391;
+  --az: #6b9bff;
+  --disabled: #75868f;
   --model: #5d6d7a;
   --model-edge: #8fa3ae;
   color-scheme: dark;
@@ -88,9 +107,12 @@ body {
   flex-direction: column;
   background: var(--ground);
   color: var(--ink);
-  transition:
-    background-color 0.45s ease,
-    color 0.45s ease;
+}
+
+/* Theme switches crossfade as one picture (App.tsx, View Transitions API). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.2s;
 }
 
 button,
@@ -112,11 +134,34 @@ button:active:not(:disabled) {
 }
 button:disabled {
   cursor: default;
-  opacity: 0.45;
+  color: var(--disabled);
 }
 :focus-visible {
   outline: 2px solid var(--sel);
   outline-offset: 2px;
+}
+.triad {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 1;
+  overflow: visible;
+}
+.triad line {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.triad g {
+  cursor: pointer;
+}
+.triad text {
+  font-size: 9px;
+  font-weight: 600;
+  fill: #fff;
+  pointer-events: none;
+}
+.viewport:focus-visible {
+  outline-offset: -2px;
 }
 
 .btn {
@@ -125,7 +170,7 @@ button:disabled {
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--surface);
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -147,6 +192,10 @@ button:disabled {
   color: var(--on-brand);
   font-weight: 600;
 }
+.btn.cta:disabled {
+  background: var(--soft);
+  color: var(--disabled);
+}
 .btn.cta:hover:not(:disabled) {
   background: var(--brand-hover);
 }
@@ -158,7 +207,7 @@ button:disabled {
 
 .eyebrow {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -179,6 +228,215 @@ button:disabled {
   animation: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+/* Rebuild feedback. The viewport fades only when a rebuild runs long, so quick
+   ones don't flicker. */
+.viewport {
+  transition: opacity 0.15s;
+}
+.viewport.stale {
+  opacity: 0.6;
+  transition: opacity 0.2s 0.3s;
+}
+/* Switching between the 3D view and a sketch fades instead of cutting. */
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+.sketch-enter {
+  animation: view-in 0.2s ease-out;
+}
+.returning .viewport {
+  animation: view-in 0.25s ease-out;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--chip);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* The sketch toolbar stays one row: tool names give way to icons when it is narrow. */
+.sketch-toolbar {
+  container-type: inline-size;
+}
+.sketch-toolbar > * {
+  flex: none;
+}
+@container (max-width: 1000px) {
+  .sketch-toolbar .minor .tool-label,
+  .wide-only {
+    display: none !important;
+  }
+}
+@container (max-width: 760px) {
+  .tool-label,
+  .wide-only {
+    display: none !important;
+  }
+  .sketch-toolbar .tool {
+    padding-inline: 8px;
+  }
+}
+
+/* Range sliders drawn from tokens; --fill is the filled share, set inline. */
+.slider {
+  appearance: none;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--brand) 0 var(--fill, 0%),
+    var(--chip) var(--fill, 0%) 100%
+  );
+}
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--chip);
+}
+.slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--brand);
+  box-shadow: 0 1px 3px rgba(22, 33, 58, 0.2);
+}
+.slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--brand);
+}
+.slider:focus-visible {
+  outline: none;
+}
+.slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--sel);
+  outline-offset: 2px;
+}
+.slider:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--sel);
+  outline-offset: 2px;
+}
+
+/* Feature row actions show on hover, keyboard focus or selection, and stay
+   in the tab order so keyboard users can reach them on any row. */
+.tree-row .row-actions {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.tree-row:hover .row-actions,
+.tree-row:focus-within .row-actions,
+.tree-row.on .row-actions {
+  opacity: 1;
+}
+
+/* Coach mark: a soft pulsing ring around the control a tip points at. */
+@keyframes coach-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+.coach-ring {
+  z-index: 29;
+  border-radius: 12px;
+  border: 2px solid var(--brand-strong);
+  pointer-events: none;
+  animation: coach-pulse 1.4s ease-out infinite;
+}
+
+/* Narrow windows: side panels become drawers over the viewport. */
+.drawer {
+  display: contents;
+}
+.narrow-only {
+  display: none !important;
+}
+@media (max-width: 999px) {
+  .narrow-only {
+    display: inline-flex !important;
+  }
+  .hdr-label {
+    display: none;
+  }
+  .drawer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    display: flex;
+    max-width: calc(100% - 48px);
+    box-shadow: 0 12px 32px rgba(22, 33, 58, 0.18);
+    transition:
+      transform 0.2s ease,
+      visibility 0s;
+  }
+  .drawer > aside {
+    max-width: 100%;
+  }
+  .drawer-left {
+    left: 0;
+  }
+  .drawer-right {
+    right: 0;
+  }
+  .drawer:not([data-open='true']) {
+    visibility: hidden;
+    box-shadow: none;
+    transition:
+      transform 0.2s ease,
+      visibility 0s linear 0.2s;
+  }
+  .drawer-left:not([data-open='true']) {
+    transform: translateX(-100%);
+  }
+  .drawer-right:not([data-open='true']) {
+    transform: translateX(100%);
+  }
+  /* Keep the tools and Zoom to fit clear of an open Properties drawer. */
+  .props-open .vp-toolbar {
+    left: calc((100% - min(312px, 100% - 48px)) / 2) !important;
+    max-width: calc(100% - min(312px, 100% - 48px) - 120px) !important;
+  }
+  .props-open .vp-fit {
+    right: calc(min(312px, 100% - 48px) + 16px) !important;
+  }
+  .drawer-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -186,4 +444,183 @@ button:disabled {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Modeling toolbar: tight enough that every tool keeps its label on a laptop screen. */
+.toolbar-tool {
+  padding: 0 6px;
+  gap: 4px;
+}
+@media (max-width: 1460px) {
+  .toolbar-tool .toolbar-label {
+    display: none;
+  }
+}
+
+/* Context bar: a small floating toolbar next to the selection. */
+.context-bar {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(22, 33, 58, 0.12);
+  animation: pop 0.15s ease-out;
+}
+.context-bar .btn {
+  height: 30px;
+  white-space: nowrap;
+}
+
+/* Explain mode: a card under a hovered tool with a short looping drawing. The
+   resting styles are each drawing's finished state, which reduced motion shows. */
+.explain {
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(22, 33, 58, 0.14);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--ink);
+  pointer-events: none;
+  animation: pop 0.15s ease-out;
+}
+.explain svg * {
+  transform-box: fill-box;
+}
+.ex-draw {
+  stroke-dasharray: 170;
+  animation: ex-draw 3s ease-in-out infinite;
+}
+@keyframes ex-draw {
+  0% {
+    stroke-dashoffset: 170;
+  }
+  55%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+.ex-rise {
+  transform-origin: bottom;
+  animation: ex-rise 3s ease-in-out infinite;
+}
+@keyframes ex-rise {
+  0%,
+  10% {
+    transform: scaleY(0);
+  }
+  55%,
+  100% {
+    transform: scaleY(1);
+  }
+}
+.ex-spin {
+  transform-origin: left;
+  animation: ex-spin 3s linear infinite;
+}
+@keyframes ex-spin {
+  0% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(-1);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+.ex-sink,
+.ex-pop {
+  transform-origin: center;
+  animation: ex-pop 3s ease-out infinite;
+}
+@keyframes ex-pop {
+  0%,
+  20% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.ex-copy1 {
+  animation: ex-copy1 3s ease-out infinite;
+}
+.ex-copy2 {
+  animation: ex-copy2 3s ease-out infinite;
+}
+@keyframes ex-copy1 {
+  0%,
+  25% {
+    opacity: 0;
+  }
+  40%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes ex-copy2 {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  65%,
+  100% {
+    opacity: 1;
+  }
+}
+.ex-flip {
+  transform-origin: left;
+  animation: ex-flip 3s ease-in-out infinite;
+}
+@keyframes ex-flip {
+  0%,
+  15% {
+    transform: scaleX(0);
+  }
+  55%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+.ex-out {
+  opacity: 0;
+  animation: ex-out 3s ease-in-out infinite;
+}
+.ex-in {
+  animation: ex-in 3s ease-in-out infinite;
+}
+@keyframes ex-out {
+  0%,
+  30% {
+    opacity: 1;
+  }
+  55%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes ex-in {
+  0%,
+  30% {
+    opacity: 0;
+  }
+  55%,
+  100% {
+    opacity: 1;
+  }
+}
+/* Disabled tools let the hover through to their wrapper, which explains them. */
+.toolbar-tool:disabled {
+  pointer-events: none;
 }

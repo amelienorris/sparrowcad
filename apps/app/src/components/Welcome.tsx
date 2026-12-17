@@ -1,31 +1,32 @@
-import { useState } from 'react';
+import { Icon, type IconName } from './Icon';
+import { useEffect, useState } from 'react';
 import type { Experience, MousePreset, Prefs, Theme } from '../prefs';
 import { Logo, ThemeToggle } from './ThemeToggle';
 
-const LEVELS: { id: Experience; title: string; desc: string; icon: string }[] = [
+const LEVELS: { id: Experience; title: string; desc: string; icon: IconName }[] = [
   {
     id: 'new',
     title: 'Brand new',
     desc: 'Never used CAD',
-    icon: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+    icon: 'start',
   },
   {
     id: 'tried',
     title: 'Tried it a bit',
     desc: 'A class or a few tutorials',
-    icon: 'M4 20h4L19 9l-4-4L4 16z',
+    icon: 'sketch',
   },
   {
     id: 'comfy',
     title: 'Comfortable',
     desc: 'Built parts on my own',
-    icon: 'M4 14l8 4 8-4M12 18V6M8 10l4-4 4 4',
+    icon: 'extrude',
   },
   {
     id: 'expert',
     title: 'Expert',
     desc: 'Use CAD for work',
-    icon: 'M4 7h16M4 12h10M4 17h6M17 14l3 3-3 3',
+    icon: 'expert',
   },
 ];
 
@@ -61,6 +62,14 @@ export function Welcome({
   const [mouse, setMouse] = useState<MousePreset>(prefs.mouse);
   const pro = level === 'comfy' || level === 'expert';
   const finish = () => onDone({ experience: level ?? 'new', mouse });
+  // Opened again from settings: Close keeps the current choices.
+  const reopened = prefs.experience !== null;
+  useEffect(() => {
+    if (!reopened) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onDone({});
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reopened, onDone]);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -75,9 +84,10 @@ export function Welcome({
           className="btn ghost"
           style={{ marginLeft: 'auto' }}
           data-ui-id="welcome.skip"
-          onClick={() => onDone({ experience: level ?? 'new', mouse })}
+          title={reopened ? 'Close (Esc)' : undefined}
+          onClick={() => (reopened ? onDone({}) : onDone({ experience: level ?? 'new', mouse }))}
         >
-          Skip
+          {reopened ? 'Close' : 'Skip'}
         </button>
         <ThemeToggle theme={prefs.theme} onChange={onTheme} />
       </header>
@@ -120,23 +130,19 @@ export function Welcome({
                 <Card
                   key={l.id}
                   on={level === l.id}
+                  first={i === 0 && !level}
                   onPick={() => setLevel(l.id)}
+                  onEnter={() => (pro ? setStep(1) : finish())}
                   delay={i}
                   uiId={`welcome.level.${l.id}`}
                 >
-                  <svg
-                    width="28"
-                    height="28"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="var(--accenttext)"
-                    strokeWidth="1.75"
-                    aria-hidden="true"
-                  >
-                    <path d={l.icon} />
-                  </svg>
-                  <span style={{ fontWeight: 600, fontSize: 16 }}>{l.title}</span>
-                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>{l.desc}</span>
+                  <span style={{ color: 'var(--accenttext)', display: 'flex' }}>
+                    <Icon name={l.icon} size={28} />
+                  </span>
+                  <span style={{ fontWeight: 600, fontSize: 'var(--text-lg)' }}>{l.title}</span>
+                  <span style={{ fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
+                    {l.desc}
+                  </span>
                 </Card>
               ))}
             </div>
@@ -181,18 +187,22 @@ export function Welcome({
                 <Card
                   key={p.id}
                   on={mouse === p.id}
+                  first={false}
                   onPick={() => setMouse(p.id)}
+                  onEnter={finish}
                   delay={i}
                   uiId={`welcome.mouse.${p.id}`}
                 >
-                  <span style={{ fontWeight: 600, fontSize: 16 }}>{p.title}</span>
-                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>{p.desc}</span>
+                  <span style={{ fontWeight: 600, fontSize: 'var(--text-lg)' }}>{p.title}</span>
+                  <span style={{ fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
+                    {p.desc}
+                  </span>
                   <span
                     style={{
                       display: 'grid',
                       gridTemplateColumns: 'auto 1fr',
                       gap: '4px 12px',
-                      fontSize: 12,
+                      fontSize: 'var(--text-sm)',
                       marginTop: 8,
                     }}
                   >
@@ -208,6 +218,7 @@ export function Welcome({
               <button
                 className="btn"
                 style={{ height: 44, padding: '0 20px' }}
+                data-ui-id="welcome.back"
                 onClick={() => setStep(0)}
               >
                 Back
@@ -228,26 +239,59 @@ export function Welcome({
   );
 }
 
+/**
+ * One choice in a radio group. Only the chosen card (or the first, before a
+ * choice) is a tab stop; arrow keys move and choose, Enter goes on.
+ */
 function Card({
   on,
+  first,
   onPick,
+  onEnter,
   delay,
   uiId,
   children,
 }: {
   on: boolean;
+  first: boolean;
   onPick: () => void;
+  onEnter: () => void;
   delay: number;
   uiId: string;
   children: React.ReactNode;
 }) {
+  const stop = on || first;
   return (
     <button
       type="button"
       role="radio"
       aria-checked={on}
       data-ui-id={uiId}
+      tabIndex={stop ? 0 : -1}
+      autoFocus={stop}
       onClick={onPick}
+      onKeyDown={(e) => {
+        const d =
+          e.key === 'ArrowRight' || e.key === 'ArrowDown'
+            ? 1
+            : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+              ? -1
+              : 0;
+        if (d) {
+          e.preventDefault();
+          const all = [
+            ...(e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+              '[role="radio"]',
+            ) ?? []),
+          ];
+          const next = all[(all.indexOf(e.currentTarget) + d + all.length) % all.length];
+          next?.focus();
+          next?.click();
+        } else if (e.key === 'Enter' && on) {
+          e.preventDefault();
+          onEnter();
+        }
+      }}
       className="pop"
       style={{
         animationDelay: `${delay * 50}ms`,
@@ -259,7 +303,7 @@ function Card({
         minHeight: 150,
         textAlign: 'left',
         borderRadius: 16,
-        border: `1.5px solid ${on ? 'var(--brand)' : 'var(--line)'}`,
+        border: `1.5px solid ${on ? 'var(--brand-strong)' : 'var(--line)'}`,
         background: on ? 'var(--minttint)' : 'var(--surface)',
       }}
     >

@@ -52,6 +52,21 @@ export type SketchConstraint =
   | { id: SketchId; kind: 'vertical'; line: SketchId }
   | { id: SketchId; kind: 'parallel'; a: SketchId; b: SketchId }
   | { id: SketchId; kind: 'perpendicular'; a: SketchId; b: SketchId }
+  /** A line (a) touching a circle or arc (b) without crossing it. */
+  | { id: SketchId; kind: 'tangent'; a: SketchId; b: SketchId }
+  /**
+   * Points a and b mirror each other across a line. With `square`, only the
+   * a-to-b direction is held square to the line: for a point that something
+   * else (an arc's circle) already keeps at the right distance.
+   */
+  | {
+      id: SketchId;
+      kind: 'symmetric';
+      a: SketchId;
+      b: SketchId;
+      line: SketchId;
+      square?: true;
+    }
   /** Equal length for two lines, equal radius for two circles or arcs. */
   | { id: SketchId; kind: 'equal'; a: SketchId; b: SketchId }
   | { id: SketchId; kind: 'length'; line: SketchId; value: number }
@@ -105,6 +120,8 @@ export function constraintRefs(c: SketchConstraint): SketchId[] {
       return [c.curve];
     case 'fix':
       return [c.point];
+    case 'symmetric':
+      return [c.a, c.b, c.line];
     default:
       return [c.a, c.b];
   }

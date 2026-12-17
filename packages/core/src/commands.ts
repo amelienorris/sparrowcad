@@ -1,8 +1,11 @@
+import { countersinkDepth } from '@sparrowcad/protocol';
 import type { Sketch } from './sketch/model.js';
 import { checkSketch } from './sketch/check.js';
 import {
   activeFeatures,
   findFeature,
+  PATTERNABLE,
+  usesSketch,
   type Feature,
   type Id,
   type SparrowDocument,
@@ -21,6 +24,11 @@ export type Command =
   | { type: 'sketch.set'; id: Id; sketch: Sketch }
   | { type: 'feature.rename'; id: Id; name: string }
   | { type: 'feature.suppress'; id: Id; suppressed: boolean }
+  /**
+   * Moves a feature to a gap in the tree: 0 is above the first feature and
+   * features.length is below the last, counted before the move.
+   */
+  | { type: 'feature.move'; id: Id; to: number; rollback?: number | null }
   | { type: 'part.rollback'; position: number | null }
   | { type: 'document.rename'; name: string };
 
@@ -60,10 +68,17 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
     case 'feature.remove': {
       const index = part.features.findIndex((f) => f.id === cmd.id);
       if (index < 0) throw new CommandError('That feature no longer exists.');
-      const dependents = part.features.filter((f) => f.type === 'extrude' && f.sketch === cmd.id);
+      const dependents = part.features.filter((f) => usesSketch(f) && f.sketch === cmd.id);
       if (dependents.length)
         throw new CommandError(
           `${dependents.map((d) => d.name).join(', ')} uses this sketch. Delete ${dependents.length > 1 ? 'those' : 'it'} first.`,
+        );
+      const patterns = part.features.filter(
+        (f) => (f.type === 'pattern' || f.type === 'mirror') && f.features.includes(cmd.id),
+      );
+      if (patterns.length)
+        throw new CommandError(
+          `${patterns.map((d) => d.name).join(', ')} repeats this feature. Delete ${patterns.length > 1 ? 'those' : 'it'} first.`,
         );
       const [removed] = part.features.splice(index, 1);
       if (part.rollback !== null && index < part.rollback) part.rollback--;
@@ -102,6 +117,35 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       else delete f.suppressed;
       return { doc: next, inverse: { type: 'feature.suppress', id: cmd.id, suppressed: old } };
     }
+    case 'feature.move': {
+      const from = part.features.findIndex((f) => f.id === cmd.id);
+      if (from < 0) throw new CommandError('That feature no longer exists.');
+      const n = part.features.length;
+      if (!Number.isInteger(cmd.to) || cmd.to < 0 || cmd.to > n)
+        throw new CommandError('That position is outside the feature tree.');
+      const [moved] = part.features.splice(from, 1);
+      const at = cmd.to > from ? cmd.to - 1 : cmd.to;
+      part.features.splice(at, 0, moved!);
+      // The rollback bar is a gap too: the feature lands on whichever side it was dropped.
+      // Undo passes the bar's old place, since a gap at the bar fits either side.
+      const bar = part.rollback;
+      if (cmd.rollback !== undefined) {
+        const r = cmd.rollback;
+        if (r !== null && (!Number.isInteger(r) || r < 0 || r > n))
+          throw new CommandError('The rollback bar must sit between features.');
+        part.rollback = r === n ? null : r;
+      } else if (bar !== null) {
+        if (from < bar && cmd.to > bar) part.rollback = bar - 1;
+        else if (from >= bar && cmd.to <= bar) part.rollback = bar + 1;
+        if (part.rollback === n) part.rollback = null;
+      }
+      checkOrder(next);
+      const back = from > at ? from + 1 : from;
+      return {
+        doc: next,
+        inverse: { type: 'feature.move', id: cmd.id, to: back, rollback: bar },
+      };
+    }
     case 'part.rollback': {
       const p = cmd.position;
       if (p !== null && (!Number.isInteger(p) || p < 0 || p > part.features.length))
@@ -121,9 +165,16 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
 }
 
 const EDITABLE: Record<Feature['type'], string[]> = {
-  sketch: ['plane'],
+  sketch: ['plane', 'offset'],
   extrude: ['depth', 'direction'],
+  cut: ['depth', 'direction'],
+  revolve: ['axis', 'angle'],
   fillet: ['radius', 'edges'],
+  chamfer: ['distance', 'edges'],
+  shell: ['thickness', 'faces'],
+  mirror: ['features', 'across'],
+  pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
+  hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
 };
 
 /** Writes params into a feature; returns the previous values for the inverse. */
@@ -138,6 +189,57 @@ function updateParams(f: Feature, params: Record<string, unknown>): Record<strin
   return old;
 }
 
+/** The features f builds on: its sketch, what it repeats, and the features its picked edges or faces came from. */
+export function featureInputs(doc: SparrowDocument, f: Feature): Id[] {
+  const ids = new Set(doc.part.features.map((x) => x.id));
+  const out = new Set<Id>();
+  if (usesSketch(f)) out.add(f.sketch);
+  if (f.type === 'pattern' || f.type === 'mirror') f.features.forEach((id) => out.add(id));
+  const names =
+    f.type === 'fillet' || f.type === 'chamfer'
+      ? f.edges.kind === 'names'
+        ? f.edges.names
+        : []
+      : f.type === 'shell'
+        ? f.faces
+        : [];
+  // Generated names start with the ids that made them, such as "seed.copy.2/side:3";
+  // an edge joins two face names with "|".
+  for (const name of names)
+    for (const face of name.split('|'))
+      for (const token of face.split('/')[0]!.split('.')) if (ids.has(token)) out.add(token);
+  out.delete(f.id);
+  return [...out];
+}
+
+/** Every feature must come after the features it builds on. */
+function checkOrder(doc: SparrowDocument) {
+  const at = new Map(doc.part.features.map((f, i) => [f.id, i]));
+  for (const [i, f] of doc.part.features.entries())
+    for (const id of featureInputs(doc, f)) {
+      const j = at.get(id);
+      if (j !== undefined && j > i)
+        throw new CommandError(
+          `${f.name} builds on ${doc.part.features[j]!.name}, so it has to stay below it.`,
+        );
+    }
+}
+
+/** The features a pattern or mirror copies: there, before it, and of a kind it can copy. */
+function checkSeeds(doc: SparrowDocument, f: { id: Id; features: Id[] }) {
+  if (!Array.isArray(f.features) || !f.features.length)
+    throw new CommandError('Pick at least one feature to repeat.');
+  const at = doc.part.features.findIndex((x) => x.id === f.id);
+  for (const id of f.features) {
+    const i = doc.part.features.findIndex((x) => x.id === id);
+    const seed = doc.part.features[i];
+    if (!seed) throw new CommandError('A feature to repeat is missing.');
+    if (!PATTERNABLE.includes(seed.type))
+      throw new CommandError('Patterns and mirrors copy extrudes, cuts and holes.');
+    if (at >= 0 && i > at) throw new CommandError(`${seed.name} comes after this feature.`);
+  }
+}
+
 const positive = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
 
 /** Rejects values no rebuild could use, with a message a beginner can act on. */
@@ -146,22 +248,98 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
     case 'sketch':
       if (!['XY', 'XZ', 'YZ'].includes(f.plane))
         throw new CommandError('Pick Top, Front or Right.');
+      if (f.offset !== undefined && !(typeof f.offset === 'number' && Number.isFinite(f.offset)))
+        throw new CommandError('Offset is a distance in mm.');
       {
         const problem = checkSketch(f.sketch);
         if (problem) throw new CommandError(problem);
       }
       return;
-    case 'extrude': {
+    case 'extrude':
+    case 'cut': {
       if (!positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
       if (!['one', 'symmetric', 'reverse'].includes(f.direction))
         throw new CommandError('Direction must be one way, both ways, or reversed.');
       const sketch = findFeature(doc, f.sketch);
       if (!sketch || sketch.type !== 'sketch')
-        throw new CommandError('Extrude needs a sketch to work from.');
+        throw new CommandError(
+          `${f.type === 'cut' ? 'Cut' : 'Extrude'} needs a sketch to work from.`,
+        );
       return;
     }
+    case 'revolve': {
+      if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
+        throw new CommandError('Angle must be more than 0° and at most 360°.');
+      const sketch = findFeature(doc, f.sketch);
+      if (!sketch || sketch.type !== 'sketch')
+        throw new CommandError('Revolve needs a sketch to work from.');
+      const axis = f.axis as { kind?: unknown; line?: unknown } | undefined;
+      if (axis?.kind === 'line') {
+        const line = sketch.sketch.geometry.find((g) => g.id === axis.line);
+        if (!line || line.kind !== 'line')
+          throw new CommandError(`Pick a line in ${sketch.name} as the axis.`);
+      } else if (axis?.kind !== 'horizontal' && axis?.kind !== 'vertical')
+        throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
+      return;
+    }
+    case 'hole': {
+      if (!['simple', 'counterbore', 'countersink'].includes(f.kind))
+        throw new CommandError('Pick a simple, counterbored or countersunk hole.');
+      if (!positive(f.diameter)) throw new CommandError('Diameter must be more than 0 mm.');
+      if (!f.through && !positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
+      if (typeof f.through !== 'boolean' || typeof f.flip !== 'boolean')
+        throw new CommandError('Through and flip are on or off.');
+      const deep = (d: number) => !f.through && d >= f.depth;
+      if (f.kind === 'counterbore') {
+        const cb = f.counterbore;
+        if (!cb || !positive(cb.diameter) || !positive(cb.depth))
+          throw new CommandError('Counterbore size must be more than 0 mm.');
+        if (cb.diameter <= f.diameter)
+          throw new CommandError('The counterbore must be wider than the hole.');
+        if (deep(cb.depth))
+          throw new CommandError('The counterbore must be shallower than the hole.');
+      }
+      if (f.kind === 'countersink') {
+        const cs = f.countersink;
+        if (!cs || !positive(cs.diameter) || !positive(cs.angle) || cs.angle >= 180)
+          throw new CommandError('Countersink angle must be between 0° and 180°.');
+        if (cs.diameter <= f.diameter)
+          throw new CommandError('The countersink must be wider than the hole.');
+        if (deep(countersinkDepth(f.diameter, cs.diameter, cs.angle)))
+          throw new CommandError('The countersink must be shallower than the hole.');
+      }
+      const sketch = findFeature(doc, f.sketch);
+      if (!sketch || sketch.type !== 'sketch')
+        throw new CommandError('Hole needs a sketch with points to work from.');
+      return;
+    }
+    case 'mirror':
+      if (f.across !== 'vertical' && f.across !== 'horizontal')
+        throw new CommandError('Mirror across the vertical or horizontal axis.');
+      return checkSeeds(doc, f);
+    case 'pattern': {
+      if (f.kind !== 'linear' && f.kind !== 'circular')
+        throw new CommandError('Pick a linear or circular pattern.');
+      if (!(Number.isInteger(f.count) && f.count >= 2 && f.count <= 100))
+        throw new CommandError('Count must be a whole number from 2 to 100.');
+      if (!positive(f.spacing)) throw new CommandError('Spacing must be more than 0 mm.');
+      if (!(typeof f.direction === 'number' && Number.isFinite(f.direction)))
+        throw new CommandError('Direction is an angle in degrees.');
+      if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
+        throw new CommandError('Angle must be more than 0° and at most 360°.');
+      return checkSeeds(doc, f);
+    }
+    case 'shell':
+      if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
     case 'fillet':
-      if (!positive(f.radius)) throw new CommandError('Radius must be more than 0 mm.');
+    case 'chamfer':
+      if (f.type === 'fillet' && !positive(f.radius))
+        throw new CommandError('Radius must be more than 0 mm.');
+      if (f.type === 'chamfer' && !positive(f.distance))
+        throw new CommandError('Distance must be more than 0 mm.');
       if (f.edges.kind === 'names' && !f.edges.names.length)
         throw new CommandError('Pick at least one edge.');
       if (f.edges.kind !== 'all' && f.edges.kind !== 'names')

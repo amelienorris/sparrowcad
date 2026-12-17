@@ -1,15 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type MouseEvent,
+} from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
+  chamfer as makeChamfer,
+  shell as makeShell,
+  cut as makeCut,
+  hole as makeHole,
+  pattern as makePattern,
+  holeCenters,
+  mirror as makeMirror,
+  PATTERNABLE,
   extrude as makeExtrude,
+  revolve as makeRevolve,
   fillet as makeFillet,
   pointOf,
   sketch as makeSketch,
-  type ExtrudeFeature,
   type Feature,
   type Id,
   type SketchFeature,
   type SketchSolver,
+  usesEdges,
+  usesSketch,
+  stlTo3mf,
+  THREEMF_MIME,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -17,8 +37,16 @@ import type { Engine } from '../geometry';
 import { SketchEditor } from './SketchEditor';
 import { arcAngles } from './sketchMath';
 import { useDocument } from '../useDocument';
-import { download, pickDocument, safeName, saveDocument } from '../files';
+import {
+  EXPORT_TYPES,
+  pickDocument,
+  safeName,
+  saveDocument,
+  saveFile,
+  type FileHandle,
+} from '../files';
 import { isLearner, type Prefs } from '../prefs';
+import { CoachMark } from './CoachMark';
 import { FeatureTree } from './FeatureTree';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
@@ -26,8 +54,12 @@ import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import type { PaletteAction } from '../palette';
+import { readAutosave, writeAutosave } from '../autosave';
+import { ExplainCard, hasExplain } from './Explain';
 
 const PLA_DENSITY = 1.24; // g/cm³
+
+const COACH_KEY = 'sparrowcad.coach.done';
 
 export function Workspace({
   geometry,
@@ -42,12 +74,38 @@ export function Workspace({
   onPrefs: (p: Partial<Prefs>) => void;
   onReopenWelcome: () => void;
 }) {
-  const { bus, doc, result, service, error, setError, run, open, rebuilder } =
+  const { bus, doc, shown, result, service, error, setError, run, open, rebuilder, setPreview } =
     useDocument(geometry);
   const [selected, setSelected] = useState<Id | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
+  const unsaved = savedDoc !== doc;
+  useEffect(() => {
+    if (!unsaved) return;
+    // The browser shows its own "Leave site?" prompt; the text can't be customized.
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!exportRef.current?.contains(e.target as Node)) setExportOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setExportOpen(false);
+      exportRef.current?.querySelector<HTMLButtonElement>('[data-ui-id="header.export"]')?.focus();
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
   const [editing, setEditing] = useState<Id | null>(null);
   const [solver, setSolver] = useState<SketchSolver | null>(null);
   const [engineName, setEngineName] = useState<Engine | null>(null);
@@ -55,9 +113,10 @@ export function Workspace({
   useEffect(() => {
     void engine.then(setEngineName);
   }, [engine]);
-  /** Edge picking for a fillet: shows the body it starts from. */
+  /** Edge or face picking for a feature: shows the body it starts from. */
   const [picking, setPicking] = useState<{
     id: Id;
+    kind: 'edges' | 'faces';
     picked: Set<string>;
     mesh: MeshData | null;
   } | null>(null);
@@ -66,18 +125,38 @@ export function Workspace({
   }, [setError]);
   const part = doc.part;
   const feature = part.features.find((f) => f.id === selected) ?? null;
-  const status = result?.doc === doc ? result.status : undefined;
-  const building = service === 'ready' && result?.doc !== doc;
+  const status = result?.doc === shown ? result.status : undefined;
+  const building = service === 'ready' && result?.doc !== shown;
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
-  const used = new Set(
-    active.filter((f): f is ExtrudeFeature => f.type === 'extrude').map((f) => f.sketch),
-  );
+  const used = new Set(active.filter(usesSketch).map((f) => f.sketch));
   const freeSketch =
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+  const revolveSketch =
+    feature?.type === 'revolve' ? part.features.find((f) => f.id === feature.sketch) : undefined;
+  let lineCount = 0;
+  const axisLines =
+    revolveSketch?.type === 'sketch'
+      ? revolveSketch.sketch.geometry.flatMap((g) =>
+          g.kind === 'line'
+            ? [
+                {
+                  id: g.id,
+                  label: `${g.construction ? 'Construction line' : 'Line'} ${++lineCount}`,
+                },
+              ]
+            : [],
+        )
+      : [];
+
+  // A pattern repeats the selected feature, or else the last one it can repeat.
+  const seed =
+    (feature && PATTERNABLE.includes(feature.type) && active.includes(feature)
+      ? feature
+      : undefined) ?? [...active].reverse().find((f) => PATTERNABLE.includes(f.type));
 
   const add = (f: Feature) => {
     if (!run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) return;
@@ -101,13 +180,133 @@ export function Workspace({
         act: () => freeSketch && add(makeExtrude(doc, freeSketch)),
       },
       {
+        id: 'revolve',
+        icon: 'revolve',
+        label: 'Revolve',
+        enabled: !!freeSketch,
+        act: () => freeSketch && add(makeRevolve(doc, freeSketch)),
+      },
+      {
+        id: 'cut',
+        icon: 'cut',
+        label: 'Cut',
+        enabled: !!freeSketch && hasBody,
+        act: () => freeSketch && add(makeCut(doc, freeSketch)),
+      },
+      {
+        id: 'hole',
+        icon: 'hole',
+        label: 'Hole',
+        enabled: !!freeSketch && hasBody,
+        act: () => freeSketch && add(makeHole(doc, freeSketch)),
+      },
+      {
+        id: 'pattern',
+        icon: 'pattern',
+        label: 'Pattern',
+        enabled: !!seed && hasBody,
+        act: () => seed && add(makePattern(doc, [seed])),
+      },
+      {
+        id: 'mirror',
+        icon: 'mirror',
+        label: 'Mirror',
+        enabled: !!seed && hasBody,
+        act: () => seed && add(makeMirror(doc, [seed])),
+      },
+      {
         id: 'fillet',
         icon: 'fillet',
         label: 'Fillet',
         enabled: hasBody,
         act: () => add(makeFillet(doc)),
       },
+      {
+        id: 'shell',
+        icon: 'shell',
+        label: 'Shell',
+        enabled: hasBody,
+        act: () => {
+          const f = makeShell(doc);
+          add(f);
+          // A shell needs open faces, so start picking them straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
+        id: 'chamfer',
+        icon: 'chamfer',
+        label: 'Chamfer',
+        enabled: hasBody,
+        act: () => add(makeChamfer(doc)),
+      },
     ];
+
+  // Explain mode: hovering a tool shows what it does, for everyone but experts.
+  const explainOn = prefs.experience !== 'expert';
+  const [explain, setExplain] = useState<{ id: string; at: DOMRect; blocked: boolean } | null>(
+    null,
+  );
+  const explainTimer = useRef(0);
+  const explainProps = (id: string, blocked = false) =>
+    explainOn && hasExplain(id)
+      ? {
+          onMouseEnter: (e: MouseEvent<HTMLElement>) => {
+            const at = e.currentTarget.getBoundingClientRect();
+            window.clearTimeout(explainTimer.current);
+            explainTimer.current = window.setTimeout(() => setExplain({ id, at, blocked }), 400);
+          },
+          onFocus: (e: FocusEvent<HTMLElement>) =>
+            setExplain({ id, at: e.currentTarget.getBoundingClientRect(), blocked }),
+          onMouseLeave: () => {
+            window.clearTimeout(explainTimer.current);
+            setExplain(null);
+          },
+          onBlur: () => setExplain(null),
+        }
+      : { title: undefined };
+  useEffect(() => () => window.clearTimeout(explainTimer.current), []);
+
+  // Context bar: the few tools that make sense for what is selected, next to it.
+  const byId = (id: string) => tools.find((t) => t.id === id)!;
+  const context: typeof tools =
+    !feature || editing || picking || feature.suppressed || !active.includes(feature)
+      ? []
+      : feature.type === 'sketch'
+        ? [
+            {
+              id: 'editSketch',
+              icon: 'sketch',
+              label: 'Edit',
+              enabled: true,
+              act: () => setEditing(feature.id),
+            },
+            { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
+            { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
+            ...(hasBody
+              ? [
+                  { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
+                  ...(holeCenters(feature).length
+                    ? [{ ...byId('hole'), enabled: true, act: () => add(makeHole(doc, feature)) }]
+                    : []),
+                ]
+              : []),
+          ]
+        : PATTERNABLE.includes(feature.type) || feature.type === 'revolve'
+          ? [
+              ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
+              byId('fillet'),
+              byId('chamfer'),
+              byId('shell'),
+            ].filter((t) => t.enabled)
+          : [];
+  const anchor = useMemo(() => {
+    if (!feature) return null;
+    if (feature.type === 'sketch') return { sketches: true as const };
+    const id = feature.id;
+    // A feature's faces are named "<id>/…"; a pattern's or mirror's copies "<seed>.<id>.<n>/…".
+    return { faces: (n: string) => n.startsWith(`${id}/`) || n.includes(`.${id}.`) };
+  }, [feature]);
 
   // Sketch outlines to show: the selected sketch, and sketches nothing uses yet.
   const profiles = useMemo(
@@ -122,15 +321,65 @@ export function Workspace({
     [doc, selected],
   );
 
-  const save = () => {
-    saveDocument(doc, bus.history);
-    setSavedDoc(doc);
+  /** A short confirmation, such as a finished save. Clears itself. */
+  const [notice, setNotice] = useState<string | null>(null);
+  // Below 1000 px the side panels slide over the viewport instead of squeezing it.
+  const [treeOpen, setTreeOpen] = useState(false);
+  const propsDrawer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!treeOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setTreeOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [treeOpen]);
+  useEffect(() => {
+    if (editing) setTreeOpen(false);
+  }, [editing]);
+
+  // Autosave: restore the last session once at start, unless work has begun,
+  // then keep the browser's copy current a moment after each change.
+  const restored = useRef(false);
+  useEffect(() => {
+    void readAutosave().then((file) => {
+      if (restored.current) return;
+      restored.current = true;
+      if (!file?.doc.part.features.length || bus.doc.part.features.length) return;
+      open(file.doc);
+      setFitKey((k) => k + 1);
+      setNotice('Restored your last session');
+    });
+    // Run once on mount; bus and open are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!restored.current) return;
+    const t = setTimeout(() => void writeAutosave(doc, bus.history).catch(() => {}), 400);
+    return () => clearTimeout(t);
+  }, [doc, bus]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2500);
+    return () => clearTimeout(t);
+  }, [notice]);
+  // Where this part lives on disk, once saved or opened, so Ctrl+S writes back.
+  const fileHandle = useRef<FileHandle | null>(null);
+  const save = async (as = false) => {
+    try {
+      const r = await saveDocument(doc, bus.history, as ? null : fileHandle.current);
+      if (!r) return;
+      fileHandle.current = r.handle;
+      setNotice(`Saved ${r.name}`);
+      setSavedDoc(doc);
+    } catch (e) {
+      setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   const openFile = async () => {
     try {
       const file = await pickDocument();
       if (!file) return;
       open(file.doc);
+      fileHandle.current = file.handle;
       setSavedDoc(file.doc);
       setSelected(null);
       setFitKey((k) => k + 1);
@@ -138,11 +387,24 @@ export function Workspace({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  const exportAs = async (format: 'step' | 'stl') => {
+  const exportAs = async (format: 'step' | 'stl' | '3mf') => {
     setExportOpen(false);
     if (!result?.body) return;
-    const r = await geometry.request({ op: 'export', shape: result.body.shape, format });
-    download(r.data, `${safeName(doc.name)}.${format === 'step' ? 'step' : 'stl'}`, r.mimeType);
+    // 3MF is made from the service's STL, so both share one tessellation.
+    const r = await geometry.request({
+      op: 'export',
+      shape: result.body.shape,
+      format: format === '3mf' ? 'stl' : format,
+    });
+    const name = `${safeName(doc.name)}.${format}`;
+    const [data, mime] =
+      format === '3mf' ? [stlTo3mf(r.data, doc.name), THREEMF_MIME] : [r.data, r.mimeType];
+    try {
+      const saved = await saveFile(data, name, mime, EXPORT_TYPES[format]);
+      if (saved) setNotice(`Exported ${saved.name}`);
+    } catch (e) {
+      setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   const keys = useRef({ save, openFile });
@@ -160,7 +422,7 @@ export function Workspace({
         bus.redo();
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        keys.current.save();
+        void keys.current.save(e.shiftKey);
       } else if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void keys.current.openFile();
@@ -334,17 +596,29 @@ export function Workspace({
   };
 
   const startPicking = async (f: Feature) => {
-    if (f.type !== 'fillet') return;
+    if (!usesEdges(f) && f.type !== 'shell') return;
+    const kind = f.type === 'shell' ? 'faces' : 'edges';
     const before = result?.before.get(f.id);
     if (!before) {
-      setError('There is no solid to pick edges on yet.');
+      setError(`There is no solid to pick ${kind} on yet.`);
       return;
     }
-    const picked = new Set(f.edges.kind === 'names' ? f.edges.names : []);
-    setPicking({ id: f.id, picked, mesh: null });
+    const picked = new Set(
+      f.type === 'shell' ? f.faces : f.edges.kind === 'names' ? f.edges.names : [],
+    );
+    setPicking({ id: f.id, kind, picked, mesh: null });
     const mesh = await rebuilder.mesh(before);
     setPicking((p) => (p?.id === f.id ? { ...p, mesh } : p));
   };
+  /** A feature to start picking for once its rebuild is in. */
+  const [pendingPick, setPendingPick] = useState<Id | null>(null);
+  useEffect(() => {
+    if (!pendingPick || result?.doc !== doc) return;
+    const f = part.features.find((x) => x.id === pendingPick);
+    setPendingPick(null);
+    if (f) void startPicking(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPick, result, doc]);
   const finishPicking = () => {
     const f = part.features.find((x) => x.id === picking?.id);
     if (f && picking?.picked.size)
@@ -352,7 +626,10 @@ export function Workspace({
         {
           type: 'feature.update',
           id: f.id,
-          params: { edges: { kind: 'names', names: [...picking.picked] } },
+          params:
+            picking.kind === 'faces'
+              ? { faces: [...picking.picked] }
+              : { edges: { kind: 'names', names: [...picking.picked] } },
         },
         `Edit ${f.name}`,
       );
@@ -379,6 +656,56 @@ export function Workspace({
     (f): f is SketchFeature => f.id === editing && f.type === 'sketch',
   );
 
+  // First-run coach marks: one next step at a time, for brand-new learners only.
+  const [coachDone, setCoachDone] = useState(() => {
+    try {
+      return localStorage.getItem(COACH_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const endCoach = useCallback(() => {
+    setCoachDone(true);
+    try {
+      localStorage.setItem(COACH_KEY, '1');
+    } catch {
+      // Private mode: the tips just come back next time.
+    }
+  }, []);
+  let coach: { target: string; text: string } | null = null;
+  if (prefs.experience === 'new' && !coachDone) {
+    if (editingSketch) {
+      coach = editingSketch.sketch.geometry.length
+        ? { target: 'sketch.done', text: 'Done? Finish the sketch' }
+        : { target: 'sketch.tool.rect', text: 'Pick Rectangle, then click two corners' };
+    } else if (part.features.length === 0) {
+      coach = { target: 'toolbar.sketch', text: 'Start here: draw a sketch' };
+    } else if (freeSketch && !hasBody) {
+      coach = { target: 'toolbar.extrude', text: 'Extrude it into 3D' };
+    } else if (hasBody && !part.features.some((f) => f.type === 'fillet')) {
+      coach = { target: 'toolbar.fillet', text: 'Round the edges' };
+    }
+  }
+  // Finishing the last step ends the tour.
+  useEffect(() => {
+    if (prefs.experience === 'new' && !coachDone && part.features.some((f) => f.type === 'fillet'))
+      endCoach();
+  }, [prefs.experience, coachDone, part, endCoach]);
+
+  // Leaving a sketch fades the 3D view back in instead of cutting to it.
+  const [returning, setReturning] = useState(false);
+  const wasEditing = useRef(false);
+  const inSketch = !!editingSketch;
+  useEffect(() => {
+    if (wasEditing.current && !inSketch) {
+      setReturning(true);
+      const t = setTimeout(() => setReturning(false), 300);
+      wasEditing.current = false;
+      return () => clearTimeout(t);
+    }
+    wasEditing.current = inSketch;
+  }, [inSketch]);
+
   const volume = result?.body?.measure.volume;
   const failedCount = status ? [...status.values()].filter((s) => s.state === 'error').length : 0;
 
@@ -404,6 +731,7 @@ export function Workspace({
             fontSize: 17,
             letterSpacing: '-.01em',
           }}
+          className="hdr-label"
         >
           SparrowCAD
         </span>
@@ -411,7 +739,7 @@ export function Workspace({
         <DocName
           name={doc.name}
           onRename={(name) => run({ type: 'document.rename', name })}
-          saved={savedDoc === doc}
+          saved={!unsaved}
         />
         <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
           <button
@@ -450,18 +778,20 @@ export function Workspace({
             data-ui-id="header.open"
             onClick={openFile}
             title="Open (Ctrl+O)"
+            aria-label="Open"
           >
-            <Icon name="open" /> Open
+            <Icon name="open" /> <span className="hdr-label">Open</span>
           </button>
           <button
             className="btn ghost"
             data-ui-id="header.save"
-            onClick={save}
+            onClick={(e) => void save(e.shiftKey)}
             title="Save (Ctrl+S)"
+            aria-label="Save"
           >
-            <Icon name="save" /> Save
+            <Icon name="save" /> <span className="hdr-label">Save</span>
           </button>
-          <div style={{ position: 'relative' }}>
+          <div ref={exportRef} style={{ position: 'relative' }}>
             <button
               className="btn cta"
               data-ui-id="header.export"
@@ -495,10 +825,16 @@ export function Workspace({
                   sub="For other CAD apps"
                 />
                 <MenuItem
+                  uiId="export.3mf"
+                  onClick={() => exportAs('3mf')}
+                  label="3MF"
+                  sub="For 3D printing, in mm"
+                />
+                <MenuItem
                   uiId="export.stl"
                   onClick={() => exportAs('stl')}
                   label="STL"
-                  sub="For 3D printing"
+                  sub="For 3D printing, any slicer"
                 />
               </div>
             )}
@@ -516,21 +852,30 @@ export function Workspace({
         </div>
       </header>
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        <FeatureTree
-          part={part}
-          status={status}
-          selected={selected}
-          onSelect={setSelected}
-          onRollback={(position) => run({ type: 'part.rollback', position })}
-          onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
-          onDelete={(id) => run({ type: 'feature.remove', id })}
-          onEdit={(id) => {
-            setSelected(id);
-            if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
-          }}
-        />
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+        <div className="drawer drawer-left" data-open={treeOpen}>
+          <FeatureTree
+            part={part}
+            status={status}
+            selected={selected}
+            onSelect={setSelected}
+            onRollback={(position) => run({ type: 'part.rollback', position })}
+            onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
+            onDelete={(id) => run({ type: 'feature.remove', id })}
+            onMove={(id, to) => run({ type: 'feature.move', id, to })}
+            onRename={(id, name) => run({ type: 'feature.rename', id, name })}
+            onEdit={(id) => {
+              setSelected(id);
+              if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
+            }}
+          />
+        </div>
         <main
+          className={
+            [feature && !editingSketch && 'props-open', returning && 'returning']
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
           style={{
             flex: 1,
             position: 'relative',
@@ -542,6 +887,7 @@ export function Workspace({
             mesh={picking?.mesh ?? result?.body?.mesh ?? null}
             picking={
               picking && {
+                kind: picking.kind,
                 picked: picking.picked,
                 onToggle: (name) =>
                   setPicking((p) => {
@@ -556,16 +902,66 @@ export function Workspace({
             theme={prefs.theme}
             mouse={prefs.mouse}
             fitKey={fitKey}
+            stale={building}
+            anchor={context.length ? anchor : null}
+            contextBar={
+              context.length > 0 && (
+                <div
+                  role="toolbar"
+                  aria-label="Next steps"
+                  data-ui-id="context"
+                  className="context-bar"
+                >
+                  {context.map((t) => (
+                    <button
+                      key={t.id}
+                      className="btn ghost toolbar-tool"
+                      data-ui-id={`context.${t.id}`}
+                      onClick={() => (setExplain(null), t.act())}
+                      title={explainOn ? undefined : t.label}
+                      aria-label={t.label}
+                      {...explainProps(t.id)}
+                    >
+                      <Icon name={t.icon} />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )
+            }
+            cover={propsDrawer}
+            keys={!editingSketch && !picking}
+            onEmptyClick={() => {
+              if (picking) return;
+              setSelected(null);
+              setTreeOpen(false);
+            }}
           />
+          <button
+            className="btn icon narrow-only"
+            data-ui-id="viewport.tree"
+            aria-label={treeOpen ? 'Hide features' : 'Show features'}
+            aria-expanded={treeOpen}
+            title="Features"
+            onClick={() => setTreeOpen((o) => !o)}
+            style={{ position: 'absolute', left: 16, top: 16, zIndex: 1 }}
+          >
+            <Icon name="list" />
+          </button>
           <div
             role="toolbar"
             aria-label="Tools"
+            className="vp-toolbar"
             data-ui-id="toolbar"
             style={{
               position: 'absolute',
               top: 16,
               left: '50%',
               transform: 'translateX(-50%)',
+              // Leaves room for the view buttons on the right; scrolls when the window is narrow.
+              maxWidth: 'calc(100% - 120px)',
+              overflowX: 'auto',
+              scrollbarWidth: 'thin',
               display: 'flex',
               gap: 2,
               padding: 4,
@@ -576,32 +972,41 @@ export function Workspace({
             }}
           >
             {tools.map((t) => (
-              <button
+              // The wrapper takes the hover, so disabled tools explain themselves too.
+              <span
                 key={t.id}
-                className="btn ghost"
-                data-ui-id={`toolbar.${t.id}`}
-                disabled={!t.enabled}
-                onClick={t.act}
-                aria-label={t.label}
-                title={t.label}
+                style={{ display: 'flex', flex: 'none' }}
+                {...explainProps(t.id, !t.enabled)}
               >
-                <Icon name={t.icon} />
-                {prefs.experience !== 'expert' && t.label}
-              </button>
+                <button
+                  className="btn ghost toolbar-tool"
+                  data-ui-id={`toolbar.${t.id}`}
+                  disabled={!t.enabled}
+                  onClick={() => (setExplain(null), t.act())}
+                  aria-label={t.label}
+                  title={explainOn ? undefined : t.label}
+                  style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                >
+                  <Icon name={t.icon} />
+                  {prefs.experience !== 'expert' && (
+                    <span className="toolbar-label">{t.label}</span>
+                  )}
+                </button>
+              </span>
             ))}
           </div>
-          <div style={{ position: 'absolute', right: 16, top: 16 }}>
+          <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
             <button
               className="btn icon"
               data-ui-id="viewport.fit"
               aria-label="Zoom to fit"
-              title="Zoom to fit"
+              title="Zoom to fit (F)"
               onClick={() => setFitKey((k) => k + 1)}
             >
               <Icon name="fit" />
             </button>
           </div>
-          {part.features.length === 0 && isLearner(prefs.experience) && (
+          {part.features.length === 0 && isLearner(prefs.experience) && !coach && (
             <div
               className="pop"
               style={{
@@ -623,16 +1028,18 @@ export function Workspace({
               >
                 Start with a sketch
               </p>
-              <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--muted)' }}>
+              <p style={{ margin: '6px 0 0', fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
                 Then extrude it into a solid.
               </p>
             </div>
           )}
+          {coach && <CoachMark key={coach.target} {...coach} onDismiss={endCoach} />}
           {editingSketch && solver && (
             <SketchEditor
               key={editingSketch.id}
               feature={editingSketch}
               solver={solver}
+              learner={isLearner(prefs.experience)}
               onCommit={(sketch, label) =>
                 run({ type: 'sketch.set', id: editingSketch.id, sketch }, label)
               }
@@ -649,9 +1056,13 @@ export function Workspace({
               className="pop"
               style={{
                 position: 'absolute',
-                left: '50%',
+                // Centred without a transform, which the pop animation would override.
+                left: 0,
+                right: 0,
+                width: 'max-content',
+                maxWidth: 'calc(100% - 32px)',
+                margin: '0 auto',
                 bottom: 20,
-                transform: 'translateX(-50%)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 12,
@@ -660,7 +1071,7 @@ export function Workspace({
                 background: 'var(--surface)',
                 border: '1px solid var(--line)',
                 boxShadow: '0 12px 32px rgba(22,33,58,.18)',
-                fontSize: 13,
+                fontSize: 'var(--text-md)',
               }}
             >
               <span style={{ color: 'var(--red)', display: 'flex' }}>
@@ -676,21 +1087,82 @@ export function Workspace({
               )}
             </div>
           )}
+          {notice && !error && service !== 'failed' && (
+            <div
+              role="status"
+              data-ui-id="notice"
+              className="pop"
+              style={{
+                position: 'absolute',
+                // Centred without a transform, which the pop animation would override.
+                left: 0,
+                right: 0,
+                width: 'max-content',
+                maxWidth: 'calc(100% - 32px)',
+                margin: '0 auto',
+                bottom: 20,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 12,
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+                boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+                fontSize: 'var(--text-md)',
+              }}
+            >
+              <span style={{ color: 'var(--brand-strong)', display: 'flex' }}>
+                <Icon name="download" />
+              </span>
+              {notice}
+            </div>
+          )}
         </main>
-        <Properties
-          feature={feature}
-          status={feature ? status?.get(feature.id) : undefined}
-          onChange={(params) =>
-            feature &&
-            run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
-          }
-          onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
-          editing={editing === feature?.id}
-          onEditSketch={() => feature && setEditing(feature.id)}
-          picking={picking && picking.id === feature?.id ? picking.picked.size : null}
-          onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
-          onCancelPick={() => setPicking(null)}
-        />
+        <div
+          ref={propsDrawer}
+          className="drawer drawer-right"
+          data-open={!!feature && !editingSketch}
+        >
+          <button
+            className="btn ghost icon narrow-only drawer-close"
+            data-ui-id="properties.close"
+            aria-label="Close properties"
+            title="Close"
+            onClick={() => setSelected(null)}
+          >
+            <Icon name="close" />
+          </button>
+          <Properties
+            feature={feature}
+            status={feature ? status?.get(feature.id) : undefined}
+            onChange={(params) =>
+              feature
+                ? run({ type: 'feature.update', id: feature.id, params }, `Edit ${feature.name}`)
+                : false
+            }
+            onPreview={(params) =>
+              setPreview(
+                feature && params ? { type: 'feature.update', id: feature.id, params } : null,
+              )
+            }
+            measure={result?.body?.measure ?? null}
+            onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
+            editing={editing === feature?.id}
+            onEditSketch={() => feature && setEditing(feature.id)}
+            picking={picking && picking.id === feature?.id ? picking.picked.size : null}
+            onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
+            onCancelPick={() => setPicking(null)}
+            axisLines={axisLines}
+            patternSeeds={
+              feature?.type === 'pattern' || feature?.type === 'mirror'
+                ? feature.features.map(
+                    (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
+                  )
+                : []
+            }
+          />
+        </div>
       </div>
 
       {paletteOpen && (
@@ -707,11 +1179,13 @@ export function Workspace({
           padding: '0 16px',
           background: 'var(--surface)',
           borderTop: '1px solid var(--line)',
-          fontSize: 12,
+          fontSize: 'var(--text-sm)',
           color: 'var(--muted)',
         }}
       >
         <span
+          role="status"
+          aria-live="polite"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -719,15 +1193,19 @@ export function Workspace({
             color: failedCount ? 'var(--red)' : 'var(--ink)',
           }}
         >
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              background:
-                service !== 'ready' ? 'var(--chip)' : failedCount ? 'var(--red)' : 'var(--brand)',
-            }}
-          />
+          {building || service === 'starting' ? (
+            <span className="spinner" aria-hidden />
+          ) : (
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                background:
+                  service !== 'ready' ? 'var(--chip)' : failedCount ? 'var(--red)' : 'var(--brand)',
+              }}
+            />
+          )}
           {service === 'starting'
             ? 'Starting geometry engine…'
             : service === 'failed'
@@ -736,7 +1214,7 @@ export function Workspace({
                 ? 'Rebuilding…'
                 : failedCount
                   ? `${failedCount} ${failedCount === 1 ? 'feature needs' : 'features need'} attention`
-                  : result
+                  : result && part.features.length && !isLearner(prefs.experience)
                     ? `Rebuilt in ${Math.max(1, Math.round(result.ms))} ms`
                     : 'Ready'}
         </span>
@@ -746,14 +1224,19 @@ export function Workspace({
             {(volume / 1000).toFixed(2)} cm³ · {((volume / 1000) * PLA_DENSITY).toFixed(1)} g PLA
           </span>
         )}
-        <span data-ui-id="status.engine" style={{ marginLeft: 'auto' }}>
-          {engineName === 'native'
-            ? 'Open CASCADE · native'
-            : engineName === 'wasm'
-              ? 'Open CASCADE · WebAssembly'
-              : 'Open CASCADE'}
-        </span>
+        {/* Engine details are for people who know what they mean. */}
+        {!isLearner(prefs.experience) && (
+          <span data-ui-id="status.engine" style={{ marginLeft: 'auto' }}>
+            {engineName === 'native'
+              ? 'Open CASCADE · native'
+              : engineName === 'wasm'
+                ? 'Open CASCADE · WebAssembly'
+                : 'Open CASCADE'}
+          </span>
+        )}
       </footer>
+      {/* One tip at a time: the coach tour comes first. */}
+      {explain && !coach && <ExplainCard {...explain} />}
     </>
   );
 }
@@ -782,7 +1265,24 @@ function sketchOutlines(f: SketchFeature): PolygonProfile[] {
         return [c.x + r * Math.cos(t), c.y + r * Math.sin(t)] as Vec2;
       });
     }
-    if (points.length) out.push({ kind: 'polygon', plane: f.plane, points });
+    if (points.length) out.push({ kind: 'polygon', plane: f.plane, offset: f.offset, points });
+  }
+  // Lone points (hole centers) show as small crosses.
+  for (const {
+    at: [x, y],
+  } of holeCenters(f)) {
+    const d = 1.5;
+    for (const points of [
+      [
+        [x - d, y],
+        [x + d, y],
+      ],
+      [
+        [x, y - d],
+        [x, y + d],
+      ],
+    ] as Vec2[][])
+      out.push({ kind: 'polygon', plane: f.plane, offset: f.offset, points });
   }
   return out;
 }
@@ -812,11 +1312,13 @@ function DocName({
           padding: 0,
           border: 0,
           background: 'transparent',
-          fontSize: 13,
+          fontSize: 'var(--text-md)',
           fontWeight: 600,
         }}
       />
-      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{saved ? 'Saved' : 'Not saved'}</span>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
+        {saved ? 'Saved' : 'Not saved'}
+      </span>
     </div>
   );
 }
@@ -848,7 +1350,9 @@ function MenuItem({
       }}
     >
       <span style={{ fontWeight: 600 }}>{label}</span>
-      <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>{sub}</span>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)', fontWeight: 400 }}>
+        {sub}
+      </span>
     </button>
   );
 }

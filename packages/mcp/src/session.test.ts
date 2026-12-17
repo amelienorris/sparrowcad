@@ -79,6 +79,40 @@ describe('AgentSession', () => {
     expect(history.map((h) => h.kind)).toEqual(['do', 'do', 'undo']);
   });
 
+  it('moves features and refuses moves that break the order', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'circle', radius: 2 }] });
+    const moved = await s.moveFeature('Sketch 2', { to: 'top' });
+    expect(moved.order).toEqual(['Sketch 2', 'Sketch 1', 'Extrude 1']);
+    expect(moved.pending.at(-1)).toBe('Move Sketch 2 to the top');
+    await expect(s.moveFeature('Sketch 1', { below: 'Extrude 1' })).rejects.toThrow(
+      'Extrude 1 builds on Sketch 1, so it has to stay below it.',
+    );
+    await expect(s.moveFeature('Sketch 2', { above: 'Sketch 2' })).rejects.toThrow('different');
+    await expect(s.moveFeature('Sketch 2', {})).rejects.toThrow('Give one of');
+    const back = await s.moveFeature('Sketch 2', { below: 'Extrude 1' });
+    expect(back.order).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2']);
+    await s.applyChanges();
+    const { doc } = await onDisk();
+    expect(doc.part.features.map((f) => f.name)).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2']);
+  });
+
+  it('draws a slot that extrudes to the right volume', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      shapes: [{ kind: 'slot', length: 20, width: 10, angle: 30 }],
+    });
+    await s.addFeature({ type: 'extrude', sketch: 'Sketch 1', depth: 2 });
+    const { after } = await s.previewChanges();
+    // 20 x 10 middle plus a 10 mm round: (200 + 25 pi) x 2.
+    expect(after.body!.volume).toBeCloseTo((200 + 25 * Math.PI) * 2, 1);
+    await expect(
+      s.addFeature({ type: 'sketch', shapes: [{ kind: 'slot', length: 0, width: 3 }] }),
+    ).rejects.toThrow('Slots need a length and width above 0 mm.');
+  });
+
   it('rejects bad input and leaves the queue as it was', async () => {
     const s = await open();
     await box(s);
@@ -128,6 +162,155 @@ describe('AgentSession', () => {
     expect(after.body!.volume).toBeCloseTo(8000 - hole - cut, 0);
   });
 
+  it('cuts a sketch out of the body', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'circle', radius: 4 }] });
+    await s.addFeature({ type: 'cut', sketch: 'Sketch 2', depth: 3 });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features.map((f) => f.name)).toEqual([
+      'Sketch 1',
+      'Extrude 1',
+      'Sketch 2',
+      'Cut 1',
+    ]);
+    expect(tree.features[3]!.params).toMatchObject({ sketch: 'Sketch 2', depth: 3 });
+    expect(tree.body!.volume).toBeCloseTo(8000 - Math.PI * 16 * 3, 1);
+  });
+
+  it('chamfers edges and changes the distance', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'chamfer', distance: 1 });
+    await s.applyChanges();
+    await s.setParameter('Chamfer 1', 'distance', 2);
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({
+      name: 'Chamfer 1',
+      params: { distance: 2, edges: 'all' },
+    });
+    expect(tree.features[2]!.status.state).toBe('ok');
+    expect(tree.body!.volume).toBeLessThan(8000);
+  });
+
+  it('revolves a sketch into a ring', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      plane: 'front',
+      shapes: [{ kind: 'rectangle', width: 10, height: 5, center: [15, 2.5] }],
+    });
+    await s.addFeature({ type: 'revolve', sketch: 'Sketch 1' });
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.features[1]).toMatchObject({
+      name: 'Revolve 1',
+      params: { angle: 360, axis: 'vertical' },
+    });
+    expect(tree.body!.volume).toBeCloseTo(Math.PI * 300 * 5, 0);
+    await s.setParameter('Revolve 1', 'angle', 180);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo((Math.PI * 300 * 5) / 2, 0);
+    await expect(s.setParameter('Revolve 1', 'axis', 'diagonal')).rejects.toThrow(/horizontal/);
+  });
+
+  it('shells the body open at the faces get_tree lists', async () => {
+    const s = await open();
+    await box(s);
+    const tree = (await s.applyChanges()).tree;
+    const top = tree.body!.faces.find((f) => f.includes('/end:'))!;
+    await s.addFeature({ type: 'shell', thickness: 2, faces: [top] });
+    const after = (await s.applyChanges()).tree;
+    expect(after.features[2]).toMatchObject({ name: 'Shell 1', params: { thickness: 2 } });
+    expect(after.body!.volume).toBeCloseTo(8000 - 36 * 16 * 8, 1);
+    await expect(s.addFeature({ type: 'shell', thickness: 1, faces: [] })).rejects.toThrow(
+      /at least one face/,
+    );
+  });
+
+  it('drills counterbored holes at sketch points and edits them', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({
+      type: 'sketch',
+      shapes: [
+        { kind: 'point', center: [-10, 0] },
+        { kind: 'point', center: [10, 0] },
+      ],
+    });
+    await s.addFeature({
+      type: 'hole',
+      sketch: 'Sketch 2',
+      diameter: 4,
+      counterbore: { diameter: 8, depth: 2 },
+    });
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({ params: { points: 2 } });
+    expect(tree.features[3]).toMatchObject({
+      name: 'Hole 1',
+      params: { kind: 'counterbore', depth: 'through', counterbore: { diameter: 8, depth: 2 } },
+    });
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * (16 * 2 + 4 * 8), 1);
+    await s.setParameter('Hole 1', 'counterboreDepth', 3);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * (16 * 3 + 4 * 7), 1);
+    await expect(
+      s.addFeature({
+        type: 'hole',
+        sketch: 'Sketch 2',
+        diameter: 4,
+        counterbore: { diameter: 8, depth: 2 },
+        countersink: { diameter: 8, angle: 90 },
+      }),
+    ).rejects.toThrow(/not both/);
+  });
+
+  it('repeats a hole round the origin and edits the pattern', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'point', center: [8, 0] }] });
+    await s.addFeature({ type: 'hole', sketch: 'Sketch 2', diameter: 4 });
+    await s.addFeature({ type: 'pattern', features: ['Hole 1'], kind: 'circular', count: 4 });
+    let tree = (await s.applyChanges()).tree;
+    expect(tree.features[4]).toMatchObject({
+      name: 'Pattern 1',
+      params: { features: ['Hole 1'], kind: 'circular', count: 4, angle: 360 },
+    });
+    expect(tree.body!.volume).toBeCloseTo(8000 - 4 * Math.PI * 4 * 10, 1);
+    await s.setParameter('Pattern 1', 'count', 2);
+    tree = (await s.applyChanges()).tree;
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 1);
+  });
+
+  it('mirrors a hole across the sketch axis', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'point', center: [-12, 4] }] });
+    await s.addFeature({ type: 'hole', sketch: 'Sketch 2', diameter: 4 });
+    await s.addFeature({ type: 'mirror', features: ['Hole 1'] });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[4]).toMatchObject({
+      name: 'Mirror 1',
+      params: { features: ['Hole 1'], across: 'vertical' },
+    });
+    expect(tree.body!.volume).toBeCloseTo(8000 - 2 * Math.PI * 4 * 10, 1);
+  });
+
+  it('sketches on top of the part with an offset', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({
+      type: 'sketch',
+      offset: 10,
+      shapes: [{ kind: 'circle', radius: 5 }],
+    });
+    await s.addFeature({ type: 'extrude', sketch: 'Sketch 2', depth: 5 });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({ params: { offset: 10 } });
+    expect(tree.body!.volume).toBeCloseTo(8000 + Math.PI * 25 * 5, 1);
+    await s.setParameter('Sketch 2', 'offset', 0);
+    expect((await s.applyChanges()).tree.body!.volume).toBeCloseTo(8000, 1);
+  });
+
   it('reports a failing feature in the preview without saving it', async () => {
     const s = await open();
     await box(s);
@@ -150,7 +333,7 @@ describe('AgentSession', () => {
     expect((await s.getTree()).body!.volume).toBeCloseTo(16000, 1);
   });
 
-  it('exports STEP and STL next to the file only', async () => {
+  it('exports STEP, STL and 3MF next to the file only', async () => {
     const s = await open();
     await expect(s.export('step')).rejects.toThrow('no solid');
     await box(s);
@@ -161,6 +344,10 @@ describe('AgentSession', () => {
     const stl = await s.export('stl', '../../elsewhere/part');
     expect(stl.file).toBe(join(dir, 'part.stl'));
     expect(stl.bytes).toBeGreaterThan(0);
+    const threemf = await s.export('3mf');
+    expect(threemf.file).toBe(join(dir, 'bracket.3mf'));
+    // A zip: starts with "PK".
+    expect([...(await readFile(threemf.file)).subarray(0, 2)]).toEqual([0x50, 0x4b]);
   });
 
   it('refuses files that are not .spcad', async () => {

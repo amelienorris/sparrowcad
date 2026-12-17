@@ -1,12 +1,35 @@
 import {
   GeometryServiceError,
+  HOLE_LEAD,
+  PLANE_FRAMES,
+  countersinkDepth,
+  type HoleCenter,
+  type HoleSpec,
+  type Axis2,
+  type Profile,
+  type Vec2,
   type GeometryClient,
   type MeasureResult,
   type MeshData,
   type ShapeId,
 } from '@sparrowcad/protocol';
 import { sketchRegions } from './sketch/profile.js';
-import { activeFeatures, type Feature, type Id, type SparrowDocument } from './model.js';
+import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
+import {
+  activeFeatures,
+  type CutFeature,
+  type ExtrudeFeature,
+  type Feature,
+  type RevolveAxis,
+  type RevolveFeature,
+  type SketchFeature,
+  type Id,
+  type MirrorFeature,
+  type PatternFeature,
+  type SparrowDocument,
+  usesEdges,
+  usesSketch,
+} from './model.js';
 
 export type FeatureStatus =
   | { state: 'ok' }
@@ -147,34 +170,10 @@ export class Rebuilder {
     switch (f.type) {
       case 'sketch':
         return body;
-      case 'extrude': {
-        const sketch = doc.part.features.find((s) => s.id === f.sketch);
-        const st = sketch && status.get(sketch.id);
-        if (!sketch || sketch.type !== 'sketch')
-          throw new FriendlyError('Its sketch is missing.', 'Pick a sketch to extrude.');
-        if (!st || st.state !== 'ok')
-          throw new FriendlyError(
-            `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
-            st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
-          );
-        const { regions } = sketchRegions(sketch.sketch, sketch.plane);
-        if (!regions.length)
-          throw new FriendlyError(
-            `${sketch.name} has no closed outline.`,
-            'Join the ends so the outline closes.',
-          );
+      case 'extrude':
+      case 'revolve': {
         let out = body;
-        for (const profile of regions) {
-          const key = `extrude:${JSON.stringify([f.id, profile, f.depth, f.direction])}`;
-          const solid = await this.cached(key, () =>
-            this.geometry.request({
-              op: 'extrude',
-              profile,
-              depth: f.depth,
-              direction: f.direction,
-              name: f.id,
-            }),
-          );
+        for (const { key, solid } of await this.tools(doc, f, status)) {
           if (!out) {
             out = { shape: solid, key };
             continue;
@@ -187,6 +186,19 @@ export class Rebuilder {
           out = { shape: fused, key: fusedKey };
         }
         return out;
+      }
+      case 'cut': {
+        if (!body)
+          throw new FriendlyError('There is no solid to cut yet.', 'Add an extrude above it.');
+        const tools = await this.tools(doc, f, status);
+        const key = `cut:${body.key}|${tools.map((t) => t.key).join('|')}`;
+        const shape = await this.cached(key, () =>
+          this.cut(
+            body.shape,
+            tools.map((t) => t.solid),
+          ),
+        );
+        return { shape, key };
       }
       case 'fillet': {
         if (!body)
@@ -203,7 +215,240 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'hole': {
+        if (!body)
+          throw new FriendlyError('There is no solid to drill yet.', 'Add an extrude above it.');
+        const sketch = sketchOf(doc, f, status);
+        const centers = holeCenters(sketch);
+        if (!centers.length)
+          throw new FriendlyError(
+            `${sketch.name} has no points.`,
+            'Add a point to the sketch for each hole.',
+          );
+        const m = await this.geometry.request({ op: 'measure', shape: body.shape });
+        const n = PLANE_FRAMES[sketch.plane].normal;
+        const along = [0, 1, 2].map((i) => {
+          const lo = m.bbox.min[i]! * n[i]!;
+          const hi = m.bbox.max[i]! * n[i]!;
+          return [Math.min(lo, hi), Math.max(lo, hi)];
+        });
+        const lo = along.reduce((a, [l]) => a + l!, 0);
+        const hi = along.reduce((a, [, h]) => a + h!, 0);
+        const depth = f.through ? hi - lo + HOLE_LEAD : f.depth;
+        const spec: HoleSpec = { diameter: f.diameter, depth };
+        if (f.kind === 'counterbore') spec.counterbore = f.counterbore;
+        if (f.kind === 'countersink') spec.countersink = f.countersink;
+        const head =
+          f.kind === 'counterbore'
+            ? f.counterbore.depth
+            : f.kind === 'countersink'
+              ? countersinkDepth(f.diameter, f.countersink.diameter, f.countersink.angle)
+              : 0;
+        if (head >= depth)
+          throw new FriendlyError(
+            `The ${f.kind} goes deeper than the body.`,
+            `Make the ${f.kind} smaller.`,
+          );
+        const req = {
+          op: 'hole' as const,
+          shape: body.shape,
+          plane: sketch.plane,
+          start: f.flip ? lo : hi,
+          flip: f.flip,
+          centers,
+          hole: spec,
+          name: f.id,
+        };
+        const key = `hole:${body.key}|${JSON.stringify({ ...req, shape: undefined })}`;
+        const shape = await this.cached(key, () =>
+          this.checkRemoval(body.shape, this.geometry.request(req), {
+            all: ['The holes remove the whole body.', 'Make them smaller.'],
+            none: ['The hole misses the body.', 'Move the points over the body, or flip it.'],
+          }),
+        );
+        return { shape, key };
+      }
+      case 'pattern': {
+        if (!body)
+          throw new FriendlyError('There is nothing to repeat yet.', 'Add an extrude above it.');
+        const moves = Array.from({ length: f.count - 1 }, (_, i) => patternMove(f, i + 1));
+        return this.copies(doc, f, moves, body, status, (i) => `Copy ${i + 2}: `);
+      }
+      case 'mirror': {
+        if (!body)
+          throw new FriendlyError('There is nothing to mirror yet.', 'Add an extrude above it.');
+        return this.copies(doc, f, [mirrorMove(f)], body, status, () => 'The mirrored copy: ');
+      }
+      case 'shell': {
+        if (!body)
+          throw new FriendlyError('There is no solid to hollow yet.', 'Add an extrude above it.');
+        if (!f.faces.length)
+          throw new FriendlyError('Pick the faces to leave open.', 'Use Pick faces.');
+        const key = `shell:${body.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'shell',
+            shape: body.shape,
+            thickness: f.thickness,
+            faces: f.faces,
+            name: f.id,
+          }),
+        );
+        return { shape, key };
+      }
+      case 'chamfer': {
+        if (!body)
+          throw new FriendlyError('There is no solid to bevel yet.', 'Add an extrude above it.');
+        const key = `chamfer:${body.key}|${JSON.stringify([f.id, f.distance, f.edges])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'chamfer',
+            shape: body.shape,
+            distance: f.distance,
+            edges: f.edges,
+            name: f.id,
+          }),
+        );
+        return { shape, key };
+      }
     }
+  }
+
+  /**
+   * Builds the features a pattern or mirror lists again, once per move: each
+   * copy is the seed on a moved copy of its sketch, under a name of its own.
+   */
+  private async copies(
+    doc: SparrowDocument,
+    f: PatternFeature | MirrorFeature,
+    moves: Move[],
+    body: Body,
+    status: Map<Id, FeatureStatus>,
+    label: (i: number) => string,
+  ): Promise<Body | null> {
+    let out: Body | null = body;
+    for (const [i, move] of moves.entries()) {
+      for (const id of f.features) {
+        const seed = doc.part.features.find((x) => x.id === id);
+        if (!seed || !usesSketch(seed) || seed.type === 'revolve')
+          throw new FriendlyError('A repeated feature is gone.', 'Pick the features again.');
+        const st = status.get(seed.id);
+        if (st?.state !== 'ok')
+          throw new FriendlyError(
+            `${seed.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'not built'}.`,
+            `Fix or unsuppress ${seed.name}.`,
+          );
+        const sketch = doc.part.features.find((x) => x.id === seed.sketch);
+        if (sketch?.type !== 'sketch')
+          throw new FriendlyError('Its sketch is missing.', `Fix ${seed.name}.`);
+        const n = i + 1;
+        const moved: SketchFeature = {
+          ...sketch,
+          id: `${sketch.id}.${f.id}.${n}`,
+          sketch: moveSketch(sketch.sketch, move),
+        };
+        const view = { ...doc, part: { ...doc.part, features: [...doc.part.features, moved] } };
+        const copy = { ...seed, id: `${seed.id}.${f.id}.${n}`, sketch: moved.id } as Feature;
+        status.set(moved.id, { state: 'ok' });
+        try {
+          out = await this.feature(view, copy, out, status);
+        } catch (e) {
+          if (e instanceof FriendlyError) throw new FriendlyError(label(i) + e.message, e.hint);
+          throw e;
+        } finally {
+          status.delete(moved.id);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Extrudes each closed region of a feature's sketch, named after the feature. */
+  private async tools(
+    doc: SparrowDocument,
+    f: ExtrudeFeature | RevolveFeature | CutFeature,
+    status: Map<Id, FeatureStatus>,
+  ): Promise<{ key: string; solid: ShapeId }[]> {
+    const sketch = sketchOf(doc, f, status);
+    const { regions: flat } = sketchRegions(sketch.sketch, sketch.plane);
+    const regions = sketch.offset ? flat.map((r) => ({ ...r, offset: sketch.offset })) : flat;
+    if (!regions.length)
+      throw new FriendlyError(
+        `${sketch.name} has no closed outline.`,
+        'Join the ends so the outline closes.',
+      );
+    const axis = f.type === 'revolve' ? revolveAxis(sketch, f.axis) : null;
+    if (axis) {
+      for (const profile of regions)
+        if (crossesAxis(profile, axis))
+          throw new FriendlyError(
+            'The outline crosses the axis.',
+            'Keep the outline on one side of the axis.',
+          );
+    }
+    const out: { key: string; solid: ShapeId }[] = [];
+    for (const profile of regions) {
+      if (f.type === 'revolve') {
+        const key = `revolve:${JSON.stringify([f.id, profile, axis, f.angle])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'revolve',
+            profile,
+            axis: axis!,
+            angle: f.angle,
+            name: f.id,
+          }),
+        );
+        out.push({ key, solid });
+        continue;
+      }
+      const key = `extrude:${JSON.stringify([f.id, profile, f.depth, f.direction])}`;
+      const solid = await this.cached(key, () =>
+        this.geometry.request({
+          op: 'extrude',
+          profile,
+          depth: f.depth,
+          direction: f.direction,
+          name: f.id,
+        }),
+      );
+      out.push({ key, solid });
+    }
+    return out;
+  }
+
+  /**
+   * Cuts the tools out of a body. A cut that removes nothing or everything
+   * fails, so the person hears about it instead of seeing no change.
+   */
+  private cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
+    return this.checkRemoval(shape, this.geometry.request({ op: 'cut', shape, tools }), {
+      all: ['The cut removes the whole body.', 'Make the sketch smaller.'],
+      none: ['The cut misses the body.', 'Flip the direction or move the sketch over the body.'],
+    });
+  }
+
+  /** Fails when an operation that removes material removed none, or all of it. */
+  private async checkRemoval(
+    shape: ShapeId,
+    run: Promise<{ shape: ShapeId }>,
+    say: { all: [string, string]; none: [string, string] },
+  ): Promise<{ shape: ShapeId }> {
+    const result = await run;
+    const [before, after] = await Promise.all([
+      this.geometry.request({ op: 'measure', shape }),
+      // Nothing left has no bounding box, so measuring it fails.
+      this.geometry.request({ op: 'measure', shape: result.shape }).catch(() => null),
+    ]);
+    let problem: FriendlyError | null = null;
+    if (!after || after.volume < 1e-9) problem = new FriendlyError(...say.all);
+    else if (Math.abs(before.volume - after.volume) <= 1e-9 * Math.max(1, before.volume))
+      problem = new FriendlyError(...say.none);
+    if (problem) {
+      await this.geometry.request({ op: 'release', shapes: [result.shape] });
+      throw problem;
+    }
+    return result;
   }
 
   private async cached(key: string, make: () => Promise<{ shape: ShapeId }>): Promise<ShapeId> {
@@ -239,7 +484,7 @@ export class Rebuilder {
     if (
       e instanceof GeometryServiceError &&
       e.code === 'NOT_FOUND' &&
-      f.type === 'fillet' &&
+      usesEdges(f) &&
       f.edges.kind === 'names' &&
       e.message.startsWith('missing edges: ')
     ) {
@@ -255,7 +500,41 @@ export class Rebuilder {
           : undefined,
       };
     }
+    if (
+      e instanceof GeometryServiceError &&
+      e.code === 'NOT_FOUND' &&
+      f.type === 'shell' &&
+      e.message.startsWith('missing faces: ')
+    ) {
+      const missing = new Set(e.message.slice('missing faces: '.length).split(', '));
+      const kept = f.faces.filter((n) => !missing.has(n));
+      const count = f.faces.length - kept.length;
+      return {
+        state: 'error',
+        message: `${count === 1 ? '1 picked face is' : `${count} picked faces are`} gone.`,
+        hint: 'Skip them, or pick the faces again.',
+        fix: { label: 'Skip missing', params: { faces: kept } },
+      };
+    }
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'shell' && body) {
+        const m = await this.geometry
+          .request({ op: 'measure', shape: body.shape })
+          .catch(() => null);
+        const safe = m ? suggestShell(m) : undefined;
+        if (safe === undefined || safe >= f.thickness)
+          return {
+            state: 'error',
+            message: 'This body could not be hollowed.',
+            hint: 'Try thinner walls, or open different faces.',
+          };
+        return {
+          state: 'error',
+          message: 'The walls are too thick for this body.',
+          hint: `Try ${safe} mm or less.`,
+          fix: { label: `Use ${safe} mm`, params: { thickness: safe } },
+        };
+      }
       if (f.type === 'fillet' && body) {
         const m = await this.geometry
           .request({ op: 'measure', shape: body.shape })
@@ -274,11 +553,59 @@ export class Rebuilder {
           fix: { label: `Use ${safe} mm`, params: { radius: safe } },
         };
       }
+      if (f.type === 'chamfer' && body) {
+        const m = await this.geometry
+          .request({ op: 'measure', shape: body.shape })
+          .catch(() => null);
+        const safe = m ? suggestFillet(m) : undefined;
+        if (safe === undefined || safe >= f.distance)
+          return {
+            state: 'error',
+            message: 'These edges could not be beveled.',
+            hint: 'Try a smaller distance.',
+          };
+        return {
+          state: 'error',
+          message: 'The distance is too large for these edges.',
+          hint: `Try ${safe} mm or less.`,
+          fix: { label: `Use ${safe} mm`, params: { distance: safe } },
+        };
+      }
       if (f.type === 'extrude')
         return {
           state: 'error',
           message: 'This shape could not be extruded.',
           hint: 'Check that the sketch is a closed outline.',
+        };
+      if (f.type === 'revolve')
+        return {
+          state: 'error',
+          message: 'This shape could not be revolved.',
+          hint: 'Keep the outline off the axis, or try a smaller angle.',
+        };
+      if (f.type === 'mirror')
+        return {
+          state: 'error',
+          message: 'The mirrored copy could not be built.',
+          hint: 'Check that the copy does not just touch the original.',
+        };
+      if (f.type === 'pattern')
+        return {
+          state: 'error',
+          message: 'These copies could not be built.',
+          hint: 'Try fewer copies, or space them so they do not just touch.',
+        };
+      if (f.type === 'hole')
+        return {
+          state: 'error',
+          message: 'These holes could not be drilled.',
+          hint: 'Try a smaller size, or move the points off the edges.',
+        };
+      if (f.type === 'cut')
+        return {
+          state: 'error',
+          message: 'This shape could not be cut.',
+          hint: 'Try a different depth, or move the sketch so it does not just touch an edge.',
         };
     }
     return {
@@ -298,9 +625,129 @@ class FriendlyError extends Error {
   }
 }
 
+/** A rigid move in a sketch: p -> m p + shift, with m a 2 x 2 matrix [a, b, c, d] by rows. */
+export interface Move {
+  m: [number, number, number, number];
+  shift: [number, number];
+}
+
+/** Where copy i of a pattern goes: a turn round the sketch origin, or a shift. */
+export function patternMove(f: PatternFeature, i: number): Move {
+  if (f.kind === 'circular') {
+    const step = f.angle >= 360 ? 360 / f.count : f.angle / (f.count - 1);
+    const t = (step * i * Math.PI) / 180;
+    return { m: [Math.cos(t), -Math.sin(t), Math.sin(t), Math.cos(t)], shift: [0, 0] };
+  }
+  const d = (f.direction * Math.PI) / 180;
+  return { m: [1, 0, 0, 1], shift: [Math.cos(d) * f.spacing * i, Math.sin(d) * f.spacing * i] };
+}
+
+/** A reflection across the sketch's vertical axis (x -> -x) or horizontal axis (y -> -y). */
+export function mirrorMove(f: MirrorFeature): Move {
+  return { m: f.across === 'vertical' ? [-1, 0, 0, 1] : [1, 0, 0, -1], shift: [0, 0] };
+}
+
+/**
+ * A sketch with every point moved. Ids stay, so curve tags and generated names
+ * line up. The fixed origin cannot move, so curves on it get a moved copy. A
+ * reflection turns arcs the other way round, so their ends swap.
+ */
+function moveSketch(s: Sketch, { m: [a, b, c, d], shift }: Move): Sketch {
+  const flip = a * d - b * c < 0;
+  const moved = `${ORIGIN}+`;
+  let used = false;
+  const swap = (id: string) => (id === ORIGIN ? ((used = true), moved) : id);
+  const geometry: Sketch['geometry'] = s.geometry.map((g) => {
+    switch (g.kind) {
+      case 'point':
+        return { ...g, x: a * g.x + b * g.y + shift[0], y: c * g.x + d * g.y + shift[1] };
+      case 'line':
+        return { ...g, a: swap(g.a), b: swap(g.b) };
+      case 'circle':
+        return { ...g, center: swap(g.center) };
+      case 'arc': {
+        const [start, end] = flip ? [g.end, g.start] : [g.start, g.end];
+        return { ...g, center: swap(g.center), start: swap(start), end: swap(end) };
+      }
+    }
+  });
+  if (used) geometry.push({ id: moved, kind: 'point', x: shift[0], y: shift[1] });
+  return { ...s, geometry };
+}
+
+/** The sketch a feature builds from, once it has built. */
+function sketchOf(
+  doc: SparrowDocument,
+  f: { type: string; sketch: Id },
+  status: Map<Id, FeatureStatus>,
+): SketchFeature {
+  const sketch = doc.part.features.find((s) => s.id === f.sketch);
+  const st = sketch && status.get(sketch.id);
+  if (!sketch || sketch.type !== 'sketch')
+    throw new FriendlyError('Its sketch is missing.', `Pick a sketch to ${f.type}.`);
+  if (!st || st.state !== 'ok')
+    throw new FriendlyError(
+      `${sketch.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'after this feature'}.`,
+      st?.state === 'suppressed' ? `Unsuppress ${sketch.name}.` : undefined,
+    );
+  return sketch;
+}
+
+/** Points in a sketch that no curve uses: where holes go. */
+export function holeCenters(sketch: SketchFeature): HoleCenter[] {
+  const used = new Set<string>();
+  for (const g of sketch.sketch.geometry)
+    if (g.kind !== 'point') curvePoints(g).forEach((p) => used.add(p));
+  return sketch.sketch.geometry
+    .filter((g): g is SketchPoint => g.kind === 'point' && !used.has(g.id))
+    .map((p) => ({ at: [p.x, p.y], tag: p.id }));
+}
+
+/** A safe wall thickness: a fifth of the thinnest dimension of the body. */
+export function suggestShell(m: MeasureResult): number {
+  const dims = [0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!);
+  return Math.max(0.1, Math.floor(Math.min(...dims) * 0.2 * 10) / 10);
+}
+
 /** A safe fillet size: a bit under half the thinnest dimension of the body. */
 export function suggestFillet(m: MeasureResult): number {
   const dims = [0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!);
   const thinnest = Math.min(...dims);
   return Math.max(0.1, Math.floor(thinnest * 0.45 * 10) / 10);
+}
+
+/** The axis a revolve turns round, in sketch coordinates. */
+function revolveAxis(sketch: SketchFeature, axis: RevolveAxis): Axis2 {
+  if (axis.kind === 'horizontal') return { origin: [0, 0], direction: [1, 0] };
+  if (axis.kind === 'vertical') return { origin: [0, 0], direction: [0, 1] };
+  const line = sketch.sketch.geometry.find((g) => g.id === axis.line);
+  const a = line?.kind === 'line' ? pointOf(sketch.sketch, line.a) : undefined;
+  const b = line?.kind === 'line' ? pointOf(sketch.sketch, line.b) : undefined;
+  if (!a || !b) throw new FriendlyError('The axis line is gone.', 'Pick another axis.');
+  if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-9)
+    throw new FriendlyError('The axis line has no length.', 'Pick another axis.');
+  return { origin: [a.x, a.y], direction: [b.x - a.x, b.y - a.y] };
+}
+
+/** True when a profile has points on both sides of the axis. */
+function crossesAxis(profile: Profile, axis: Axis2): boolean {
+  const [ox, oy] = axis.origin;
+  const len = Math.hypot(axis.direction[0], axis.direction[1]);
+  const [dx, dy] = [axis.direction[0] / len, axis.direction[1] / len];
+  const side = (p: Vec2) => dx * (p[1] - oy) - dy * (p[0] - ox);
+  const pts: number[] = [];
+  const loops = profile.kind === 'polygon' ? [] : [profile.outer, ...profile.holes];
+  if (profile.kind === 'polygon') pts.push(...profile.points.map(side));
+  for (const loop of loops) {
+    if (loop.kind === 'circle') {
+      const d = side(loop.center);
+      pts.push(d - loop.radius, d + loop.radius);
+    } else
+      for (const s of loop.segments) {
+        pts.push(side(s.from), side(s.to));
+        if (s.kind === 'arc') pts.push(side(s.mid));
+      }
+  }
+  const tol = 1e-6;
+  return pts.some((d) => d > tol) && pts.some((d) => d < -tol);
 }
