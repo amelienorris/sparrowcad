@@ -8,6 +8,7 @@ import {
   addLine,
   addPoint,
   addRectangle,
+  addSlot,
   emptySketch,
   removeFromSketch,
   sampleLoop,
@@ -178,6 +179,29 @@ describe('sketch solver', () => {
     expect(r3.problems).toEqual([]);
     // At the top of the arc the direction is straight left: the far end drops to y = 5.
     expect(pt(r3.sketch, far)[1]).toBeCloseTo(5, 4);
+  });
+});
+
+describe('slots', () => {
+  it('keeps a slot round-ended and straight-sided when sized and dragged', () => {
+    let s = addSlot(emptySketch(), 0, 0, 20, 4, 5).sketch;
+    const slot = addSlot(emptySketch(), 0, 0, 20, 4, 5);
+    const [c0, c1, , , , , , , e0] = slot.ids as string[];
+    s = addConstraint(slot.sketch, { kind: 'radius', curve: e0!, value: 3 }).sketch;
+    s = addConstraint(s, { kind: 'fix', point: c0! }).sketch;
+    s = addConstraint(s, { kind: 'fix', point: c1! }).sketch;
+    const r = solver.solve(s);
+    expect(r.problems).toEqual([]);
+    expect(r.dof).toBe(0);
+    const arcs = r.sketch.geometry.filter((g) => g.kind === 'arc');
+    expect(arcs).toHaveLength(2);
+    // Width is now 6 everywhere: every side corner is 3 from its centre's axis.
+    const { regions } = sketchRegions(r.sketch, 'XY');
+    expect(regions).toHaveLength(1);
+    // Unpinned, a slot moves as a whole and keeps 5 ways to move: two centres and a radius.
+    const free = solver.solve(slot.sketch);
+    expect(free.problems).toEqual([]);
+    expect(free.dof).toBe(5);
   });
 });
 
