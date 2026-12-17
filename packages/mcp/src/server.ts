@@ -72,7 +72,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles, slots, points and paths (lines through points) on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. A sweep moves one sketch's closed outline (sketch) along another sketch's path (path), such as a circle on the front plane along a path on the top plane that starts at the origin. Fillets and chamfers take \"all\" edges or edge names from get_tree. A draft tilts the listed faces (names from get_tree) by angle degrees so the part pulls out of a mould along the plane's normal (default top, so upward); positive narrows the part that way, and each face keeps its size where it crosses the plane at offset. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
+        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles, slots, points and paths (lines through points) on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. A sweep moves one sketch's closed outline (sketch) along another sketch's path (path), such as a circle on the front plane along a path on the top plane that starts at the origin. Fillets and chamfers take \"all\" edges or edge names from get_tree. A draft tilts the listed faces (names from get_tree) by angle degrees so the part pulls out of a mould along the plane's normal (default top, so upward); positive narrows the part that way, and each face keeps its size where it crosses the plane at offset. A thread cuts an ISO metric thread of pitch mm (default 1.25) into each listed round face: outside on a shaft, inside in a bore. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
       inputSchema: {
         type: z.enum([
           'sketch',
@@ -85,6 +85,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
           'chamfer',
           'shell',
           'draft',
+          'thread',
           'hole',
           'pattern',
           'mirror',
@@ -150,7 +151,8 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
         faces: z
           .array(z.string())
           .optional()
-          .describe('shell: faces to leave open; draft: faces to tilt'),
+          .describe('shell: faces to leave open; draft: faces to tilt; thread: round faces'),
+        pitch: z.number().optional().describe('thread only, mm per turn, default 1.25'),
         edges: z
           .union([z.literal('all'), z.array(z.string())])
           .optional()
@@ -237,6 +239,13 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             flip: args.flip,
             counterbore: args.counterbore,
             countersink: args.countersink,
+          };
+        else if (args.type === 'thread')
+          spec = {
+            type: 'thread',
+            name: args.name,
+            pitch: args.pitch,
+            faces: need(args.faces, 'round faces to thread'),
           };
         else if (args.type === 'draft')
           spec = {

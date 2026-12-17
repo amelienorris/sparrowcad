@@ -227,6 +227,22 @@ describe('AgentSession', () => {
     );
   });
 
+  it('threads a round shaft', async () => {
+    const s = await open();
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'circle', radius: 4 }] });
+    await s.addFeature({ type: 'extrude', sketch: 'Sketch 1', depth: 12 });
+    const tree = (await s.applyChanges()).tree;
+    const side = tree.body!.faces.find((f) => f.includes('/side:'))!;
+    await s.addFeature({ type: 'thread', faces: [side] });
+    const after = (await s.applyChanges()).tree;
+    expect(after.features[2]).toMatchObject({
+      name: 'Thread 1',
+      params: { pitch: 1.25, faces: [side] },
+      status: { state: 'ok' },
+    });
+    expect(after.body!.volume).toBeLessThan(tree.body!.volume - 20);
+  });
+
   it('drafts the side faces so the box narrows upward', async () => {
     const s = await open();
     await box(s);

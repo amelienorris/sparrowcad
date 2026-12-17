@@ -18,6 +18,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `fillet`     | `shape`, `radius`, `edges` selector            | `shape`                                       |
 | `shell`      | `shape`, `thickness`, `faces` to open          | `shape`                                       |
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset` | `shape`                                       |
+| `thread`     | `shape`, `face` (round), `pitch`               | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
 | `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
@@ -57,6 +58,14 @@ mould along the normal of `plane`. Each face keeps its section where it
 crosses the plane moved `offset` mm along its normal (the neutral plane). A
 positive angle takes material off on the normal's side, so the part narrows
 that way; a negative one widens it. Drafted faces keep their names.
+
+## Threads
+
+`thread` cuts a right-handed ISO metric thread of `pitch` mm into a round
+face along its whole length: outside on a shaft (the face is the major
+diameter), inside in a bore (the face is the minor diameter). Whatever crest
+is left keeps the face's name; new faces are `<name>/root`,
+`<name>/flank:lower` and `<name>/flank:upper`.
 
 ## Holes
 

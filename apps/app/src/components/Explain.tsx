@@ -155,6 +155,18 @@ const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
       </>
     ),
   },
+  thread: {
+    needs: 'Needs a solid with a round face.',
+    text: 'Cut a metric screw thread into a shaft or hole.',
+    art: (
+      <>
+        <path d="M34 12h28v40H34z" {...SOLID} opacity={0.35} />
+        <g className="ex-pop">
+          <path d="M34 18l28-5M34 26l28-5M34 34l28-5M34 42l28-5M34 50l28-5" {...NEW} />
+        </g>
+      </>
+    ),
+  },
   draft: {
     needs: 'Needs a solid first.',
     text: 'Tilt side faces so the part slides out of a mould.',

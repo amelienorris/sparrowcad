@@ -17,6 +17,7 @@ import {
   revolve,
   sweep,
   draft,
+  thread,
   loft,
   shell,
   hole,
@@ -360,6 +361,31 @@ describe('rebuild', () => {
     );
     bus.undo();
     expect(bus.doc.part.features[2]).toMatchObject({ faces: [] });
+  });
+
+  it('threads a round face and refuses a flat one', async () => {
+    const bus = new CommandBus(createDocument());
+    const s = circleSketch(bus, 0, 0, 5);
+    bus.execute({ type: 'feature.add', feature: s });
+    const ex = extrude(bus.doc, s, 10);
+    bus.execute({ type: 'feature.add', feature: ex });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    const before = r.body!.measure.volume;
+    const side = r.body!.mesh.faceNames.find((n) => n.includes('/side:'))!;
+    const top = r.body!.mesh.faceNames.find((n) => n.includes('/end:'))!;
+    const t = thread(bus.doc, 1);
+    bus.execute({ type: 'feature.add', feature: { ...t, faces: [side] } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(t.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeLessThan(before - 50);
+    expect(r.body!.mesh.faceNames.some((n) => n.startsWith(`${t.id}/root`))).toBe(true);
+    bus.execute({ type: 'feature.update', id: t.id, params: { faces: [top] } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(t.id)).toMatchObject({ state: 'error', message: /Only round faces/ });
+    expect(() => bus.execute({ type: 'feature.update', id: t.id, params: { pitch: 0 } })).toThrow(
+      /Pitch/,
+    );
   });
 
   it('exports a closed 3MF mesh in millimetres from the service STL', async () => {

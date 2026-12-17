@@ -31,3 +31,38 @@ export function holeOutline(h: HoleSpec): { from: Vec2; to: Vec2; tag: string }[
   pts.push([[r, h.depth], 'bottom'], [[0, h.depth], 'axis']);
   return pts.map(([from, tag], i) => ({ from, to: pts[(i + 1) % pts.length]![0], tag }));
 }
+
+/**
+ * The groove an ISO metric thread cuts, from the basic profile: 5/8 of the
+ * fundamental triangle deep, with flats of pitch/8 at the major radius and
+ * pitch/4 at the minor. `radius` is the major radius of a shaft, or the minor
+ * radius of a bore when `inside`.
+ */
+export function threadProfile(
+  radius: number,
+  pitch: number,
+  inside: boolean,
+): {
+  pitch: number;
+  coverRadius: number;
+  rootRadius: number;
+  coverHalfWidth: number;
+  rootHalfWidth: number;
+} {
+  const depth = ((5 / 8) * Math.sqrt(3) * pitch) / 2;
+  return inside
+    ? {
+        pitch,
+        coverRadius: radius,
+        rootRadius: radius + depth,
+        coverHalfWidth: (3 * pitch) / 8,
+        rootHalfWidth: pitch / 16,
+      }
+    : {
+        pitch,
+        coverRadius: radius,
+        rootRadius: radius - depth,
+        coverHalfWidth: (7 * pitch) / 16,
+        rootHalfWidth: pitch / 8,
+      };
+}

@@ -654,6 +654,79 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         ).rejects.toMatchObject({ code: 'NOT_FOUND' });
       });
 
+      it('threads a shaft and a bore, where the service can', async () => {
+        if (!(await client.hello()).ops.includes('thread')) {
+          await expect(
+            client.request({ op: 'thread', shape: 'x', face: 'f', pitch: 1 }),
+          ).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+          return;
+        }
+        const rod = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: { kind: 'circle', center: [0, 0], radius: 5, tag: 'c' },
+            holes: [],
+          },
+          depth: 20,
+          direction: 'one',
+          name: 's1',
+        });
+        const t = await client.request({
+          op: 'thread',
+          shape: rod.shape,
+          face: 's1/side:c',
+          pitch: 1,
+          name: 't1',
+        });
+        const v = await client.request({ op: 'measure', shape: t.shape });
+        // Pappus, turn by turn: the groove's area round its centroid, 20 turns.
+        const d = (5 / 16) * Math.sqrt(3);
+        const area = (9 / 16) * d;
+        const rc = 5 - (d * (0.25 * 2 + 0.875)) / (3 * 1.125);
+        const groove = area * 2 * Math.PI * rc * 20;
+        expect(Math.abs(v.volume - (Math.PI * 25 * 20 - groove))).toBeLessThan(groove * 0.01);
+        expect(v.bbox.max[2]).toBeCloseTo(20, 4);
+        const m = await mesh(t.shape);
+        const kinds = new Set(m.faceNames.map((n) => n.replace(/#\d+$/, '')));
+        expect(kinds).toEqual(
+          new Set([
+            's1/end:c',
+            's1/side:c',
+            's1/start:c',
+            't1/root',
+            't1/flank:lower',
+            't1/flank:upper',
+          ]),
+        );
+
+        const { shape } = await box(20, 20);
+        const holed = await client.request({
+          op: 'hole',
+          shape,
+          plane: 'XY',
+          start: 10,
+          centers: [{ at: [10, 10], tag: 'p1' }],
+          hole: { diameter: 8, depth: 10 },
+          name: 'k1',
+        });
+        const before = await client.request({ op: 'measure', shape: holed.shape });
+        const tapped = await client.request({
+          op: 'thread',
+          shape: holed.shape,
+          face: 'k1/side:bore.p1',
+          pitch: 1.25,
+        });
+        const after = await client.request({ op: 'measure', shape: tapped.shape });
+        expect(after.volume).toBeLessThan(before.volume);
+        expect(before.volume - after.volume).toBeGreaterThan(10);
+        await expect(
+          client.request({ op: 'thread', shape: holed.shape, face: 'e1/end:b', pitch: 1 }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'e1/end:b is not round' });
+        // Two threads, a few seconds each on a slow runner.
+      }, 60_000);
+
       it('drills plain, counterbored and countersunk holes from the top', async () => {
         const { shape } = await box(40, 20);
         const drill = (

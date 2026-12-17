@@ -109,6 +109,7 @@ export function Properties({
                     chamfer: 'Chamfer',
                     shell: 'Shell',
                     draft: 'Draft',
+                    thread: 'Thread',
                     hole: 'Hole',
                     pattern: 'Pattern',
                     mirror: 'Mirror',
@@ -368,6 +369,28 @@ export function Properties({
                   />
                   <FacePick
                     label="Open faces"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
+              {feature.type === 'thread' && (
+                <>
+                  <NumberField
+                    label="Pitch"
+                    bind="pitch"
+                    unit="mm"
+                    value={feature.pitch}
+                    min={0.2}
+                    max={6}
+                    step={0.05}
+                    onPreview={(pitch) => onPreview(pitch === null ? null : { pitch })}
+                    onCommit={(pitch) => onChange({ pitch })}
+                  />
+                  <FacePick
+                    label="Round faces"
                     count={feature.faces.length}
                     picking={picking}
                     onPick={onPickEdges}

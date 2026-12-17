@@ -162,6 +162,14 @@ export type GeometryRequest =
       hole: HoleSpec;
       name?: string;
     }
+  /**
+   * Cuts a right-handed ISO metric thread of `pitch` mm into a cylindrical
+   * face, along its whole length: an outside thread on a shaft, an inside one
+   * in a bore. The face's radius is the major radius on a shaft and the minor
+   * radius in a bore. New faces are named `<name>/root` and
+   * `<name>/flank:lower` or `<name>/flank:upper`.
+   */
+  | { op: 'thread'; shape: ShapeId; face: string; pitch: number; name?: string }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -229,6 +237,7 @@ export interface RequestResultMap {
   chamfer: ShapeResult;
   shell: ShapeResult;
   draft: ShapeResult;
+  thread: ShapeResult;
   hole: ShapeResult;
   tessellate: MeshData;
   measure: MeasureResult;

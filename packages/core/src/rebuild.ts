@@ -351,6 +351,28 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'thread': {
+        if (!body)
+          throw new FriendlyError('There is no solid to thread yet.', 'Add an extrude above it.');
+        if (!f.faces.length)
+          throw new FriendlyError('Pick the round faces to thread.', 'Use Pick faces.');
+        let out: Body = body;
+        for (const face of f.faces) {
+          const prev: Body = out;
+          const key = `thread:${prev.key}|${JSON.stringify([f.id, f.pitch, face])}`;
+          const shape = await this.cached(key, () =>
+            this.geometry.request({
+              op: 'thread',
+              shape: prev.shape,
+              face,
+              pitch: f.pitch,
+              name: f.id,
+            }),
+          );
+          out = { shape, key };
+        }
+        return out;
+      }
       case 'draft': {
         if (!body)
           throw new FriendlyError('There is no solid to draft yet.', 'Add an extrude above it.');
@@ -589,7 +611,21 @@ export class Rebuilder {
         fix: { label: 'Skip missing', params: { faces: kept } },
       };
     }
+    if (e instanceof GeometryServiceError && e.code === 'BAD_REQUEST' && f.type === 'thread')
+      return {
+        state: 'error',
+        message: e.message.endsWith('is not round')
+          ? 'Only round faces can be threaded.'
+          : 'The pitch is too coarse for this face.',
+        hint: e.message.endsWith('is not round') ? 'Pick the faces again.' : 'Try a finer pitch.',
+      };
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'thread')
+        return {
+          state: 'error',
+          message: 'This face could not be threaded.',
+          hint: 'Try a finer pitch, or a longer face.',
+        };
       if (f.type === 'draft')
         return {
           state: 'error',
