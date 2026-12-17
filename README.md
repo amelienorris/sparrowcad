@@ -9,7 +9,7 @@ typed, undoable command that people, scripts and AI agents share.
 
 > Early days. This is the MVP foundation: sketch a rectangle on any plane or on top of the part, extrude or revolve it,
 > cut pockets, drill plain, counterbored or countersunk holes, repeat or mirror them, round or bevel its edges, hollow it out, edit anything in the tree, undo, save `.spcad`, and export
-> STEP or STL.
+> STEP, STL or 3MF.
 
 ## Try it
 
