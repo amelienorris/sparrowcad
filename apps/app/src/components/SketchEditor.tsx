@@ -329,7 +329,7 @@ export function SketchEditor({
       return;
     }
     if (tool === 'offset') {
-      if (offsetFrom && cursor) return placeOffset(offsetAt(cursor.x, cursor.y, e.altKey));
+      if (offsetFrom) return placeOffset(offsetAt(...toSketch(v, sx, sy), e.altKey));
       const id = nearestCurve(v, committed, sx, sy);
       if (id && chainOf(committed, id)) setOffsetFrom(id);
       return;
@@ -1204,11 +1204,13 @@ function SizeLabel({
   y,
   text,
   anchor = 'middle',
+  color = 'var(--sel)',
 }: {
   x: number;
   y: number;
   text: string;
   anchor?: 'middle' | 'start';
+  color?: string;
 }) {
   return (
     <text
@@ -1217,7 +1219,7 @@ function SizeLabel({
       textAnchor={anchor}
       fontSize={12}
       fontWeight={600}
-      fill="var(--sel)"
+      fill={color}
       stroke="var(--surface)"
       strokeWidth={4}
       paintOrder="stroke"
@@ -1269,7 +1271,7 @@ function OffsetPreview({
       {shapes(
         s,
         chain.items.map((i) => i.curve.id),
-        { stroke: 'var(--sel)', strokeWidth: 4, opacity: 0.35, fill: 'none' },
+        { stroke: 'var(--brand-strong)', strokeWidth: 3, fill: 'none' },
       )}
       {o &&
         shapes(o.sketch, o.ids, {
@@ -1278,7 +1280,15 @@ function OffsetPreview({
           strokeDasharray: '5 4',
           fill: 'none',
         })}
-      {d !== 0 && <SizeLabel x={lx + 14} y={ly - 12} text={fmt(Math.abs(d))} anchor="start" />}
+      {d !== 0 && (
+        <SizeLabel
+          x={lx + 14}
+          y={ly - 12}
+          text={o ? fmt(Math.abs(d)) : 'Too far'}
+          anchor="start"
+          color={o ? undefined : 'var(--red)'}
+        />
+      )}
     </g>
   );
 }

@@ -213,6 +213,18 @@ export function offsetSketch(s: Sketch, id: SketchId, d: number): Offset | null 
     }
   }
 
+  // A line that shrinks to nothing or turns around means the copy has turned
+  // inside out; refuse rather than draw it.
+  for (const item of chain.items) {
+    if (item.curve.kind !== 'line') continue;
+    const p = pointOf(s, item.curve.a)!;
+    const q = pointOf(s, item.curve.b)!;
+    const a = spot.get(item.curve.a)!;
+    const b = spot.get(item.curve.b)!;
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if ((b.x - a.x) * (q.x - p.x) + (b.y - a.y) * (q.y - p.y) < len * 1e-6) return null;
+  }
+
   let out = s;
   const ids: SketchId[] = [];
   const twin = new Map<SketchId, SketchId>();
