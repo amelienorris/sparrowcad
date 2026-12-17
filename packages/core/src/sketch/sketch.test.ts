@@ -429,6 +429,14 @@ describe('offset', () => {
     expect(offsetSketch(s, l[0]!, 0)).toBeNull();
   });
 
+  it('refuses an inward offset that would turn the shape inside out', () => {
+    const { s, l } = rect();
+    expect(offsetSketch(s, l[0]!, 10.9)).not.toBeNull();
+    // 22 tall: at half the height the copy collapses, past it the copy flips.
+    expect(offsetSketch(s, l[0]!, 11)).toBeNull();
+    expect(offsetSketch(s, l[0]!, 15)).toBeNull();
+  });
+
   it('keeps a slot a slot, with one way to change its width', () => {
     const slot = addSlot(emptySketch(), 0, 0, 20, 0, 5);
     const [c0, c1, , , , , l1] = slot.ids as string[];
