@@ -19,6 +19,7 @@ import {
   nextName,
   readSpcad,
   writeSpcad,
+  stlTo3mf,
   type Command,
   type Feature,
   type FeatureStatus,
@@ -298,7 +299,10 @@ export class AgentSession {
    * Exports the applied document (not pending changes) next to the .spcad file.
    * Only a file name is taken, so exports cannot land anywhere else.
    */
-  async export(format: ExportFormat, fileName?: string): Promise<{ file: string; bytes: number }> {
+  async export(
+    format: ExportFormat | '3mf',
+    fileName?: string,
+  ): Promise<{ file: string; bytes: number }> {
     await this.reloadIfChanged();
     const result = await this.rebuilder.rebuild(this.doc);
     if (!result.body)
@@ -311,9 +315,10 @@ export class AgentSession {
     let name = basename(fileName?.trim() || basename(this.path, extname(this.path)));
     if (extname(name).toLowerCase() !== ext) name += ext;
     const file = join(dirname(this.path), name);
-    const out = await this.rebuilder.export(result.body.shape, format);
-    await writeFile(file, out.data);
-    return { file, bytes: out.data.byteLength };
+    const out = await this.rebuilder.export(result.body.shape, format === '3mf' ? 'stl' : format);
+    const data = format === '3mf' ? stlTo3mf(out.data, this.doc.name) : out.data;
+    await writeFile(file, data);
+    return { file, bytes: data.byteLength };
   }
 
   private summaries() {

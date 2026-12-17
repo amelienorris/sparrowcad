@@ -318,7 +318,7 @@ describe('AgentSession', () => {
     expect((await s.getTree()).body!.volume).toBeCloseTo(16000, 1);
   });
 
-  it('exports STEP and STL next to the file only', async () => {
+  it('exports STEP, STL and 3MF next to the file only', async () => {
     const s = await open();
     await expect(s.export('step')).rejects.toThrow('no solid');
     await box(s);
@@ -329,6 +329,10 @@ describe('AgentSession', () => {
     const stl = await s.export('stl', '../../elsewhere/part');
     expect(stl.file).toBe(join(dir, 'part.stl'));
     expect(stl.bytes).toBeGreaterThan(0);
+    const threemf = await s.export('3mf');
+    expect(threemf.file).toBe(join(dir, 'bracket.3mf'));
+    // A zip: starts with "PK".
+    expect([...(await readFile(threemf.file)).subarray(0, 2)]).toEqual([0x50, 0x4b]);
   });
 
   it('refuses files that are not .spcad', async () => {
