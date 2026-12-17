@@ -1,31 +1,32 @@
+import { Icon, type IconName } from './Icon';
 import { useEffect, useState } from 'react';
 import type { Experience, MousePreset, Prefs, Theme } from '../prefs';
 import { Logo, ThemeToggle } from './ThemeToggle';
 
-const LEVELS: { id: Experience; title: string; desc: string; icon: string }[] = [
+const LEVELS: { id: Experience; title: string; desc: string; icon: IconName }[] = [
   {
     id: 'new',
     title: 'Brand new',
     desc: 'Never used CAD',
-    icon: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+    icon: 'start',
   },
   {
     id: 'tried',
     title: 'Tried it a bit',
     desc: 'A class or a few tutorials',
-    icon: 'M4 20h4L19 9l-4-4L4 16z',
+    icon: 'sketch',
   },
   {
     id: 'comfy',
     title: 'Comfortable',
     desc: 'Built parts on my own',
-    icon: 'M4 14l8 4 8-4M12 18V6M8 10l4-4 4 4',
+    icon: 'extrude',
   },
   {
     id: 'expert',
     title: 'Expert',
     desc: 'Use CAD for work',
-    icon: 'M4 7h16M4 12h10M4 17h6M17 14l3 3-3 3',
+    icon: 'expert',
   },
 ];
 
@@ -135,17 +136,9 @@ export function Welcome({
                   delay={i}
                   uiId={`welcome.level.${l.id}`}
                 >
-                  <svg
-                    width="28"
-                    height="28"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="var(--accenttext)"
-                    strokeWidth="1.75"
-                    aria-hidden="true"
-                  >
-                    <path d={l.icon} />
-                  </svg>
+                  <span style={{ color: 'var(--accenttext)', display: 'flex' }}>
+                    <Icon name={l.icon} size={28} />
+                  </span>
                   <span style={{ fontWeight: 600, fontSize: 16 }}>{l.title}</span>
                   <span style={{ fontSize: 13, color: 'var(--muted)' }}>{l.desc}</span>
                 </Card>

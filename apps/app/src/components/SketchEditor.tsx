@@ -25,7 +25,7 @@ import {
   type SketchSolver,
   type SolveResult,
 } from '@sparrowcad/core';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import {
   arcAngles,
   arcPath,
@@ -54,35 +54,16 @@ interface Props {
 /** A click target: an existing point, or a new position in mm. */
 type Pick = { point: SketchId; x: number; y: number } | { point: null; x: number; y: number };
 
-const TOOLS: { id: SketchTool; label: string; key: string; path: string }[] = [
-  { id: 'select', label: 'Select', key: 'S', path: 'M5 3l14 8-6 2-3 6z' },
-  {
-    id: 'point',
-    label: 'Point',
-    key: 'P',
-    path: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3',
-  },
-  { id: 'line', label: 'Line', key: 'L', path: 'M5 19L19 5M5 19h.01M19 5h.01' },
-  { id: 'rect', label: 'Rectangle', key: 'R', path: 'M4 6h16v12H4z' },
-  {
-    id: 'circle',
-    label: 'Circle',
-    key: 'C',
-    path: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 12h.01',
-  },
-  { id: 'arc', label: 'Arc', key: 'A', path: 'M5 18a9 9 0 0 1 14-10M12 18h.01' },
-  {
-    id: 'slot',
-    label: 'Slot',
-    key: 'O',
-    path: 'M8 8h8a4 4 0 0 1 0 8H8a4 4 0 0 1 0-8zM8 12h.01M16 12h.01',
-  },
-  {
-    id: 'trim',
-    label: 'Trim',
-    key: 'X',
-    path: 'M6 7a2 2 0 1 0 0 .01M6 17a2 2 0 1 0 0 .01M7.5 8.5L19 18M7.5 15.5L19 6',
-  },
+/** The drawing tools; each icon shares the tool's id in Icon.tsx. */
+const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
+  { id: 'select', label: 'Select', key: 'S' },
+  { id: 'point', label: 'Point', key: 'P' },
+  { id: 'line', label: 'Line', key: 'L' },
+  { id: 'rect', label: 'Rectangle', key: 'R' },
+  { id: 'circle', label: 'Circle', key: 'C' },
+  { id: 'arc', label: 'Arc', key: 'A' },
+  { id: 'slot', label: 'Slot', key: 'O' },
+  { id: 'trim', label: 'Trim', key: 'X' },
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
@@ -702,19 +683,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
                 : undefined
             }
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.75}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d={t.path} />
-            </svg>
+            <Icon name={t.id} />
             <span className="tool-label">{t.label}</span>
           </button>
         ))}

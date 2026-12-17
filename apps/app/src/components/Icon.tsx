@@ -27,6 +27,18 @@ const PATHS = {
   chevronDown: 'M6 9l6 6 6-6',
   list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   close: 'M6 6l12 12M18 6L6 18',
+  // Sketch tools.
+  select: 'M5 3l14 8-6 2-3 6z',
+  point: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3',
+  line: 'M5 19L19 5M5 19h.01M19 5h.01',
+  rect: 'M4 6h16v12H4z',
+  circle: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 12h.01',
+  arc: 'M5 18a9 9 0 0 1 14-10M12 18h.01',
+  slot: 'M8 8h8a4 4 0 0 1 0 8H8a4 4 0 0 1 0-8zM8 12h.01M16 12h.01',
+  trim: 'M6 7a2 2 0 1 0 0 .01M6 17a2 2 0 1 0 0 .01M7.5 8.5L19 18M7.5 15.5L19 6',
+  // Welcome: experience levels without a tool of their own.
+  start: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  expert: 'M4 7h16M4 12h10M4 17h6M17 14l3 3-3 3',
 } as const;
 
 export type IconName = keyof typeof PATHS;
