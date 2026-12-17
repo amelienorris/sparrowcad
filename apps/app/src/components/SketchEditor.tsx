@@ -11,6 +11,9 @@ import {
   trimCurve,
   trimSpan,
   mirrorSketch,
+  chainOf,
+  offsetDistance,
+  offsetSketch,
   constraintRefs,
   geometryOf,
   isDimension,
@@ -39,7 +42,8 @@ import {
   type View,
 } from './sketchMath';
 
-export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'trim';
+export type SketchTool =
+  'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'trim' | 'offset';
 
 interface Props {
   feature: SketchFeature;
@@ -65,6 +69,7 @@ const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
   { id: 'arc', label: 'Arc', key: 'A' },
   { id: 'slot', label: 'Slot', key: 'O' },
   { id: 'trim', label: 'Trim', key: 'X' },
+  { id: 'offset', label: 'Offset', key: 'G' },
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
@@ -78,6 +83,8 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
   const [pending, setPending] = useState<Pick[]>([]);
   // Trim: the curve and spot under the pointer, so the piece to go can be shown.
   const [trimAt, setTrimAt] = useState<{ id: SketchId; x: number; y: number } | null>(null);
+  // Offset: the curve whose chain is being copied, once clicked.
+  const [offsetFrom, setOffsetFrom] = useState<SketchId | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number; snap: SketchId | null } | null>(
     null,
   );
@@ -278,6 +285,12 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
       setTrimAt(null);
       return;
     }
+    if (tool === 'offset') {
+      if (offsetFrom && cursor) return placeOffset(offsetAt(cursor.x, cursor.y, e.altKey));
+      const id = nearestCurve(v, committed, sx, sy);
+      if (id && chainOf(committed, id)) setOffsetFrom(id);
+      return;
+    }
     if (tool !== 'select') {
       place(pick(sx, sy, e.altKey));
       return;
@@ -312,6 +325,11 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
       const id = nearestCurve(v, committed, sx, sy);
       const [x, y] = toSketch(v, sx, sy);
       setTrimAt(id ? { id, x, y } : null);
+    }
+    if (tool === 'offset') {
+      const [x, y] = toSketch(v, sx, sy);
+      setCursor({ x, y, snap: offsetFrom ? null : nearestCurve(v, committed, sx, sy) });
+      return;
     }
     const p = pick(sx, sy, e.altKey);
     setCursor({ x: p.x, y: p.y, snap: p.point });
@@ -519,8 +537,35 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
     setSelection(new Set());
   };
 
+  /** Signed offset distance for the cursor, rounded like grid snapping unless Alt is held. */
+  const offsetAt = (x: number, y: number, alt = false): number => {
+    const chain = offsetFrom && chainOf(committed, offsetFrom);
+    if (!chain) return 0;
+    const d = offsetDistance(committed, chain, x, y);
+    if (alt) return d;
+    const g = gridStep(v.scale) / 2 >= 0.5 ? 1 : gridStep(v.scale);
+    return Math.round(d / g) * g;
+  };
+
+  const placeOffset = (d: number) => {
+    if (!offsetFrom) return;
+    const o = offsetSketch(committed, offsetFrom, d);
+    if (!o) {
+      onMessage(d ? 'Too far: the copy would turn inside out. Try a smaller distance.' : '');
+      return;
+    }
+    if (commit(solver.prune(o.sketch, o.ties), 'Offset')) {
+      setOffsetFrom(null);
+      setSelection(new Set(o.ids));
+    }
+  };
+
   /** Finishes the shape being drawn at typed sizes, and locks those sizes. */
   const placeTyped = (nums: number[]) => {
+    if (tool === 'offset') {
+      const side = cursor ? Math.sign(offsetAt(cursor.x, cursor.y, true)) || 1 : 1;
+      return placeOffset(side * nums[0]!);
+    }
     const first = pending[0];
     if (!first) return;
     const s = committed;
@@ -575,7 +620,9 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
       if (commit(next, 'Draw line')) setPending([{ point: b, x: end.x, y: end.y }]);
     }
   };
-  const canType = pending.length === 1 && (tool === 'line' || tool === 'rect' || tool === 'circle');
+  const canType =
+    (pending.length === 1 && (tool === 'line' || tool === 'rect' || tool === 'circle')) ||
+    (tool === 'offset' && !!offsetFrom);
   const canTypeRef = useRef(canType);
   canTypeRef.current = canType;
 
@@ -589,6 +636,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
       const k = e.key.toUpperCase();
       if (e.key === 'Escape') {
         if (pendingRef.current.length) setPending([]);
+        else if (offsetRef.current) setOffsetFrom(null);
         else if (toolRef.current !== 'select') setTool('select');
         else setSelection(new Set());
         return;
@@ -615,6 +663,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         e.preventDefault();
         setTool(t.id);
         setPending([]);
+        setOffsetFrom(null);
         return;
       }
       const a = keys.current.actions.find((a) => a.key === k);
@@ -630,6 +679,8 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
   pendingRef.current = pending;
   const toolRef = useRef(tool);
   toolRef.current = tool;
+  const offsetRef = useRef(offsetFrom);
+  offsetRef.current = offsetFrom;
 
   const colorOf = (id: SketchId) =>
     selection.has(id)
@@ -684,7 +735,9 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
           <button
             key={t.id}
             className={
-              t.id === 'slot' || t.id === 'trim' ? 'btn ghost tool minor' : 'btn ghost tool'
+              t.id === 'slot' || t.id === 'trim' || t.id === 'offset'
+                ? 'btn ghost tool minor'
+                : 'btn ghost tool'
             }
             data-ui-id={`sketch.tool.${t.id}`}
             aria-pressed={tool === t.id}
@@ -693,6 +746,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
             onClick={() => {
               setTool(t.id);
               setPending([]);
+              setOffsetFrom(null);
             }}
             style={
               tool === t.id
@@ -876,8 +930,18 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
           <Origin v={v} selected={selection.has(ORIGIN)} />
           <Preview v={v} s={shown} tool={tool} pending={pending} cursor={cursor} />
           {tool === 'trim' && trimAt && <TrimPreview v={v} s={committed} at={trimAt} />}
+          {tool === 'offset' && cursor && (offsetFrom ?? cursor.snap) && (
+            <OffsetPreview
+              v={v}
+              s={committed}
+              from={(offsetFrom ?? cursor.snap)!}
+              d={offsetFrom ? offsetAt(cursor.x, cursor.y) : 0}
+              at={cursor}
+            />
+          )}
           {cursor?.snap &&
             tool !== 'select' &&
+            tool !== 'offset' &&
             (() => {
               const [x, y] = scr(v, shown, cursor.snap);
               return (
@@ -896,7 +960,15 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
           <TypedSize
             at={toScreen(v, cursor.x, cursor.y)}
             initial={typed}
-            hint={tool === 'rect' ? 'W, H' : tool === 'circle' ? 'Radius' : 'Length'}
+            hint={
+              tool === 'rect'
+                ? 'W, H'
+                : tool === 'circle'
+                  ? 'Radius'
+                  : tool === 'offset'
+                    ? 'Distance'
+                    : 'Length'
+            }
             onDone={(nums) => {
               setTyped(null);
               if (nums) placeTyped(nums);
@@ -1100,7 +1172,60 @@ function SizeLabel({
   );
 }
 
-/** Rubber-band preview of what the next click will draw. */
+/**
+ * Offset: the chain under the pointer is highlighted; once picked, the copy
+ * at the current distance is drawn dashed.
+ */
+function OffsetPreview({
+  v,
+  s,
+  from,
+  d,
+  at,
+}: {
+  v: View;
+  s: Sketch;
+  from: SketchId;
+  d: number;
+  at: { x: number; y: number };
+}) {
+  const chain = chainOf(s, from);
+  if (!chain) return null;
+  const o = d ? offsetSketch(s, from, d) : null;
+  const shapes = (sk: Sketch, ids: SketchId[], style: React.SVGProps<SVGElement>) =>
+    ids.map((id) => {
+      const g = geometryOf(sk, id);
+      if (!g || g.kind === 'point') return null;
+      if (g.kind === 'line') {
+        const [ax, ay] = toScreen(v, pointOf(sk, g.a)!.x, pointOf(sk, g.a)!.y);
+        const [bx, by] = toScreen(v, pointOf(sk, g.b)!.x, pointOf(sk, g.b)!.y);
+        return <line key={id} x1={ax} y1={ay} x2={bx} y2={by} {...(style as object)} />;
+      }
+      if (g.kind === 'arc') return <path key={id} d={arcPath(v, sk, g)} {...(style as object)} />;
+      const c = pointOf(sk, g.center)!;
+      const [cx, cy] = toScreen(v, c.x, c.y);
+      return <circle key={id} cx={cx} cy={cy} r={g.radius * v.scale} {...(style as object)} />;
+    });
+  const [lx, ly] = toScreen(v, at.x, at.y);
+  return (
+    <g data-ui-id="sketch.offset.preview" pointerEvents="none">
+      {shapes(
+        s,
+        chain.items.map((i) => i.curve.id),
+        { stroke: 'var(--sel)', strokeWidth: 4, opacity: 0.35, fill: 'none' },
+      )}
+      {o &&
+        shapes(o.sketch, o.ids, {
+          stroke: 'var(--sel)',
+          strokeWidth: 1.5,
+          strokeDasharray: '5 4',
+          fill: 'none',
+        })}
+      {d !== 0 && <SizeLabel x={lx + 14} y={ly - 12} text={fmt(Math.abs(d))} anchor="start" />}
+    </g>
+  );
+}
+
 /** The piece a trim click would remove, drawn in red. */
 function TrimPreview({
   v,

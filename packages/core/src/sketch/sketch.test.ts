@@ -12,6 +12,9 @@ import {
   trimCurve,
   trimSpan,
   mirrorSketch,
+  chainOf,
+  offsetDistance,
+  offsetSketch,
   emptySketch,
   removeFromSketch,
   sampleLoop,
@@ -389,6 +392,104 @@ describe('mirror', () => {
     ) as { b: string };
     expect(pt(moved, centre.b)).toEqual([-34, 10]);
     expect(mirrorSketch(s, picked, k.ids[0]!)).toBeNull();
+  });
+});
+
+describe('offset', () => {
+  const box = (s: Sketch) => {
+    const xs = s.geometry.flatMap((g) => (g.kind === 'point' ? [g.x] : []));
+    const ys = s.geometry.flatMap((g) => (g.kind === 'point' ? [g.y] : []));
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(
+      (v) => Math.round(v * 1000) / 1000,
+    );
+  };
+
+  it('offsets a rectangle all the way round, outward or inward', () => {
+    const { s, l } = rect();
+    const chain = chainOf(s, l[2]!)!;
+    expect(chain.closed).toBe(true);
+    expect(chain.items).toHaveLength(4);
+    // Cursor 5 above the top edge: outward.
+    const d = offsetDistance(s, chainOf(s, l[0]!)!, 20, -6);
+    expect(d).toBeCloseTo(-5, 6);
+    const o = offsetSketch(s, l[0]!, d)!;
+    const fresh = { ...o.sketch, geometry: o.sketch.geometry.filter((g) => o.ids.includes(g.id)) };
+    expect(box(fresh)).toEqual([-4, -6, 44, 26]);
+    const pruned = solver.prune(o.sketch, o.ties);
+    const r = solver.solve(pruned);
+    expect(r.problems).toEqual([]);
+    // Four sides that can each slide: the rectangle's 4 plus 4 for the copy.
+    expect(r.dof).toBe(8);
+    const inner = offsetSketch(s, l[0]!, 3)!;
+    const kept = {
+      ...inner.sketch,
+      geometry: inner.sketch.geometry.filter((g) => inner.ids.includes(g.id)),
+    };
+    expect(box(kept)).toEqual([4, 2, 36, 18]);
+    expect(offsetSketch(s, l[0]!, 0)).toBeNull();
+  });
+
+  it('keeps a slot a slot, with one way to change its width', () => {
+    const slot = addSlot(emptySketch(), 0, 0, 20, 0, 5);
+    const [c0, c1, , , , , l1] = slot.ids as string[];
+    let s = addConstraint(slot.sketch, { kind: 'fix', point: c0! }).sketch;
+    s = addConstraint(s, { kind: 'fix', point: c1! }).sketch;
+    s = addConstraint(s, { kind: 'radius', curve: slot.ids[8]!, value: 5 }).sketch;
+    expect(solver.solve(s).dof).toBe(0);
+    const chain = chainOf(s, l1!)!;
+    expect(chain.closed).toBe(true);
+    expect(chain.items).toHaveLength(4);
+    const d = offsetDistance(s, chain, 10, -8);
+    expect(Math.abs(d)).toBeCloseTo(3, 6);
+    const o = offsetSketch(s, l1!, d)!;
+    const pruned = solver.prune(o.sketch, o.ties);
+    expect(pruned.constraints.length).toBeLessThan(o.sketch.constraints.length);
+    const r = solver.solve(pruned);
+    expect(r.problems).toEqual([]);
+    expect(r.dof).toBe(1);
+    const fresh = { ...r.sketch, geometry: r.sketch.geometry.filter((g) => o.ids.includes(g.id)) };
+    expect(box(fresh)).toEqual([0, -8, 20, 8]);
+    for (const g of r.sketch.geometry)
+      if (g.kind === 'arc' && o.ids.includes(g.id)) {
+        const c = r.sketch.geometry.find((p) => p.id === g.center);
+        expect([c0, c1]).toContain(c!.id);
+      }
+    // Shrinking past the round ends leaves nothing to draw.
+    expect(offsetSketch(s, l1!, offsetDistance(s, chain, 10, 0) + 1)).toBeNull();
+  });
+
+  it('offsets a circle and an open chain', () => {
+    const c = addPoint(emptySketch(), 5, 5);
+    const k = addCircle(c.sketch, c.ids[0]!, 10);
+    const d = offsetDistance(k.sketch, chainOf(k.sketch, k.ids[0]!)!, 5, 17);
+    expect(d).toBeCloseTo(2, 6);
+    const o = offsetSketch(k.sketch, k.ids[0]!, d)!;
+    const copy = o.sketch.geometry.find((g) => g.id === o.ids[0]);
+    expect(copy).toMatchObject({ kind: 'circle', center: c.ids[0], radius: 12 });
+
+    let s = emptySketch();
+    const pts: string[] = [];
+    for (const [x, y] of [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ] as const) {
+      const r = addPoint(s, x, y);
+      s = r.sketch;
+      pts.push(r.ids[0]!);
+    }
+    const a = addLine(s, pts[0]!, pts[1]!);
+    const b = addLine(a.sketch, pts[2]!, pts[1]!);
+    const chain = chainOf(b.sketch, b.ids[0]!)!;
+    expect(chain.closed).toBe(false);
+    expect(chain.items.map((i) => i.curve.id)).toEqual([b.ids[0], a.ids[0]]);
+    const ol = offsetSketch(b.sketch, a.ids[0]!, 2)!;
+    const fresh = {
+      ...ol.sketch,
+      geometry: ol.sketch.geometry.filter((g) => ol.ids.includes(g.id)),
+    };
+    expect(box(fresh)).toEqual([0, 2, 8, 10]);
+    expect(solver.solve(solver.prune(ol.sketch, ol.ties)).problems).toEqual([]);
   });
 });
 

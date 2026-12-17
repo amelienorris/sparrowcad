@@ -79,6 +79,25 @@ export class SketchSolver {
     ]).solved;
   }
 
+  /**
+   * Drops the listed constraints that repeat or fight what the rest of the
+   * sketch already says, trying them in order.
+   */
+  prune(sketch: Sketch, ids: SketchId[]): Sketch {
+    const trial = new Set(ids);
+    let kept: Sketch = {
+      ...sketch,
+      constraints: sketch.constraints.filter((c) => !trial.has(c.id)),
+    };
+    for (const id of ids) {
+      const c = sketch.constraints.find((k) => k.id === id);
+      if (!c) continue;
+      const next = { ...kept, constraints: [...kept.constraints, c] };
+      if (!this.run(next, []).problems.length) kept = next;
+    }
+    return kept;
+  }
+
   destroy(): void {
     this.gcs.destroy_gcs_module();
   }
