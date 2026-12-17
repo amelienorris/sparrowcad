@@ -601,6 +601,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
 
   return (
     <div
+      className="sketch-enter"
       style={{
         position: 'absolute',
         inset: 0,

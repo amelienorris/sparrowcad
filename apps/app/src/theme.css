@@ -232,6 +232,20 @@ button:disabled {
   opacity: 0.6;
   transition: opacity 0.2s 0.3s;
 }
+/* Switching between the 3D view and a sketch fades instead of cutting. */
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+.sketch-enter {
+  animation: view-in 0.2s ease-out;
+}
+.returning .viewport {
+  animation: view-in 0.25s ease-out;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

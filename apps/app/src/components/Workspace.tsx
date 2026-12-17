@@ -496,6 +496,20 @@ export function Workspace({
       endCoach();
   }, [prefs.experience, coachDone, part, endCoach]);
 
+  // Leaving a sketch fades the 3D view back in instead of cutting to it.
+  const [returning, setReturning] = useState(false);
+  const wasEditing = useRef(false);
+  const inSketch = !!editingSketch;
+  useEffect(() => {
+    if (wasEditing.current && !inSketch) {
+      setReturning(true);
+      const t = setTimeout(() => setReturning(false), 300);
+      wasEditing.current = false;
+      return () => clearTimeout(t);
+    }
+    wasEditing.current = inSketch;
+  }, [inSketch]);
+
   const volume = result?.body?.measure.volume;
   const failedCount = status ? [...status.values()].filter((s) => s.state === 'error').length : 0;
 
@@ -645,7 +659,11 @@ export function Workspace({
           />
         </div>
         <main
-          className={feature && !editingSketch ? 'props-open' : undefined}
+          className={
+            [feature && !editingSketch && 'props-open', returning && 'returning']
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
           style={{
             flex: 1,
             position: 'relative',
