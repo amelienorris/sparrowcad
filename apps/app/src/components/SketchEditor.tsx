@@ -661,10 +661,23 @@ export function SketchEditor({
         }).sketch;
       next = addConstraint(next, { kind: 'length', line: line.ids[0]!, value: len }).sketch;
       if (commit(next, 'Draw line')) setPending([{ point: b, x: end.x, y: end.y }]);
+    } else if (tool === 'slot' && pending.length === 2) {
+      const [c0, c1] = pending as [Pick, Pick];
+      const r = nums[0]! / 2;
+      if (r < 1e-6) return;
+      const slot = addSlot(s, c0.x, c0.y, c1.x, c1.y, r);
+      let next = slot.sketch;
+      if (c0.point)
+        next = addConstraint(next, { kind: 'coincident', a: slot.ids[0]!, b: c0.point }).sketch;
+      if (c1.point)
+        next = addConstraint(next, { kind: 'coincident', a: slot.ids[1]!, b: c1.point }).sketch;
+      next = addConstraint(next, { kind: 'radius', curve: slot.ids[8]!, value: r }).sketch;
+      if (commit(next, 'Draw slot')) setPending([]);
     }
   };
   const canType =
     (pending.length === 1 && (tool === 'line' || tool === 'rect' || tool === 'circle')) ||
+    (pending.length === 2 && tool === 'slot') ||
     (tool === 'offset' && !!offsetFrom);
   // What the next click does, for tools that take more than one.
   const hint = (() => {
@@ -1041,7 +1054,9 @@ export function SketchEditor({
                   ? 'Radius'
                   : tool === 'offset'
                     ? 'Distance'
-                    : 'Length'
+                    : tool === 'slot'
+                      ? 'Width'
+                      : 'Length'
             }
             onDone={(nums) => {
               setTyped(null);
@@ -1473,7 +1488,14 @@ function Preview({
         <>
           <polygon points={pts.join(' ')} {...style} />
           <line x1={ax} y1={ay} x2={bx} y2={by} {...style} strokeDasharray="2 3" />
-          <SizeLabel x={cx + 10} y={cy - 10} text={`W${fmt(2 * r)}`} anchor="start" />
+          {(() => {
+            // Outside the outline: step away from the slot's centre line.
+            const [ux, uy] = [bx - ax, by - ay];
+            const len = Math.hypot(ux, uy) || 1;
+            const side = Math.sign(ux * (cy - ay) - uy * (cx - ax)) || 1;
+            const [nx, ny] = [(-uy / len) * side, (ux / len) * side];
+            return <SizeLabel x={cx + nx * 22} y={cy + ny * 22} text={`W${fmt(2 * r)}`} />;
+          })()}
         </>
       );
     }
