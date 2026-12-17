@@ -696,8 +696,24 @@ export function SketchEditor({
   canTypeRef.current = canType;
 
   // Keyboard shortcuts while sketching.
-  const keys = useRef({ actions, remove, onDone });
-  keys.current = { actions, remove, onDone };
+  const menu: MenuAction[] = [
+    ...actions,
+    {
+      id: 'construction',
+      label: 'Construction',
+      enabled: !!curves.length && curves.length === selection.size,
+      run: toggleConstruction,
+    },
+    {
+      id: 'mirror',
+      label: 'Mirror across line',
+      key: 'M',
+      enabled: mirrorAxis !== null,
+      run: mirror,
+    },
+  ];
+  const keys = useRef({ actions: menu, remove, onDone });
+  keys.current = { actions: menu, remove, onDone };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -841,23 +857,7 @@ export function SketchEditor({
                 {a.label}
               </button>
             ))}
-          <ConstrainMenu
-            actions={[
-              ...actions,
-              {
-                id: 'construction',
-                label: 'Construction',
-                enabled: !!curves.length && curves.length === selection.size,
-                run: toggleConstruction,
-              },
-              {
-                id: 'mirror',
-                label: 'Mirror across line',
-                enabled: mirrorAxis !== null,
-                run: mirror,
-              },
-            ]}
-          />
+          <ConstrainMenu actions={menu} />
           <button
             className="btn ghost icon"
             data-ui-id="sketch.delete"
@@ -1853,6 +1853,21 @@ function DimensionInput({
 
 type MenuAction = { id: string; label: string; key?: string; enabled: boolean; run: () => void };
 
+/** What to select before each constraint applies, shown on its greyed-out menu item. */
+const NEEDS: Record<string, string> = {
+  horizontal: 'Select lines',
+  vertical: 'Select lines',
+  parallel: 'Select two lines',
+  perpendicular: 'Select two lines',
+  tangent: 'Select a line and a circle or arc',
+  equal: 'Select two lines or two circles',
+  coincident: 'Select two points',
+  fix: 'Select points',
+  dimension: 'Select a line, a circle or two points',
+  construction: 'Select shapes',
+  mirror: 'Select shapes and the line to mirror across',
+};
+
 /**
  * The constraints in one menu, so the sketch toolbar stays on one row. The
  * button names how many apply to the current selection.
@@ -1863,7 +1878,9 @@ function ConstrainMenu({ actions }: { actions: MenuAction[] }) {
   const ready = actions.filter((a) => a.enabled).length;
   useEffect(() => {
     if (!open) return;
-    box.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    box.current
+      ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([aria-disabled="true"])')
+      ?.focus();
     const onPointer = (e: PointerEvent) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -1937,8 +1954,11 @@ function ConstrainMenu({ actions }: { actions: MenuAction[] }) {
               data-ui-id={
                 a.id === 'construction' ? 'sketch.construction' : `sketch.constrain.menu.${a.id}`
               }
-              disabled={!a.enabled}
+              // Still hoverable when it doesn't apply, so its tooltip can say why.
+              aria-disabled={!a.enabled}
+              title={a.enabled ? undefined : NEEDS[a.id]}
               onClick={() => {
+                if (!a.enabled) return;
                 a.run();
                 setOpen(false);
               }}

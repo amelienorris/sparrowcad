@@ -136,10 +136,11 @@ button {
     transform 0.16s ease,
     color 0.16s ease;
 }
-button:active:not(:disabled) {
+button:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.97);
 }
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   cursor: default;
   color: var(--disabled);
 }
@@ -183,14 +184,14 @@ button:disabled {
   align-items: center;
   gap: 6px;
 }
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--hover);
 }
 .btn.ghost {
   border-color: transparent;
   background: transparent;
 }
-.btn.ghost:hover:not(:disabled) {
+.btn.ghost:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--hover);
 }
 .btn.cta {
