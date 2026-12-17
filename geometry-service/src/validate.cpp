@@ -1,6 +1,7 @@
 #include "validate.hpp"
 
 #include <cmath>
+#include <set>
 #include <string_view>
 
 namespace sparrow {
@@ -30,8 +31,7 @@ bool isShapeList(const json& x, std::size_t min) {
   return true;
 }
 
-Err checkLoop(const json& loop, const std::string& where) {
-  const std::string pre = "extrude.profile." + where;
+Err checkLoop(const json& loop, const std::string& pre) {
   if (!loop.is_object()) return pre + " must be a loop";
   if (!isOptName(loop, "tag")) return pre + ".tag must be a name without |, # or &";
   if (at(loop, "kind") == "circle")
@@ -52,7 +52,82 @@ Err checkLoop(const json& loop, const std::string& where) {
   return {};
 }
 
+Err checkProfile(const json& p, const std::string& op) {
+  if (!p.is_object() || (at(p, "kind") != "polygon" && at(p, "kind") != "region"))
+    return op + ".profile must be a polygon or a region";
+  const json& plane = at(p, "plane");
+  if (plane != "XY" && plane != "XZ" && plane != "YZ")
+    return op + ".profile.plane must be XY, XZ or YZ";
+  if (has(p, "offset") && !isNum(p["offset"])) return op + ".profile.offset must be a number";
+  if (at(p, "kind") == "polygon") {
+    const json& pts = at(p, "points");
+    bool ok = pts.is_array() && pts.size() >= 3;
+    if (ok)
+      for (const auto& pt : pts) ok = ok && isVec2(pt);
+    if (!ok) return op + ".profile.points must hold at least 3 [u, v] pairs";
+    return {};
+  }
+  if (auto bad = checkLoop(at(p, "outer"), op + ".profile.outer")) return bad;
+  if (!at(p, "holes").is_array()) return op + ".profile.holes must be a list";
+  for (const auto& h : p["holes"])
+    if (auto bad = checkLoop(h, op + ".profile.holes[]")) return bad;
+  return {};
+}
+
+Err checkHole(const json& r) {
+  if (!isStr(at(r, "shape"))) return "hole.shape must be a shape id";
+  const json& plane = at(r, "plane");
+  if (plane != "XY" && plane != "XZ" && plane != "YZ") return "hole.plane must be XY, XZ or YZ";
+  if (!isNum(at(r, "start"))) return "hole.start must be a number";
+  if (has(r, "flip") && !r["flip"].is_boolean()) return "hole.flip must be true or false";
+  if (!isOptName(r, "name")) return "hole.name must be a name without |, # or &";
+  const json& c = at(r, "centers");
+  if (!c.is_array() || c.empty()) return "hole.centers must list at least one center";
+  std::set<std::string> tags;
+  for (const auto& x : c) {
+    if (!x.is_object() || !isVec2(at(x, "at")) || !isStr(at(x, "tag")) || !isOptName(x, "tag"))
+      return "hole.centers need a point and a tag without |, # or &";
+    tags.insert(x["tag"].get<std::string>());
+  }
+  if (tags.size() != c.size()) return "hole.centers tags must be unique";
+  const json& h = at(r, "hole");
+  if (!h.is_object()) return "hole.hole must describe the hole";
+  if (!positive(at(h, "diameter"))) return "hole.hole.diameter must be a positive number";
+  if (!positive(at(h, "depth"))) return "hole.hole.depth must be a positive number";
+  const double d = h["diameter"].get<double>();
+  const double depth = h["depth"].get<double>();
+  if (has(h, "counterbore") && has(h, "countersink"))
+    return "hole.hole takes a counterbore or a countersink, not both";
+  if (has(h, "counterbore")) {
+    const json& cb = h["counterbore"];
+    if (!cb.is_object() || !positive(at(cb, "diameter")) || !positive(at(cb, "depth")))
+      return "hole.hole.counterbore needs a positive diameter and depth";
+    if (cb["diameter"].get<double>() <= d)
+      return "hole.hole.counterbore must be wider than the hole";
+    if (cb["depth"].get<double>() >= depth)
+      return "hole.hole.counterbore must be shallower than the hole";
+  }
+  if (has(h, "countersink")) {
+    const json& cs = h["countersink"];
+    const json& angle = at(cs, "angle");
+    if (!cs.is_object() || !positive(at(cs, "diameter")) || !positive(angle) ||
+        angle.get<double>() >= 180)
+      return "hole.hole.countersink needs a positive diameter and an angle "
+             "between 0 and 180";
+    if (cs["diameter"].get<double>() <= d)
+      return "hole.hole.countersink must be wider than the hole";
+    if (countersinkDepth(d, cs["diameter"].get<double>(), angle.get<double>()) >= depth)
+      return "hole.hole.countersink must be shallower than the hole";
+  }
+  return {};
+}
+
 }  // namespace
+
+double countersinkDepth(double diameter, double top, double angle) {
+  constexpr double kPi = 3.14159265358979323846;
+  return (top - diameter) / 2 / std::tan(angle * kPi / 360);
+}
 
 std::optional<std::string> validateRequest(const json& r) {
   if (!r.is_object() || !has(r, "op") || !r["op"].is_string())
@@ -61,24 +136,7 @@ std::optional<std::string> validateRequest(const json& r) {
   if (op == "hello")
     return isNum(at(r, "clientVersion")) ? Err{} : Err{"hello.clientVersion must be a number"};
   if (op == "extrude") {
-    const json& p = at(r, "profile");
-    if (!p.is_object() || (at(p, "kind") != "polygon" && at(p, "kind") != "region"))
-      return "extrude.profile must be a polygon or a region";
-    const json& plane = at(p, "plane");
-    if (plane != "XY" && plane != "XZ" && plane != "YZ")
-      return "extrude.profile.plane must be XY, XZ or YZ";
-    if (at(p, "kind") == "polygon") {
-      const json& pts = at(p, "points");
-      bool ok = pts.is_array() && pts.size() >= 3;
-      if (ok)
-        for (const auto& pt : pts) ok = ok && isVec2(pt);
-      if (!ok) return "extrude.profile.points must hold at least 3 [u, v] pairs";
-    } else {
-      if (auto bad = checkLoop(at(p, "outer"), "outer")) return bad;
-      if (!at(p, "holes").is_array()) return "extrude.profile.holes must be a list";
-      for (const auto& h : p["holes"])
-        if (auto bad = checkLoop(h, "holes[]")) return bad;
-    }
+    if (auto bad = checkProfile(at(r, "profile"), op)) return bad;
     if (!positive(at(r, "depth"))) return "extrude.depth must be a positive number";
     const json& d = at(r, "direction");
     if (d != "one" && d != "symmetric" && d != "reverse")
@@ -86,30 +144,57 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "extrude.name must be a name without |, # or &";
     return {};
   }
+  if (op == "revolve") {
+    if (auto bad = checkProfile(at(r, "profile"), op)) return bad;
+    const json& a = at(r, "axis");
+    if (!a.is_object() || !isVec2(at(a, "origin")) || !isVec2(at(a, "direction")))
+      return "revolve.axis needs an origin and a direction";
+    if (std::hypot(a["direction"][0].get<double>(), a["direction"][1].get<double>()) < 1e-9)
+      return "revolve.axis.direction must not be zero";
+    const json& angle = at(r, "angle");
+    if (!positive(angle) || angle.get<double>() > 360)
+      return "revolve.angle must be more than 0 and at most 360 degrees";
+    if (!isOptName(r, "name")) return "revolve.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "fuse")
     return isShapeList(at(r, "shapes"), 2) ? Err{}
                                            : Err{"fuse.shapes must list at least 2 shape ids"};
-  if (op == "fillet") {
-    if (!isStr(at(r, "shape"))) return "fillet.shape must be a shape id";
-    if (!positive(at(r, "radius"))) return "fillet.radius must be a positive number";
+  if (op == "cut") {
+    if (!isStr(at(r, "shape"))) return "cut.shape must be a shape id";
+    return isShapeList(at(r, "tools"), 1) ? Err{} : Err{"cut.tools must list at least 1 shape id"};
+  }
+  if (op == "fillet" || op == "chamfer") {
+    if (!isStr(at(r, "shape"))) return op + ".shape must be a shape id";
+    const char* size = op == "fillet" ? "radius" : "distance";
+    if (!positive(at(r, size))) return op + "." + size + " must be a positive number";
     const json& e = at(r, "edges");
-    if (!e.is_object()) return "fillet.edges must be an edge selector";
+    if (!e.is_object()) return op + ".edges must be an edge selector";
     if (at(e, "kind") == "names") {
       if (!isShapeList(at(e, "names"), 1))
-        return "fillet.edges.names must list at least one edge name";
+        return op + ".edges.names must list at least one edge name";
     } else if (at(e, "kind") != "all") {
-      return "fillet.edges.kind must be all or names";
+      return op + ".edges.kind must be all or names";
     }
-    if (!isOptName(r, "name")) return "fillet.name must be a name without |, # or &";
+    if (!isOptName(r, "name")) return op + ".name must be a name without |, # or &";
     return {};
   }
+  if (op == "shell") {
+    if (!isStr(at(r, "shape"))) return "shell.shape must be a shape id";
+    if (!positive(at(r, "thickness"))) return "shell.thickness must be a positive number";
+    if (!isShapeList(at(r, "faces"), 1)) return "shell.faces must list at least one face name";
+    if (!isOptName(r, "name")) return "shell.name must be a name without |, # or &";
+    return {};
+  }
+  if (op == "hole") return checkHole(r);
   if (op == "tessellate") {
     if (!isStr(at(r, "shape"))) return "tessellate.shape must be a shape id";
     if (has(r, "tolerance") && !positive(r["tolerance"]))
       return "tessellate.tolerance must be a positive number";
     return {};
   }
-  if (op == "measure") return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
+  if (op == "measure")
+    return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
   if (op == "export") {
     if (!isStr(at(r, "shape"))) return "export.shape must be a shape id";
     const json& f = at(r, "format");

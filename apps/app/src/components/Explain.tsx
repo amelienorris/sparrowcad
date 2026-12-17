@@ -1,0 +1,177 @@
+import type { ReactNode } from 'react';
+
+/**
+ * Explain mode: hovering a tool shows a short looping drawing of what it does
+ * and one sentence. Original drawings. With reduced motion the drawing shows
+ * its finished state, still.
+ */
+
+const S = {
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinejoin: 'round',
+  strokeLinecap: 'round',
+} as const;
+const SOLID = { fill: 'var(--model)', stroke: 'var(--model-edge)', strokeWidth: 1.5 } as const;
+const NEW = { fill: 'var(--minttint)', stroke: 'var(--brand)', strokeWidth: 2 } as const;
+
+const SKETCH = (
+  <path className="ex-draw" d="M20 44h56V20H20z" {...S} style={{ color: 'var(--sel)' }} />
+);
+
+/** `needs` says what a greyed-out tool is waiting for. */
+const PLATE = (
+  <>
+    <path d="M14 34l16-10h52l-16 10z" {...SOLID} />
+    <path d="M14 34h52v14H14z" {...SOLID} />
+    <path d="M66 34l16-10v14l-16 10z" {...SOLID} />
+  </>
+);
+
+const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
+  sketch: { text: 'Draw a flat outline to build from.', art: SKETCH },
+  editSketch: { text: 'Change the outline. Everything built on it updates.', art: SKETCH },
+  extrude: {
+    needs: 'Needs a sketch that nothing uses yet.',
+    text: 'Pull an outline straight up into a solid.',
+    art: (
+      <>
+        <path d="M18 46h48l12-8H30z" {...S} style={{ color: 'var(--sel)' }} />
+        <g className="ex-rise">
+          <path d="M18 46V26h48v20z" {...SOLID} />
+          <path d="M18 26l12-8h48l-12 8z" {...SOLID} />
+          <path d="M66 46V26l12-8v20z" {...SOLID} />
+        </g>
+      </>
+    ),
+  },
+  revolve: {
+    needs: 'Needs a sketch that nothing uses yet.',
+    text: 'Spin an outline round a line to make round parts.',
+    art: (
+      <>
+        <path d="M48 8v48" {...S} strokeDasharray="3 3" />
+        <g className="ex-spin">
+          <path d="M48 16h14v32H48" {...NEW} />
+        </g>
+        <ellipse cx="48" cy="48" rx="14" ry="4" {...S} opacity={0.5} />
+      </>
+    ),
+  },
+  cut: {
+    needs: 'Needs a solid and an unused sketch.',
+    text: 'Remove an outline’s shape from the part.',
+    art: (
+      <>
+        {PLATE}
+        <ellipse className="ex-sink" cx="48" cy="29" rx="10" ry="4" {...NEW} />
+      </>
+    ),
+  },
+  hole: {
+    needs: 'Needs a solid and a sketch with points.',
+    text: 'Drill round holes at the points in a sketch.',
+    art: (
+      <>
+        {PLATE}
+        <g className="ex-pop">
+          <ellipse cx="36" cy="29" rx="6" ry="2.5" {...NEW} />
+          <ellipse cx="60" cy="29" rx="6" ry="2.5" {...NEW} />
+        </g>
+      </>
+    ),
+  },
+  pattern: {
+    needs: 'Needs an extrude, cut or hole.',
+    text: 'Repeat a feature in a row or round a circle.',
+    art: (
+      <>
+        <rect x="10" y="24" width="16" height="16" rx="2" {...SOLID} />
+        <rect className="ex-copy1" x="40" y="24" width="16" height="16" rx="2" {...NEW} />
+        <rect className="ex-copy2" x="70" y="24" width="16" height="16" rx="2" {...NEW} />
+      </>
+    ),
+  },
+  mirror: {
+    needs: 'Needs an extrude, cut or hole.',
+    text: 'Copy a feature to the other side of a line.',
+    art: (
+      <>
+        <path d="M48 8v48" {...S} strokeDasharray="3 3" />
+        <path d="M42 20L22 44h20z" {...SOLID} />
+        <path className="ex-flip" d="M54 20l20 24H54z" {...NEW} />
+      </>
+    ),
+  },
+  fillet: {
+    needs: 'Needs a solid first.',
+    text: 'Round off sharp edges.',
+    art: (
+      <>
+        <path className="ex-out" d="M24 52V16h48" {...S} />
+        <path
+          className="ex-in"
+          d="M24 52V36a20 20 0 0 1 20-20h28"
+          {...S}
+          style={{ color: 'var(--brand)' }}
+        />
+      </>
+    ),
+  },
+  chamfer: {
+    needs: 'Needs a solid first.',
+    text: 'Cut sharp edges to a flat slant.',
+    art: (
+      <>
+        <path className="ex-out" d="M24 52V16h48" {...S} />
+        <path className="ex-in" d="M24 52V34l18-18h30" {...S} style={{ color: 'var(--brand)' }} />
+      </>
+    ),
+  },
+  shell: {
+    needs: 'Needs a solid first.',
+    text: 'Hollow the part out, leaving walls.',
+    art: (
+      <>
+        <path d="M16 24l14-10h50l-14 10z" {...SOLID} />
+        <path d="M16 24h50v26H16z" {...SOLID} />
+        <path d="M66 24l14-10v26l-14 10z" {...SOLID} />
+        <path className="ex-pop" d="M22 23l10-6h40l-10 6z" {...NEW} />
+      </>
+    ),
+  },
+};
+
+export function hasExplain(id: string): boolean {
+  return id in TIPS;
+}
+
+/** The explain card under a hovered tool. */
+export function ExplainCard({ id, at, blocked }: { id: string; at: DOMRect; blocked: boolean }) {
+  const tip = TIPS[id];
+  if (!tip) return null;
+  const width = 264;
+  const left = Math.min(
+    Math.max(at.left + at.width / 2 - width / 2, 8),
+    window.innerWidth - width - 8,
+  );
+  return (
+    <div
+      role="tooltip"
+      data-ui-id={`explain.${id}`}
+      className="explain"
+      style={{ position: 'fixed', top: at.bottom + 8, left, width }}
+    >
+      <svg viewBox="0 0 96 64" width={96} height={64} aria-hidden="true" style={{ flex: 'none' }}>
+        {tip.art}
+      </svg>
+      <span>
+        {tip.text}
+        {blocked && tip.needs && (
+          <span style={{ display: 'block', marginTop: 4, color: 'var(--muted)' }}>{tip.needs}</span>
+        )}
+      </span>
+    </div>
+  );
+}

@@ -7,6 +7,10 @@ import {
   addLine,
   addPoint,
   addRectangle,
+  addSlot,
+  trimCurve,
+  trimSpan,
+  mirrorSketch,
   constraintRefs,
   geometryOf,
   isDimension,
@@ -22,7 +26,7 @@ import {
   type SketchSolver,
   type SolveResult,
 } from '@sparrowcad/core';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import {
   arcAngles,
   arcPath,
@@ -35,11 +39,13 @@ import {
   type View,
 } from './sketchMath';
 
-export type SketchTool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
+export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'trim';
 
 interface Props {
   feature: SketchFeature;
   solver: SketchSolver;
+  /** Plain words instead of degrees-of-freedom jargon. */
+  learner: boolean;
   /** Commits a solved sketch as one undo step. Returns false if refused. */
   onCommit: (sketch: Sketch, label: string) => boolean;
   onDone: () => void;
@@ -49,21 +55,20 @@ interface Props {
 /** A click target: an existing point, or a new position in mm. */
 type Pick = { point: SketchId; x: number; y: number } | { point: null; x: number; y: number };
 
-const TOOLS: { id: SketchTool; label: string; key: string; path: string }[] = [
-  { id: 'select', label: 'Select', key: 'S', path: 'M5 3l14 8-6 2-3 6z' },
-  { id: 'line', label: 'Line', key: 'L', path: 'M5 19L19 5M5 19h.01M19 5h.01' },
-  { id: 'rect', label: 'Rectangle', key: 'R', path: 'M4 6h16v12H4z' },
-  {
-    id: 'circle',
-    label: 'Circle',
-    key: 'C',
-    path: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 12h.01',
-  },
-  { id: 'arc', label: 'Arc', key: 'A', path: 'M5 18a9 9 0 0 1 14-10M12 18h.01' },
+/** The drawing tools; each icon shares the tool's id in Icon.tsx. */
+const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
+  { id: 'select', label: 'Select', key: 'S' },
+  { id: 'point', label: 'Point', key: 'P' },
+  { id: 'line', label: 'Line', key: 'L' },
+  { id: 'rect', label: 'Rectangle', key: 'R' },
+  { id: 'circle', label: 'Circle', key: 'C' },
+  { id: 'arc', label: 'Arc', key: 'A' },
+  { id: 'slot', label: 'Slot', key: 'O' },
+  { id: 'trim', label: 'Trim', key: 'X' },
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
-export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: Props) {
+export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMessage }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState<Omit<View, 'w' | 'h'>>(() => initialView(feature.sketch));
@@ -71,11 +76,15 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
   const [tool, setTool] = useState<SketchTool>(feature.sketch.geometry.length ? 'select' : 'line');
   const [selection, setSelection] = useState<Set<SketchId>>(new Set());
   const [pending, setPending] = useState<Pick[]>([]);
+  // Trim: the curve and spot under the pointer, so the piece to go can be shown.
+  const [trimAt, setTrimAt] = useState<{ id: SketchId; x: number; y: number } | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number; snap: SketchId | null } | null>(
     null,
   );
   const [drag, setDrag] = useState<{ point: SketchId; draft: Sketch; moved: boolean } | null>(null);
   const [editing, setEditing] = useState<SketchId | null>(null);
+  // A size typed while drawing: the first key opens the field.
+  const [typed, setTyped] = useState<string | null>(null);
   const pan = useRef<{ sx: number; sy: number; cx: number; cy: number } | null>(null);
 
   const committed = feature.sketch;
@@ -151,6 +160,9 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
   const place = (p: Pick) => {
     const s = committed;
     switch (tool) {
+      case 'point':
+        if (!p.point) commit(addPoint(s, p.x, p.y).sketch, 'Draw point');
+        return;
       case 'line': {
         const start = pending[0];
         if (!start) {
@@ -225,6 +237,25 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
         setPending([]);
         return;
       }
+      case 'slot': {
+        if (pending.length < 2) {
+          if (pending.length === 1 && Math.hypot(p.x - pending[0]!.x, p.y - pending[0]!.y) < 1e-6)
+            return;
+          return setPending([...pending, p]);
+        }
+        const [c0, c1] = pending as [Pick, Pick];
+        const r = slotRadius(c0, c1, p);
+        if (r < 1e-6) return;
+        const slot = addSlot(s, c0.x, c0.y, c1.x, c1.y, r);
+        let next = slot.sketch;
+        if (c0.point)
+          next = addConstraint(next, { kind: 'coincident', a: slot.ids[0]!, b: c0.point }).sketch;
+        if (c1.point)
+          next = addConstraint(next, { kind: 'coincident', a: slot.ids[1]!, b: c1.point }).sketch;
+        commit(next, 'Draw slot');
+        setPending([]);
+        return;
+      }
       case 'select':
         return;
     }
@@ -238,6 +269,15 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
       return;
     }
     if (e.button !== 0) return;
+    if (tool === 'trim') {
+      const id = nearestCurve(v, committed, sx, sy);
+      if (!id) return;
+      const [x, y] = toSketch(v, sx, sy);
+      const next = trimCurve(committed, id, x, y);
+      if (next) commit(next, 'Trim');
+      setTrimAt(null);
+      return;
+    }
     if (tool !== 'select') {
       place(pick(sx, sy, e.altKey));
       return;
@@ -267,6 +307,11 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
       const [x, y] = toSketch(v, sx, sy);
       setDrag({ ...drag, draft: solver.drag(committed, drag.point, x, y), moved: true });
       return;
+    }
+    if (tool === 'trim') {
+      const id = nearestCurve(v, committed, sx, sy);
+      const [x, y] = toSketch(v, sx, sy);
+      setTrimAt(id ? { id, x, y } : null);
     }
     const p = pick(sx, sy, e.altKey);
     setCursor({ x: p.x, y: p.y, snap: p.point });
@@ -384,6 +429,13 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
           constrain([{ kind: 'perpendicular', a: lines[0]!, b: lines[1]! }], 'Make perpendicular'),
       },
       {
+        id: 'tangent',
+        label: 'Tangent',
+        key: 'T',
+        enabled: lines.length === 1 && rounds.length === 1 && selection.size === 2,
+        run: () => constrain([{ kind: 'tangent', a: lines[0]!, b: rounds[0]! }], 'Make tangent'),
+      },
+      {
         id: 'equal',
         label: 'Equal',
         enabled: only(2, lines) || only(2, rounds),
@@ -438,6 +490,22 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
     commit(next, on ? 'Make construction' : 'Make regular');
   };
 
+  // Mirror: copy the selection across a line. The line is the one selected
+  // construction line, or else the last line picked.
+  const mirrorAxis = (() => {
+    const guides = lines.filter((id) => {
+      const g = geometryOf(committed, id);
+      return g?.kind === 'line' && g.construction;
+    });
+    const axis = guides.length === 1 ? guides[0] : lines[lines.length - 1];
+    return axis && selection.size > 1 ? axis : null;
+  })();
+  const mirror = () => {
+    if (!mirrorAxis) return;
+    const m = mirrorSketch(committed, selection, mirrorAxis);
+    if (m && commit(m.sketch, 'Mirror')) setSelection(new Set(m.ids));
+  };
+
   const remove = () => {
     if (!selection.size) return;
     commit(
@@ -450,6 +518,66 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
     );
     setSelection(new Set());
   };
+
+  /** Finishes the shape being drawn at typed sizes, and locks those sizes. */
+  const placeTyped = (nums: number[]) => {
+    const first = pending[0];
+    if (!first) return;
+    const s = committed;
+    const dx = cursor ? cursor.x - first.x : 0;
+    const dy = cursor ? cursor.y - first.y : 0;
+    if (tool === 'rect') {
+      const w = nums[0]!;
+      const h = nums[1] ?? w;
+      const r = addRectangle(
+        s,
+        first.x,
+        first.y,
+        first.x + (dx < 0 ? -w : w),
+        first.y + (dy < 0 ? -h : h),
+      );
+      let next = r.sketch;
+      if (first.point)
+        next = addConstraint(next, { kind: 'coincident', a: r.ids[0]!, b: first.point }).sketch;
+      next = addConstraint(next, { kind: 'length', line: r.ids[4]!, value: w }).sketch;
+      next = addConstraint(next, { kind: 'length', line: r.ids[5]!, value: h }).sketch;
+      if (commit(next, 'Draw rectangle')) setPending([]);
+    } else if (tool === 'circle') {
+      const [base, c] = ensure(s, first);
+      const k = addCircle(base, c, nums[0]!);
+      const next = addConstraint(k.sketch, { kind: 'radius', curve: k.ids[0]!, value: nums[0]! });
+      if (commit(next.sketch, 'Draw circle')) setPending([]);
+    } else if (tool === 'line') {
+      const len = nums[0]!;
+      // Points the way the cursor does; nearly level or plumb snaps exactly.
+      let ang = dx || dy ? Math.atan2(dy, dx) : 0;
+      const tol = (4 * Math.PI) / 180;
+      const axis = [0, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.PI].find(
+        (a) => Math.abs(ang - a) < tol,
+      );
+      if (axis !== undefined) ang = axis;
+      const end: Pick = {
+        point: null,
+        x: first.x + len * Math.cos(ang),
+        y: first.y + len * Math.sin(ang),
+      };
+      let [next, a] = ensure(s, first);
+      let b: SketchId;
+      [next, b] = ensure(next, end);
+      const line = addLine(next, a, b);
+      next = line.sketch;
+      if (axis !== undefined)
+        next = addConstraint(next, {
+          kind: Math.abs(Math.cos(ang)) > 0.5 ? 'horizontal' : 'vertical',
+          line: line.ids[0]!,
+        }).sketch;
+      next = addConstraint(next, { kind: 'length', line: line.ids[0]!, value: len }).sketch;
+      if (commit(next, 'Draw line')) setPending([{ point: b, x: end.x, y: end.y }]);
+    }
+  };
+  const canType = pending.length === 1 && (tool === 'line' || tool === 'rect' || tool === 'circle');
+  const canTypeRef = useRef(canType);
+  canTypeRef.current = canType;
 
   // Keyboard shortcuts while sketching.
   const keys = useRef({ actions, remove, onDone });
@@ -466,14 +594,34 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return keys.current.remove();
+      if (canTypeRef.current && /^[0-9.]$/.test(e.key)) {
+        e.preventDefault();
+        setTyped(e.key);
+        return;
+      }
+      // Enter finishes the sketch, unless a shape is half drawn.
+      if (
+        e.key === 'Enter' &&
+        !pendingRef.current.length &&
+        !(e.target instanceof HTMLButtonElement)
+      ) {
+        e.preventDefault();
+        return keys.current.onDone();
+      }
       const t = TOOLS.find((t) => t.key === k);
+      // A handled shortcut must not also type its letter: an action such as
+      // Dimension opens an input that takes focus before keypress fires.
       if (t) {
+        e.preventDefault();
         setTool(t.id);
         setPending([]);
         return;
       }
       const a = keys.current.actions.find((a) => a.key === k);
-      if (a?.enabled) a.run();
+      if (a?.enabled) {
+        e.preventDefault();
+        a.run();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -485,22 +633,30 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
 
   const colorOf = (id: SketchId) =>
     selection.has(id)
-      ? 'var(--brand)'
+      ? 'var(--brand-strong)'
       : troubled.has(id)
         ? 'var(--red)'
         : result.fixed.has(id)
           ? 'var(--ink)'
           : 'var(--sel)';
 
-  const stateText =
-    result.state === 'over'
-      ? 'Over-defined. Remove the red constraint.'
+  const stateText = !committed.geometry.length
+    ? 'Draw a shape'
+    : result.state === 'over'
+      ? learner
+        ? 'Too many rules. Remove the red one.'
+        : 'Over-defined. Remove the red constraint.'
       : result.state === 'full'
-        ? 'Fully defined'
-        : `${result.dof} ${result.dof === 1 ? 'way' : 'ways'} left to move`;
+        ? learner
+          ? 'Locked in place'
+          : 'Fully defined'
+        : learner
+          ? 'Not locked yet: add sizes'
+          : `${result.dof} ${result.dof === 1 ? 'way' : 'ways'} left to move`;
 
   return (
     <div
+      className="sketch-enter"
       style={{
         position: 'absolute',
         inset: 0,
@@ -513,21 +669,26 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
         role="toolbar"
         aria-label="Sketch tools"
         data-ui-id="sketch.toolbar"
+        className="sketch-toolbar"
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 2,
           padding: '6px 10px',
           borderBottom: '1px solid var(--line)',
-          flexWrap: 'wrap',
+          flexWrap: 'nowrap',
+          overflowX: 'auto',
         }}
       >
         {TOOLS.map((t) => (
           <button
             key={t.id}
-            className="btn ghost"
+            className={
+              t.id === 'slot' || t.id === 'trim' ? 'btn ghost tool minor' : 'btn ghost tool'
+            }
             data-ui-id={`sketch.tool.${t.id}`}
             aria-pressed={tool === t.id}
+            aria-label={t.label}
             title={`${t.label} (${t.key})`}
             onClick={() => {
               setTool(t.id);
@@ -539,43 +700,42 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
                 : undefined
             }
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.75}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d={t.path} />
-            </svg>
-            {t.label}
+            <Icon name={t.id} />
+            <span className="tool-label">{t.label}</span>
           </button>
         ))}
         <span style={{ width: 1, height: 24, background: 'var(--line)', margin: '0 6px' }} />
-        {actions.map((a) => (
-          <button
-            key={a.id}
-            className="btn ghost"
-            data-ui-id={`sketch.constrain.${a.id}`}
-            disabled={!a.enabled}
-            onClick={a.run}
-            title={a.key ? `${a.label} (${a.key})` : a.label}
-          >
-            {a.label}
-          </button>
-        ))}
-        <button
-          className="btn ghost"
-          data-ui-id="sketch.construction"
-          disabled={!curves.length || curves.length !== selection.size}
-          onClick={toggleConstruction}
-        >
-          Construction
-        </button>
+        {actions
+          .filter((a) => a.id === 'dimension')
+          .map((a) => (
+            <button
+              key={a.id}
+              className="btn ghost wide-only"
+              data-ui-id={`sketch.constrain.${a.id}`}
+              disabled={!a.enabled}
+              onClick={a.run}
+              title={`${a.label} (${a.key})`}
+            >
+              {a.label}
+            </button>
+          ))}
+        <ConstrainMenu
+          actions={[
+            ...actions,
+            {
+              id: 'construction',
+              label: 'Construction',
+              enabled: !!curves.length && curves.length === selection.size,
+              run: toggleConstruction,
+            },
+            {
+              id: 'mirror',
+              label: 'Mirror across line',
+              enabled: mirrorAxis !== null,
+              run: mirror,
+            },
+          ]}
+        />
         <button
           className="btn ghost icon"
           data-ui-id="sketch.delete"
@@ -589,7 +749,8 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
         <button
           className="btn cta"
           data-ui-id="sketch.done"
-          style={{ marginLeft: 'auto' }}
+          title="Done (Enter)"
+          style={{ marginLeft: 'auto', flex: 'none', position: 'sticky', right: 0 }}
           onClick={onDone}
         >
           Done
@@ -714,15 +875,34 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
           })}
           <Origin v={v} selected={selection.has(ORIGIN)} />
           <Preview v={v} s={shown} tool={tool} pending={pending} cursor={cursor} />
+          {tool === 'trim' && trimAt && <TrimPreview v={v} s={committed} at={trimAt} />}
           {cursor?.snap &&
             tool !== 'select' &&
             (() => {
               const [x, y] = scr(v, shown, cursor.snap);
               return (
-                <circle cx={x} cy={y} r={8} fill="none" stroke="var(--brand)" strokeWidth={2} />
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={8}
+                  fill="none"
+                  stroke="var(--brand-strong)"
+                  strokeWidth={2}
+                />
               );
             })()}
         </svg>
+        {typed !== null && canType && cursor && (
+          <TypedSize
+            at={toScreen(v, cursor.x, cursor.y)}
+            initial={typed}
+            hint={tool === 'rect' ? 'W, H' : tool === 'circle' ? 'Radius' : 'Length'}
+            onDone={(nums) => {
+              setTyped(null);
+              if (nums) placeTyped(nums);
+            }}
+          />
+        )}
         {editing && (
           <DimensionInput
             key={editing}
@@ -755,7 +935,7 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
             borderRadius: 10,
             background: 'var(--surface)',
             border: '1px solid var(--line)',
-            fontSize: 12,
+            fontSize: 'var(--text-sm)',
           }}
         >
           <span
@@ -780,12 +960,12 @@ export function SketchEditor({ feature, solver, onCommit, onDone, onMessage }: P
               position: 'absolute',
               right: 12,
               bottom: 12,
-              fontSize: 12,
+              fontSize: 'var(--text-sm)',
               color: 'var(--muted)',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {fmt(cursor.x)}, {fmt(cursor.y)} mm
+            {fmt(cursor.x)}, {fmt(cursor.y)} mm{canType && ' · Type a size'}
           </div>
         )}
       </div>
@@ -868,8 +1048,8 @@ function Axes({ v }: { v: View }) {
   const [ox, oy] = toScreen(v, 0, 0);
   return (
     <g aria-hidden="true" opacity={0.6}>
-      <line x1={0} x2={v.w} y1={oy} y2={oy} stroke="#C2261C" strokeWidth={1} />
-      <line x1={ox} x2={ox} y1={0} y2={v.h} stroke="#028090" strokeWidth={1} />
+      <line x1={0} x2={v.w} y1={oy} y2={oy} stroke="var(--axis)" strokeWidth={1} />
+      <line x1={ox} x2={ox} y1={0} y2={v.h} stroke="var(--axis)" strokeWidth={1} />
     </g>
   );
 }
@@ -882,14 +1062,109 @@ function Origin({ v, selected }: { v: View; selected: boolean }) {
       cx={x}
       cy={y}
       r={selected ? 6 : 4.5}
-      fill={selected ? 'var(--brand)' : 'var(--ink)'}
+      fill={selected ? 'var(--brand-strong)' : 'var(--ink)'}
       stroke="var(--surface)"
       strokeWidth={1.5}
     />
   );
 }
 
+/** A size readout next to the shape being drawn, in mm. */
+function SizeLabel({
+  x,
+  y,
+  text,
+  anchor = 'middle',
+}: {
+  x: number;
+  y: number;
+  text: string;
+  anchor?: 'middle' | 'start';
+}) {
+  return (
+    <text
+      x={x}
+      y={y + 4}
+      textAnchor={anchor}
+      fontSize={12}
+      fontWeight={600}
+      fill="var(--sel)"
+      stroke="var(--surface)"
+      strokeWidth={4}
+      paintOrder="stroke"
+      data-ui-id="sketch.preview.size"
+      style={{ pointerEvents: 'none' }}
+    >
+      {text}
+    </text>
+  );
+}
+
 /** Rubber-band preview of what the next click will draw. */
+/** The piece a trim click would remove, drawn in red. */
+function TrimPreview({
+  v,
+  s,
+  at,
+}: {
+  v: View;
+  s: Sketch;
+  at: { id: SketchId; x: number; y: number };
+}) {
+  const span = trimSpan(s, at.id, at.x, at.y);
+  if (!span) return null;
+  const style = {
+    stroke: 'var(--red)',
+    strokeWidth: 4,
+    strokeLinecap: 'round',
+    fill: 'none',
+    opacity: 0.85,
+  } as const;
+  if (span.kind === 'line') {
+    const [ax, ay] = toScreen(v, span.a.x, span.a.y);
+    const [bx, by] = toScreen(v, span.b.x, span.b.y);
+    return <line data-ui-id="sketch.trim.preview" x1={ax} y1={ay} x2={bx} y2={by} {...style} />;
+  }
+  const n = Math.max(8, Math.ceil(span.sweep / 0.05));
+  const pts: string[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = span.from + (span.sweep * i) / n;
+    const [x, y] = toScreen(
+      v,
+      span.center.x + span.radius * Math.cos(t),
+      span.center.y + span.radius * Math.sin(t),
+    );
+    pts.push(`${x},${y}`);
+  }
+  return <polyline data-ui-id="sketch.trim.preview" points={pts.join(' ')} {...style} />;
+}
+
+/** Half the slot's width: how far the third click is from the line through the centres. */
+function slotRadius(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  p: { x: number; y: number },
+) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 1e-9) return 0;
+  return Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / len;
+}
+
+/** Points around a slot outline, for the preview. */
+function slotOutline(a: { x: number; y: number }, b: { x: number; y: number }, r: number) {
+  const t = Math.atan2(b.y - a.y, b.x - a.x);
+  const out: [number, number][] = [];
+  for (let i = 0; i <= 16; i++) {
+    const u = t - Math.PI / 2 + (Math.PI * i) / 16;
+    out.push([b.x + r * Math.cos(u), b.y + r * Math.sin(u)]);
+  }
+  for (let i = 0; i <= 16; i++) {
+    const u = t + Math.PI / 2 + (Math.PI * i) / 16;
+    out.push([a.x + r * Math.cos(u), a.y + r * Math.sin(u)]);
+  }
+  return out;
+}
+
 function Preview({
   v,
   s,
@@ -916,19 +1191,69 @@ function Preview({
   void s;
   switch (tool) {
     case 'line':
-      return <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />;
-    case 'rect':
       return (
-        <rect
-          x={Math.min(ax, cx)}
-          y={Math.min(ay, cy)}
-          width={Math.abs(cx - ax)}
-          height={Math.abs(cy - ay)}
-          {...style}
-        />
+        <>
+          <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />
+          <SizeLabel
+            x={(ax + cx) / 2}
+            y={(ay + cy) / 2 - 12}
+            text={fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}
+          />
+        </>
       );
-    case 'circle':
-      return <circle cx={ax} cy={ay} r={Math.hypot(cx - ax, cy - ay)} {...style} />;
+    case 'rect': {
+      const w = Math.abs(cursor.x - a.x);
+      const h = Math.abs(cursor.y - a.y);
+      const left = Math.min(ax, cx);
+      const top = Math.min(ay, cy);
+      const right = Math.max(ax, cx);
+      const bottom = Math.max(ay, cy);
+      return (
+        <>
+          <rect x={left} y={top} width={right - left} height={bottom - top} {...style} />
+          <SizeLabel x={(left + right) / 2} y={top - 12} text={fmt(w)} />
+          <SizeLabel x={right + 8} y={(top + bottom) / 2} text={fmt(h)} anchor="start" />
+        </>
+      );
+    }
+    case 'circle': {
+      const r = Math.hypot(cx - ax, cy - ay);
+      return (
+        <>
+          <circle cx={ax} cy={ay} r={r} {...style} />
+          <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} strokeDasharray="2 3" />
+          <SizeLabel
+            x={(ax + cx) / 2}
+            y={(ay + cy) / 2 - 12}
+            text={`R${fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}`}
+          />
+        </>
+      );
+    }
+    case 'slot': {
+      if (pending.length === 1)
+        return (
+          <>
+            <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />
+            <SizeLabel
+              x={(ax + cx) / 2}
+              y={(ay + cy) / 2 - 12}
+              text={fmt(Math.hypot(cursor.x - a.x, cursor.y - a.y))}
+            />
+          </>
+        );
+      const b = pending[1]!;
+      const r = slotRadius(a, b, cursor);
+      const [bx, by] = toScreen(v, b.x, b.y);
+      const pts = slotOutline(a, b, r).map(([x, y]) => toScreen(v, x, y).join(','));
+      return (
+        <>
+          <polygon points={pts.join(' ')} {...style} />
+          <line x1={ax} y1={ay} x2={bx} y2={by} {...style} strokeDasharray="2 3" />
+          <SizeLabel x={cx + 10} y={cy - 10} text={`W${fmt(2 * r)}`} anchor="start" />
+        </>
+      );
+    }
     case 'arc': {
       if (pending.length === 1) return <line x1={ax} y1={ay} x2={cx} y2={cy} {...style} />;
       const st = pending[1]!;
@@ -955,6 +1280,7 @@ const GLYPH: Partial<Record<SketchConstraint['kind'], string>> = {
   vertical: 'V',
   parallel: '∥',
   perpendicular: '⊥',
+  tangent: 'T',
   equal: '=',
   fix: '⌖',
   coincident: '•',
@@ -1021,7 +1347,7 @@ function Glyphs({
   const out: React.ReactElement[] = [];
   for (const c of constraints) {
     const color = selection.has(c.id)
-      ? 'var(--brand)'
+      ? 'var(--brand-strong)'
       : problems.has(c.id)
         ? 'var(--red)'
         : 'var(--muted)';
@@ -1120,6 +1446,75 @@ function Glyphs({
   return <g>{out}</g>;
 }
 
+/** A size typed mid-shape, e.g. "40, 20" for a rectangle. Escape cancels. */
+function TypedSize({
+  at,
+  initial,
+  hint,
+  onDone,
+}: {
+  at: readonly [number, number];
+  initial: string;
+  hint: string;
+  onDone: (nums: number[] | null) => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const [bad, setBad] = useState(false);
+  // Pinned where the field opened, so it does not chase the cursor.
+  const [pos] = useState(at);
+  const parse = () => {
+    const nums = draft
+      .split(/[\s,x×*]+/i)
+      .filter(Boolean)
+      .map(Number);
+    return nums.length && nums.length <= 2 && nums.every((n) => Number.isFinite(n) && n > 0)
+      ? nums
+      : null;
+  };
+  return (
+    <input
+      autoFocus
+      aria-label={hint}
+      aria-invalid={bad}
+      placeholder={hint}
+      data-ui-id="sketch.typed"
+      inputMode="decimal"
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setBad(false);
+      }}
+      onFocus={(e) => {
+        const el = e.currentTarget;
+        el.setSelectionRange(el.value.length, el.value.length);
+      }}
+      onBlur={() => onDone(null)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') onDone(null);
+        if (e.key !== 'Enter') return;
+        const nums = parse();
+        if (nums) onDone(nums);
+        else setBad(true);
+      }}
+      style={{
+        position: 'absolute',
+        left: pos[0] + 14,
+        top: pos[1] + 14,
+        width: 96,
+        height: 30,
+        padding: '0 8px',
+        border: `2px solid ${bad ? 'var(--red)' : 'var(--brand-strong)'}`,
+        borderRadius: 8,
+        background: 'var(--surface)',
+        fontWeight: 600,
+        fontSize: 'var(--text-md)',
+      }}
+    />
+  );
+}
+
 function DimensionInput({
   v,
   s,
@@ -1167,12 +1562,117 @@ function DimensionInput({
         width: 80,
         height: 30,
         textAlign: 'center',
-        border: '2px solid var(--brand)',
+        border: '2px solid var(--brand-strong)',
         borderRadius: 8,
         background: 'var(--surface)',
         fontWeight: 600,
-        fontSize: 13,
+        fontSize: 'var(--text-md)',
       }}
     />
+  );
+}
+
+type MenuAction = { id: string; label: string; key?: string; enabled: boolean; run: () => void };
+
+/**
+ * The constraints in one menu, so the sketch toolbar stays on one row. The
+ * button names how many apply to the current selection.
+ */
+function ConstrainMenu({ actions }: { actions: MenuAction[] }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const ready = actions.filter((a) => a.enabled).length;
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    const onPointer = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    // Capture, so Escape closes the menu without also clearing the selection.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      box.current?.querySelector<HTMLButtonElement>('[aria-haspopup]')?.focus();
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+  return (
+    <div ref={box} style={{ position: 'relative', flex: 'none' }}>
+      <button
+        className="btn ghost"
+        data-ui-id="sketch.constrain"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Constrain
+        {ready > 0 && (
+          <span
+            style={{
+              minWidth: 18,
+              height: 18,
+              padding: '0 5px',
+              borderRadius: 9,
+              background: 'var(--minttint)',
+              color: 'var(--accenttext)',
+              fontSize: 'var(--text-xs)',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {ready}
+          </span>
+        )}
+        <Icon name="chevronDown" size={14} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Constraints"
+          className="pop"
+          style={{
+            position: 'fixed',
+            marginTop: 4,
+            zIndex: 20,
+            width: 220,
+            padding: 6,
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            borderRadius: 12,
+            boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+          }}
+        >
+          {actions.map((a) => (
+            <button
+              key={a.id}
+              role="menuitem"
+              className="btn ghost"
+              data-ui-id={
+                a.id === 'construction' ? 'sketch.construction' : `sketch.constrain.menu.${a.id}`
+              }
+              disabled={!a.enabled}
+              onClick={() => {
+                a.run();
+                setOpen(false);
+              }}
+              style={{ width: '100%', justifyContent: 'space-between' }}
+            >
+              {a.label}
+              {a.key && (
+                <kbd style={{ color: 'var(--muted)', fontFamily: 'var(--mono)' }}>{a.key}</kbd>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

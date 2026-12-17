@@ -7,9 +7,9 @@ A free, open source parametric CAD app that keeps the classic workflow
 modeling core runs on the desktop and in the browser, and every action is a
 typed, undoable command that people, scripts and AI agents share.
 
-> Early days. This is the MVP foundation: sketch a rectangle, extrude it,
-> round its edges, edit anything in the tree, undo, save `.spcad`, and export
-> STEP or STL.
+> Early days. This is the MVP foundation: sketch a rectangle on any plane or on top of the part, extrude or revolve it,
+> cut pockets, drill plain, counterbored or countersunk holes, repeat or mirror them, round or bevel its edges, hollow it out, edit anything in the tree, undo, save `.spcad`, and export
+> STEP, STL or 3MF.
 
 ## Try it
 
@@ -52,8 +52,9 @@ node packages/mcp/dist/sparrowcad-mcp.mjs path/to/part.spcad
 To add it to Claude Code: `claude mcp add sparrowcad -- node $PWD/packages/mcp/dist/sparrowcad-mcp.mjs $PWD/part.spcad`.
 For Claude Desktop or another client, use the same `node … file.spcad` command.
 
-Tools: `get_tree`, `add_feature`, `set_parameter`, `preview_changes`,
-`apply_changes`, `discard_changes`, `undo`, `export`. Edits are staged until
+Tools: `get_tree`, `add_feature`, `set_parameter`, `move_feature`,
+`preview_changes`, `apply_changes`, `discard_changes`, `undo`, `export`. Edits
+are staged until
 `apply_changes`, which saves them as one undo step marked as an assistant edit.
 Reopen the file in the app to see them.
 

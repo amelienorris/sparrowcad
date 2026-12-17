@@ -8,13 +8,19 @@ import {
   addConstraint,
   addPoint,
   addRectangle,
+  addSlot,
   createDocument,
   emptySketch,
   findFeature,
+  hole,
+  holeCenters,
+  pattern,
+  mirror,
   newId,
   nextName,
   readSpcad,
   writeSpcad,
+  stlTo3mf,
   type Command,
   type Feature,
   type FeatureStatus,
@@ -45,18 +51,67 @@ export type PlaneName = 'top' | 'front' | 'right';
 
 export type SketchShape =
   | { kind: 'rectangle'; width: number; height: number; center?: [number, number] }
-  | { kind: 'circle'; radius: number; center?: [number, number] };
+  | { kind: 'circle'; radius: number; center?: [number, number] }
+  /** A lone point: where a hole goes. */
+  | { kind: 'point'; center: [number, number] }
+  /** Straight sides with round ends; length is between the end centres. */
+  | { kind: 'slot'; length: number; width: number; center?: [number, number]; angle?: number };
 
 export type FeatureSpec =
-  | { type: 'sketch'; name?: string; plane?: PlaneName; shapes: SketchShape[] }
   | {
-      type: 'extrude';
+      type: 'sketch';
+      name?: string;
+      plane?: PlaneName;
+      /** mm along the plane normal: 10 puts a top sketch on a 10 mm tall part. */
+      offset?: number;
+      shapes: SketchShape[];
+    }
+  | {
+      type: 'extrude' | 'cut';
       name?: string;
       sketch: string;
       depth: number;
       direction?: ExtrudeDirection;
     }
-  | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] };
+  | {
+      type: 'revolve';
+      name?: string;
+      sketch: string;
+      angle?: number;
+      axis?: 'horizontal' | 'vertical';
+    }
+  | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
+  | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
+  | { type: 'shell'; name?: string; thickness: number; faces: string[] }
+  | {
+      type: 'mirror';
+      name?: string;
+      /** Extrudes, cuts or holes to mirror, by name or id. */
+      features: string[];
+      across?: 'vertical' | 'horizontal';
+    }
+  | {
+      type: 'pattern';
+      name?: string;
+      /** Extrudes, cuts or holes to repeat, by name or id. */
+      features: string[];
+      kind?: 'linear' | 'circular';
+      count: number;
+      spacing?: number;
+      direction?: number;
+      angle?: number;
+    }
+  | {
+      type: 'hole';
+      name?: string;
+      sketch: string;
+      diameter: number;
+      /** Omit to go all the way through. */
+      depth?: number;
+      flip?: boolean;
+      counterbore?: { diameter: number; depth: number };
+      countersink?: { diameter: number; angle: number };
+    };
 
 /** A change waiting for apply_changes. */
 export interface PendingChange {
@@ -75,6 +130,8 @@ export interface FeatureView {
 export interface BodyView {
   volume: number;
   bbox: { min: readonly number[]; max: readonly number[] };
+  /** Generated face names, for shells. */
+  faces: string[];
   edges: string[];
 }
 
@@ -164,6 +221,38 @@ export class AgentSession {
     return { feature: f.name, pending: this.summaries() };
   }
 
+  /** Moves a feature directly above or below another one, or to the top or bottom of the tree. */
+  async moveFeature(
+    ref: string,
+    where: { above?: string; below?: string; to?: 'top' | 'bottom' },
+  ): Promise<{ feature: string; order: string[]; pending: string[] }> {
+    await this.reloadIfChanged();
+    const doc = this.staged();
+    const f = resolveFeature(doc, ref);
+    const given = [where.above, where.below, where.to].filter((x) => x !== undefined);
+    if (given.length !== 1) throw new CommandError('Give one of above, below or to.');
+    const list = doc.part.features;
+    let to: number;
+    let place: string;
+    if (where.to) {
+      to = where.to === 'top' ? 0 : list.length;
+      place = `to the ${where.to}`;
+    } else {
+      const other = resolveFeature(doc, (where.above ?? where.below)!);
+      if (other.id === f.id) throw new CommandError('Pick a different feature to move next to.');
+      const at = list.findIndex((x) => x.id === other.id);
+      to = where.above !== undefined ? at : at + 1;
+      place = `${where.above !== undefined ? 'above' : 'below'} ${other.name}`;
+    }
+    const cmd: Command = { type: 'feature.move', id: f.id, to };
+    this.stage(`Move ${f.name} ${place}`, [cmd]);
+    return {
+      feature: f.name,
+      order: this.staged().part.features.map((x) => x.name),
+      pending: this.summaries(),
+    };
+  }
+
   /** Rebuilds the staged document. The file and the undo history do not change. */
   async previewChanges(): Promise<{
     pending: string[];
@@ -213,7 +302,10 @@ export class AgentSession {
    * Exports the applied document (not pending changes) next to the .spcad file.
    * Only a file name is taken, so exports cannot land anywhere else.
    */
-  async export(format: ExportFormat, fileName?: string): Promise<{ file: string; bytes: number }> {
+  async export(
+    format: ExportFormat | '3mf',
+    fileName?: string,
+  ): Promise<{ file: string; bytes: number }> {
     await this.reloadIfChanged();
     const result = await this.rebuilder.rebuild(this.doc);
     if (!result.body)
@@ -226,9 +318,10 @@ export class AgentSession {
     let name = basename(fileName?.trim() || basename(this.path, extname(this.path)));
     if (extname(name).toLowerCase() !== ext) name += ext;
     const file = join(dirname(this.path), name);
-    const out = await this.rebuilder.export(result.body.shape, format);
-    await writeFile(file, out.data);
-    return { file, bytes: out.data.byteLength };
+    const out = await this.rebuilder.export(result.body.shape, format === '3mf' ? 'stl' : format);
+    const data = format === '3mf' ? stlTo3mf(out.data, this.doc.name) : out.data;
+    await writeFile(file, data);
+    return { file, bytes: data.byteLength };
   }
 
   private summaries() {
@@ -289,6 +382,7 @@ function bodyView(r: RebuildResult): BodyView | null {
   return {
     volume: round(volume),
     bbox: { min: bbox.min.map(round), max: bbox.max.map(round) },
+    faces: [...new Set(r.body.mesh.faceNames)],
     edges: r.body.mesh.edgeNames,
   };
 }
@@ -320,19 +414,33 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         type: 'sketch',
         name,
         plane: PLANES[spec.plane ?? 'top'],
+        ...(spec.offset ? { offset: spec.offset } : {}),
         sketch: buildSketch(spec.shapes),
       };
     }
-    case 'extrude': {
+    case 'extrude':
+    case 'cut': {
       const sketch = resolveFeature(doc, spec.sketch);
       if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
       return {
         id: newId(),
-        type: 'extrude',
+        type: spec.type,
         name,
         sketch: sketch.id,
         depth: spec.depth,
         direction: spec.direction ?? 'one',
+      };
+    }
+    case 'revolve': {
+      const sketch = resolveFeature(doc, spec.sketch);
+      if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
+      return {
+        id: newId(),
+        type: 'revolve',
+        name,
+        sketch: sketch.id,
+        axis: { kind: spec.axis ?? 'vertical' },
+        angle: spec.angle ?? 360,
       };
     }
     case 'fillet':
@@ -343,6 +451,58 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         radius: spec.radius,
         edges: edgeSelector(spec.edges ?? 'all'),
       };
+    case 'mirror': {
+      const base = mirror(
+        doc,
+        spec.features.map((r) => resolveFeature(doc, r)),
+      );
+      return { ...base, name, across: spec.across ?? base.across };
+    }
+    case 'pattern': {
+      const base = pattern(
+        doc,
+        spec.features.map((r) => resolveFeature(doc, r)),
+      );
+      return {
+        ...base,
+        name,
+        kind: spec.kind ?? 'linear',
+        count: spec.count,
+        spacing: spec.spacing ?? base.spacing,
+        direction: spec.direction ?? base.direction,
+        angle: spec.angle ?? base.angle,
+      };
+    }
+    case 'hole': {
+      const sketch = resolveFeature(doc, spec.sketch);
+      if (sketch.type !== 'sketch') throw new CommandError(`${sketch.name} is not a sketch.`);
+      if (spec.counterbore && spec.countersink)
+        throw new CommandError('A hole takes a counterbore or a countersink, not both.');
+      const base = hole(doc, sketch);
+      return {
+        ...base,
+        name,
+        diameter: spec.diameter,
+        depth: spec.depth ?? base.depth,
+        through: spec.depth === undefined,
+        flip: spec.flip ?? false,
+        kind: spec.counterbore ? 'counterbore' : spec.countersink ? 'countersink' : 'simple',
+        counterbore: spec.counterbore ?? base.counterbore,
+        countersink: spec.countersink ?? base.countersink,
+      };
+    }
+    case 'shell':
+      if (!spec.faces.length)
+        throw new CommandError('Pick at least one face to leave open, by a name from get_tree.');
+      return { id: newId(), type: 'shell', name, thickness: spec.thickness, faces: spec.faces };
+    case 'chamfer':
+      return {
+        id: newId(),
+        type: 'chamfer',
+        name,
+        distance: spec.distance,
+        edges: edgeSelector(spec.edges ?? 'all'),
+      };
   }
 }
 
@@ -351,13 +511,25 @@ function buildSketch(shapes: SketchShape[]): Sketch {
   let s = emptySketch();
   for (const shape of shapes) {
     const [cx, cy] = shape.center ?? [0, 0];
-    if (shape.kind === 'rectangle') {
+    if (shape.kind === 'point') {
+      s = addPoint(s, cx, cy).sketch;
+    } else if (shape.kind === 'rectangle') {
       if (!(shape.width > 0 && shape.height > 0))
         throw new CommandError('Rectangles need a width and height above 0 mm.');
       const { width: w, height: h } = shape;
       const r = addRectangle(s, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
       s = addConstraint(r.sketch, { kind: 'length', line: r.ids[4]!, value: w }).sketch;
       s = addConstraint(s, { kind: 'length', line: r.ids[5]!, value: h }).sketch;
+    } else if (shape.kind === 'slot') {
+      if (!(shape.length > 0 && shape.width > 0))
+        throw new CommandError('Slots need a length and width above 0 mm.');
+      const t = ((shape.angle ?? 0) * Math.PI) / 180;
+      const dx = (Math.cos(t) * shape.length) / 2;
+      const dy = (Math.sin(t) * shape.length) / 2;
+      const r = addSlot(s, cx - dx, cy - dy, cx + dx, cy + dy, shape.width / 2);
+      const [c0, c1, , , , , , , e0] = r.ids as [string, string, ...string[]];
+      s = addConstraint(r.sketch, { kind: 'distance', a: c0, b: c1, value: shape.length }).sketch;
+      s = addConstraint(s, { kind: 'radius', curve: e0!, value: shape.width / 2 }).sketch;
     } else {
       if (!(shape.radius > 0)) throw new CommandError('Circles need a radius above 0 mm.');
       const p = addPoint(s, cx, cy);
@@ -376,9 +548,28 @@ function edgeSelector(edges: 'all' | string[]): EdgeSelector {
 
 /** Parameters an assistant can set, per feature type. */
 export const PARAMETERS: Record<Feature['type'], string[]> = {
-  sketch: ['name', 'suppressed', 'plane'],
+  sketch: ['name', 'suppressed', 'plane', 'offset'],
   extrude: ['name', 'suppressed', 'depth', 'direction'],
+  cut: ['name', 'suppressed', 'depth', 'direction'],
+  revolve: ['name', 'suppressed', 'angle', 'axis'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
+  chamfer: ['name', 'suppressed', 'distance', 'edges'],
+  shell: ['name', 'suppressed', 'thickness', 'faces'],
+  mirror: ['name', 'suppressed', 'features', 'across'],
+  pattern: ['name', 'suppressed', 'features', 'kind', 'count', 'spacing', 'direction', 'angle'],
+  hole: [
+    'name',
+    'suppressed',
+    'kind',
+    'diameter',
+    'depth',
+    'through',
+    'flip',
+    'counterboreDiameter',
+    'counterboreDepth',
+    'countersinkDiameter',
+    'countersinkAngle',
+  ],
 };
 
 function parameterCommand(
@@ -409,6 +600,37 @@ function parameterCommand(
       if (!plane) throw new CommandError('Plane is top, front or right.');
       return { type: 'feature.update', id: f.id, params: { plane } };
     }
+    case 'axis':
+      if (value !== 'horizontal' && value !== 'vertical')
+        throw new CommandError('axis is "horizontal" or "vertical" (the sketch\'s own axes).');
+      return { type: 'feature.update', id: f.id, params: { axis: { kind: value } } };
+    case 'counterboreDiameter':
+    case 'counterboreDepth':
+    case 'countersinkDiameter':
+    case 'countersinkAngle': {
+      if (f.type !== 'hole' || typeof value !== 'number')
+        throw new CommandError(`${parameter} is a number.`);
+      const [group, key] = parameter.startsWith('counterbore')
+        ? (['counterbore', parameter.slice(11).toLowerCase()] as const)
+        : (['countersink', parameter.slice(11).toLowerCase()] as const);
+      return {
+        type: 'feature.update',
+        id: f.id,
+        params: { [group]: { ...f[group], [key]: value } },
+      };
+    }
+    case 'features':
+      if (!(Array.isArray(value) && value.every((v) => typeof v === 'string')))
+        throw new CommandError('features is a list of feature names.');
+      return {
+        type: 'feature.update',
+        id: f.id,
+        params: { features: value.map((r) => resolveFeature(doc, r).id) },
+      };
+    case 'faces':
+      if (!(Array.isArray(value) && value.length && value.every((v) => typeof v === 'string')))
+        throw new CommandError('faces is a list of face names from get_tree.');
+      return { type: 'feature.update', id: f.id, params: { faces: value } };
     case 'edges':
       if (value !== 'all' && !(Array.isArray(value) && value.every((v) => typeof v === 'string')))
         throw new CommandError('edges is "all" or a list of edge names from get_tree.');
@@ -431,22 +653,67 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       return {
         ...common,
         plane: PLANE_NAMES[f.plane],
+        offset: f.offset ?? 0,
         lines: count('line'),
         circles: count('circle'),
+        points: holeCenters(f).length,
         arcs: count('arc'),
       };
     }
     case 'extrude':
+    case 'cut':
       return {
         ...common,
         sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
         depth: f.depth,
         direction: f.direction,
       };
+    case 'revolve':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        angle: f.angle,
+        axis: f.axis.kind === 'line' ? 'sketch line' : f.axis.kind,
+      };
     case 'fillet':
       return {
         ...common,
         radius: f.radius,
+        edges: f.edges.kind === 'all' ? 'all' : f.edges.names,
+      };
+    case 'shell':
+      return { ...common, thickness: f.thickness, faces: f.faces };
+    case 'mirror':
+      return {
+        ...common,
+        features: f.features.map((id) => findFeature(doc, id)?.name ?? id),
+        across: f.across,
+      };
+    case 'pattern':
+      return {
+        ...common,
+        features: f.features.map((id) => findFeature(doc, id)?.name ?? id),
+        kind: f.kind,
+        count: f.count,
+        ...(f.kind === 'linear'
+          ? { spacing: f.spacing, direction: f.direction }
+          : { angle: f.angle }),
+      };
+    case 'hole':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        kind: f.kind,
+        diameter: f.diameter,
+        depth: f.through ? 'through' : f.depth,
+        flip: f.flip,
+        ...(f.kind === 'counterbore' ? { counterbore: f.counterbore } : {}),
+        ...(f.kind === 'countersink' ? { countersink: f.countersink } : {}),
+      };
+    case 'chamfer':
+      return {
+        ...common,
+        distance: f.distance,
         edges: f.edges.kind === 'all' ? 'all' : f.edges.names,
       };
   }

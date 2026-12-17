@@ -1,14 +1,23 @@
-import { BooleanOp, OcctError, OcctErrorCode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
+import {
+  BooleanOp,
+  OcctError,
+  OcctErrorCode,
+  type EvolutionData,
+  type OcctKernel,
+  type ShapeHandle,
+} from 'occt-wasm';
 import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
 import {
   PROTOCOL_VERSION,
+  holeOutline,
   planeToWorld,
+  type PlaneFrame,
   PLANE_FRAMES,
   validateRequest,
   type GeometryError,
   type GeometryOp,
   type GeometryRequest,
-  type PlaneId,
+  type Profile,
   type ProfileLoop,
   type Vec2,
   type RequestEnvelope,
@@ -22,8 +31,13 @@ import {
 const OPS: GeometryOp[] = [
   'hello',
   'extrude',
+  'revolve',
   'fuse',
+  'cut',
   'fillet',
+  'chamfer',
+  'shell',
+  'hole',
   'tessellate',
   'measure',
   'export',
@@ -86,6 +100,8 @@ export class OcctGeometryService {
         };
       case 'extrude':
         return { shape: this.extrude(req) };
+      case 'revolve':
+        return { shape: this.revolve(req) };
       case 'fuse': {
         const ids = req.shapes;
         let acc = { shape: this.get(ids[0]!), names: this.names(ids[0]!) };
@@ -108,8 +124,16 @@ export class OcctGeometryService {
         for (const h of temp) this.k.release(h);
         return { shape: this.keep(acc.shape, acc.names) };
       }
+      case 'cut':
+        return { shape: this.cut(req) };
       case 'fillet':
-        return { shape: this.fillet(req) };
+        return { shape: this.edgeOp(req) };
+      case 'chamfer':
+        return { shape: this.edgeOp(req) };
+      case 'shell':
+        return { shape: this.shell(req) };
+      case 'hole':
+        return { shape: this.hole(req) };
       case 'tessellate':
         return this.tessellate(req.shape, req.tolerance ?? 0.05);
       case 'measure': {
@@ -147,16 +171,98 @@ export class OcctGeometryService {
   }
 
   private extrude(req: Extract<GeometryRequest, { op: 'extrude' }>): ShapeId {
-    const { plane } = req.profile;
-    const name = req.name ?? 'extrude';
-    const n = PLANE_FRAMES[plane].normal;
+    const frame = profileFrame(req.profile);
+    const n = frame.normal;
     let dist = req.depth;
     let shift = 0;
     if (req.direction === 'reverse') dist = -req.depth;
     if (req.direction === 'symmetric') shift = -req.depth / 2;
+    const out = this.sweep(
+      loopsOf(req.profile),
+      { ...frame, origin: add(frame.origin, n, shift) },
+      req.name ?? 'extrude',
+      (face) =>
+        this.k.extrudeWithHistory(
+          face,
+          n[0] * dist,
+          n[1] * dist,
+          n[2] * dist,
+          this.k.subShapeHashes(face, 'face', HASH_BOUND),
+          HASH_BOUND,
+        ),
+    );
+    return this.keep(out.shape, out.names);
+  }
+
+  private revolve(req: Extract<GeometryRequest, { op: 'revolve' }>): ShapeId {
+    const frame = profileFrame(req.profile);
+    const { u, v } = frame;
+    const [ox, oy] = req.axis.origin;
+    const [dx, dy] = req.axis.direction;
+    const point = add(add(frame.origin, u, ox), v, oy);
+    const direction = add(scale(u, dx), v, dy);
+    const out = this.sweep(loopsOf(req.profile), frame, req.name ?? 'revolve', (face) =>
+      this.turn(face, point, direction, req.angle),
+    );
+    return this.keep(out.shape, out.names);
+  }
+
+  private turn(face: ShapeHandle, point: Vec3, direction: Vec3, degrees: number) {
+    return this.k.revolveWithHistory(
+      face,
+      { point: xyz(point), direction: xyz(direction) },
+      (degrees * Math.PI) / 180,
+      this.k.subShapeHashes(face, 'face', HASH_BOUND),
+      HASH_BOUND,
+    );
+  }
+
+  /**
+   * Turns each hole's outline round its axis and cuts it from the shape. The
+   * outline lies in the plane through the axis and the sketch's u direction.
+   */
+  private hole(req: Extract<GeometryRequest, { op: 'hole' }>): ShapeId {
+    const body = { shape: this.get(req.shape), names: this.names(req.shape) };
+    const name = req.name ?? 'hole';
+    const plane = PLANE_FRAMES[req.plane];
+    const down = scale(plane.normal, req.flip ? 1 : -1);
+    const outline = holeOutline(req.hole);
+    const tools: Named[] = [];
+    try {
+      for (const c of req.centers) {
+        const origin = add(planeToWorld(req.plane, c.at), plane.normal, req.start);
+        const frame = { origin, u: plane.u, v: down, normal: cross(plane.u, down) };
+        const loop: ProfileLoop = {
+          kind: 'segments',
+          segments: outline.map((s) => ({ ...s, kind: 'line', tag: `${s.tag}.${c.tag}` })),
+        };
+        tools.push(this.sweep([loop], frame, name, (face) => this.turn(face, origin, down, 360)));
+      }
+      const out = this.cutAll(body, tools);
+      return this.keep(out.shape, out.names);
+    } finally {
+      for (const t of tools) this.k.release(t.shape);
+    }
+  }
+
+  /**
+   * Makes a face from loops laid out in a frame, sweeps it with `make` and
+   * names the result: sides after the curves that made them, caps after the
+   * outline's first tag.
+   */
+  private sweep(
+    loops: ProfileLoop[],
+    frame: PlaneFrame,
+    name: string,
+    make: (face: ShapeHandle) => EvolutionData,
+  ): Named {
     const at = (p: Vec2) => {
-      const w = planeToWorld(plane, p);
-      return { x: w[0] + n[0] * shift, y: w[1] + n[1] * shift, z: w[2] + n[2] * shift };
+      const { origin: o, u, v } = frame;
+      return xyz([
+        o[0] + p[0] * u[0] + p[1] * v[0],
+        o[1] + p[0] * u[1] + p[1] * v[1],
+        o[2] + p[0] * u[2] + p[1] * v[2],
+      ]);
     };
 
     const temp: ShapeHandle[] = [];
@@ -164,21 +270,7 @@ export class OcctGeometryService {
     // Each profile edge we make, with the tag of the curve it came from.
     const tagged: { edge: ShapeHandle; tag: string; loop: number }[] = [];
     try {
-      const loops: ProfileLoop[] =
-        req.profile.kind === 'polygon'
-          ? [
-              {
-                kind: 'segments',
-                segments: req.profile.points.map((p, i, pts) => ({
-                  kind: 'line',
-                  from: p,
-                  to: pts[(i + 1) % pts.length]!,
-                  tag: `e${i}`,
-                })),
-              },
-            ]
-          : [req.profile.outer, ...req.profile.holes];
-      const wires = loops.map((loop, li) => this.wire(plane, loop, at, t, tagged, li));
+      const wires = loops.map((loop, li) => this.wire(frame.normal, loop, at, t, tagged, li));
       let face = t(this.k.makeFace(wires[0]!));
       if (wires.length > 1) face = t(this.k.addHolesInFace(face, wires.slice(1)));
 
@@ -198,14 +290,7 @@ export class OcctGeometryService {
       const outerTags = tagged.filter((x) => x.loop === 0).map((x) => x.tag);
       const cap = [...outerTags].sort()[0] ?? 'profile';
 
-      const ev = this.k.extrudeWithHistory(
-        face,
-        n[0] * dist,
-        n[1] * dist,
-        n[2] * dist,
-        this.k.subShapeHashes(face, 'face', HASH_BOUND),
-        HASH_BOUND,
-      );
+      const ev = make(face);
       const names = carryNames(
         this.k,
         ev,
@@ -218,7 +303,7 @@ export class OcctGeometryService {
         },
         `${name}/face`,
       );
-      return this.keep(ev.result, names);
+      return { shape: ev.result, names };
     } finally {
       for (const h of temp) this.k.release(h);
     }
@@ -226,7 +311,7 @@ export class OcctGeometryService {
 
   /** Builds a closed wire. Edges go through t() for release and into `tagged`. */
   private wire(
-    plane: PlaneId,
+    normal: Vec3,
     loop: ProfileLoop,
     at: (p: Vec2) => { x: number; y: number; z: number },
     t: <H extends ShapeHandle>(h: H) => H,
@@ -234,8 +319,7 @@ export class OcctGeometryService {
     li: number,
   ): ShapeHandle {
     if (loop.kind === 'circle') {
-      const n = PLANE_FRAMES[plane].normal;
-      const edge = t(this.k.makeCircleEdge(at(loop.center), xyz(n), loop.radius));
+      const edge = t(this.k.makeCircleEdge(at(loop.center), xyz(normal), loop.radius));
       tagged.push({ edge, tag: loop.tag ?? `loop${li}`, loop: li });
       return t(this.k.makeWire([edge]));
     }
@@ -251,12 +335,45 @@ export class OcctGeometryService {
     return t(this.k.makeWire(edges));
   }
 
-  private fillet(req: Extract<GeometryRequest, { op: 'fillet' }>): ShapeId {
+  private cut(req: Extract<GeometryRequest, { op: 'cut' }>): ShapeId {
+    const body = { shape: this.get(req.shape), names: this.names(req.shape) };
+    const tools = req.tools.map((id) => ({ shape: this.get(id), names: this.names(id) }));
+    const out = this.cutAll(body, tools);
+    return this.keep(out.shape, out.names);
+  }
+
+  /** Cuts tools from a body one by one. The caller owns the inputs and the result. */
+  private cutAll(body: Named, tools: Named[]): Named {
+    let acc = body;
+    const temp: ShapeHandle[] = [];
+    try {
+      for (const tool of tools) {
+        const hashes = [acc, tool].flatMap((x) =>
+          this.k.subShapeHashes(x.shape, 'face', HASH_BOUND),
+        );
+        const ev = this.k.booleanOp(BooleanOp.Cut, [acc.shape], [tool.shape], {
+          simplifyAngularTolerance: 1e-6,
+          inputFaceHashes: hashes,
+          hashUpperBound: HASH_BOUND,
+        });
+        temp.push(ev.result);
+        const names = carryNames(this.k, ev, [acc, tool], () => {}, 'cut/new');
+        acc = { shape: ev.result, names };
+      }
+      temp.pop();
+      return acc;
+    } finally {
+      for (const h of temp) this.k.release(h);
+    }
+  }
+
+  /** Fillet or chamfer: both replace edges with new faces named after them. */
+  private edgeOp(req: Extract<GeometryRequest, { op: 'fillet' | 'chamfer' }>): ShapeId {
     const src = this.get(req.shape);
     const srcNames = this.names(req.shape);
     if (this.k.subShapeCount(src, 'solid') === 0)
-      throw new ServiceError('BAD_REQUEST', 'fillet needs a solid');
-    const name = req.name ?? 'fillet';
+      throw new ServiceError('BAD_REQUEST', `${req.op} needs a solid`);
+    const name = req.name ?? req.op;
     const all = edgeNames(this.k, src, srcNames);
     const edges = this.k.getSubShapes(src, 'edge');
     try {
@@ -267,13 +384,13 @@ export class OcctGeometryService {
           throw new ServiceError('NOT_FOUND', `missing edges: ${missing.join(', ')}`);
         picked = positions;
       }
-      const ev = this.k.filletWithHistory(
-        src,
-        picked.map((i) => edges[i]!),
-        req.radius,
-        this.k.subShapeHashes(src, 'face', HASH_BOUND),
-        HASH_BOUND,
-      );
+      const hashes = this.k.subShapeHashes(src, 'face', HASH_BOUND);
+      const chosen = picked.map((i) => edges[i]!);
+      const ev =
+        req.op === 'fillet'
+          ? this.k.filletWithHistory(src, chosen, req.radius, hashes, HASH_BOUND)
+          : this.k.chamferWithHistory(src, chosen, req.distance, hashes, HASH_BOUND);
+      const made = req.op === 'fillet' ? 'round' : 'bevel';
       const names = carryNames(
         this.k,
         ev,
@@ -281,7 +398,7 @@ export class OcctGeometryService {
         (out) => {
           for (const g of historyGroups(ev.edgeGeneratedIndexed)) {
             const edge = all[g.sub] ?? 'edge';
-            for (const pos of g.faces) out[pos] ??= `${name}/round:${edge.replaceAll('|', '&')}`;
+            for (const pos of g.faces) out[pos] ??= `${name}/${made}:${edge.replaceAll('|', '&')}`;
           }
         },
         `${name}/corner`,
@@ -289,6 +406,43 @@ export class OcctGeometryService {
       return this.keep(ev.result, names);
     } finally {
       for (const e of edges) this.k.release(e);
+    }
+  }
+
+  private shell(req: Extract<GeometryRequest, { op: 'shell' }>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    if (this.k.subShapeCount(src, 'solid') === 0)
+      throw new ServiceError('BAD_REQUEST', 'shell needs a solid');
+    const name = req.name ?? 'shell';
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      const ev = this.k.shellWithHistory(
+        src,
+        positions.map((i) => faces[i]!),
+        req.thickness,
+        1e-6,
+        this.k.subShapeHashes(src, 'face', HASH_BOUND),
+        HASH_BOUND,
+      );
+      // An open face becomes the rim and keeps its name; each wall gets an
+      // inside face named after it.
+      const names = carryNames(
+        this.k,
+        ev,
+        [{ shape: src, names: srcNames }],
+        (out) => {
+          for (const g of historyGroups(ev.generatedIndexed))
+            for (const pos of g.faces)
+              out[pos] ??= `${name}/inner:${(srcNames[g.sub] ?? 'face').replaceAll('|', '&')}`;
+        },
+        `${name}/face`,
+      );
+      return this.keep(ev.result, names);
+    } finally {
+      for (const f of faces) this.k.release(f);
     }
   }
 
@@ -360,6 +514,42 @@ export class OcctGeometryService {
 }
 
 const xyz = (p: Vec3) => ({ x: p[0], y: p[1], z: p[2] });
+const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+/** A shape handle with its face names. */
+interface Named {
+  shape: ShapeHandle;
+  names: string[];
+}
+
+/** A profile's plane, moved `offset` along its normal. */
+function profileFrame(profile: Profile): PlaneFrame {
+  const f = PLANE_FRAMES[profile.plane];
+  return { ...f, origin: add(f.origin, f.normal, profile.offset ?? 0) };
+}
+
+/** A profile's outlines, outer first. A polygon becomes lines tagged e0, e1, ... */
+function loopsOf(profile: Profile): ProfileLoop[] {
+  if (profile.kind === 'region') return [profile.outer, ...profile.holes];
+  const pts = profile.points;
+  return [
+    {
+      kind: 'segments',
+      segments: pts.map((p, i) => ({
+        kind: 'line',
+        from: p,
+        to: pts[(i + 1) % pts.length]!,
+        tag: `e${i}`,
+      })),
+    },
+  ];
+}
 
 function toError(e: unknown): GeometryError {
   if (e instanceof ServiceError) return { code: e.code, message: e.message };

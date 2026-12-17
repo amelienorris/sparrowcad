@@ -1,30 +1,62 @@
-import { useState } from 'react';
-import { PLANE_NAMES } from '@sparrowcad/protocol';
-import type { Feature, FeatureStatus, Id, Part } from '@sparrowcad/core';
+import { useEffect, useRef, useState } from 'react';
+import { PLANE_NAMES, type EdgeSelector } from '@sparrowcad/protocol';
+import {
+  holeCenters,
+  type Feature,
+  type FeatureStatus,
+  type Id,
+  type Part,
+} from '@sparrowcad/core';
 import { Icon, type IconName } from './Icon';
 
 const ICON: Record<Feature['type'], IconName> = {
   sketch: 'sketch',
   extrude: 'extrude',
+  revolve: 'revolve',
+  cut: 'cut',
   fillet: 'fillet',
+  chamfer: 'chamfer',
+  shell: 'shell',
+  hole: 'hole',
+  pattern: 'pattern',
+  mirror: 'mirror',
 };
 
 export function describeFeature(f: Feature): string {
   switch (f.type) {
     case 'sketch': {
       const n = f.sketch.geometry.filter((g) => g.kind !== 'point').length;
-      return `Sketch · ${PLANE_NAMES[f.plane]} · ${n === 0 ? 'empty' : `${n} ${n === 1 ? 'curve' : 'curves'}`}`;
+      const p = holeCenters(f).length;
+      const parts = [
+        ...(n ? [`${n} ${n === 1 ? 'curve' : 'curves'}`] : []),
+        ...(p ? [`${p} ${p === 1 ? 'point' : 'points'}`] : []),
+      ];
+      const at = f.offset ? ` ${f.offset > 0 ? '+' : ''}${fmt(f.offset)} mm` : '';
+      return `Sketch · ${PLANE_NAMES[f.plane]}${at} · ${parts.join(' · ') || 'empty'}`;
     }
     case 'extrude':
       return `Extrude · ${fmt(f.depth)} mm`;
+    case 'cut':
+      return `Cut · ${fmt(f.depth)} mm`;
+    case 'revolve':
+      return `Revolve · ${fmt(f.angle)}°`;
     case 'fillet':
-      return `Fillet · R${fmt(f.radius)} · ${
-        f.edges.kind === 'all'
-          ? 'all edges'
-          : `${f.edges.names.length} edge${f.edges.names.length === 1 ? '' : 's'}`
-      }`;
+      return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
+    case 'shell':
+      return `Shell · ${fmt(f.thickness)} mm · ${f.faces.length} open`;
+    case 'mirror':
+      return `Mirror · across ${f.across}`;
+    case 'pattern':
+      return `Pattern · ${f.count} ${f.kind === 'linear' ? 'in a row' : 'round'}`;
+    case 'hole':
+      return `Hole · ⌀${fmt(f.diameter)} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
+    case 'chamfer':
+      return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }
 }
+
+const edgeCount = (e: EdgeSelector) =>
+  e.kind === 'all' ? 'all edges' : `${e.names.length} edge${e.names.length === 1 ? '' : 's'}`;
 
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
 
@@ -36,8 +68,11 @@ interface Props {
   onRollback: (position: number | null) => void;
   onSuppress: (id: Id, suppressed: boolean) => void;
   onDelete: (id: Id) => void;
+  /** Moves a feature to a gap: 0 is above the first feature. */
+  onMove: (id: Id, to: number) => void;
   /** Double-click: open a sketch for editing. */
   onEdit: (id: Id) => void;
+  onRename: (id: Id, name: string) => void;
 }
 
 export function FeatureTree({
@@ -48,23 +83,42 @@ export function FeatureTree({
   onRollback,
   onSuppress,
   onDelete,
+  onMove,
   onEdit,
+  onRename,
 }: Props) {
+  const [renaming, setRenaming] = useState<Id | null>(null);
+  const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
+  const focusRow = (name: string) =>
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLButtonElement>(`[data-ui-id="tree.feature:${CSS.escape(name)}"]`)
+        ?.focus(),
+    );
   const bar = part.rollback ?? part.features.length;
-  const [dragging, setDragging] = useState(false);
+  // What is being dragged: the rollback bar, or a feature by id.
+  const [dragging, setDragging] = useState<'rollback' | Id | null>(null);
   const [over, setOver] = useState<number | null>(null);
 
   const drop = (pos: number) => {
+    const what = dragging;
     setOver(null);
-    setDragging(false);
-    onRollback(pos >= part.features.length ? null : pos);
+    setDragging(null);
+    if (what === 'rollback') onRollback(pos >= part.features.length ? null : pos);
+    else if (what) onMove(what, pos);
+  };
+  // Dropping a feature right above or below itself changes nothing.
+  const pointless = (pos: number) => {
+    if (!dragging || dragging === 'rollback') return false;
+    const i = part.features.findIndex((f) => f.id === dragging);
+    return (pos === i || pos === i + 1) && !(pos === bar && i >= bar);
   };
 
   const gap = (pos: number) => (
     <div
       key={`gap-${pos}`}
       onDragOver={(e) => {
-        if (!dragging) return;
+        if (!dragging || pointless(pos)) return;
         e.preventDefault();
         setOver(pos);
       }}
@@ -74,10 +128,10 @@ export function FeatureTree({
         drop(pos);
       }}
       style={{
-        height: dragging ? 10 : 2,
+        height: 3,
         margin: '0 8px',
         borderRadius: 2,
-        background: over === pos ? 'var(--brand)' : 'transparent',
+        background: over === pos ? 'var(--brand-strong)' : 'transparent',
       }}
     />
   );
@@ -105,7 +159,7 @@ export function FeatureTree({
         }}
       >
         <h2 className="eyebrow">Feature tree</h2>
-        <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
           {part.features.length} {part.features.length === 1 ? 'feature' : 'features'}
         </span>
       </div>
@@ -125,7 +179,7 @@ export function FeatureTree({
             gap: 10,
             padding: '7px 10px',
             color: 'var(--muted)',
-            fontSize: 13,
+            fontSize: 'var(--text-md)',
           }}
         >
           <Icon name="plane" size={18} />
@@ -141,14 +195,28 @@ export function FeatureTree({
             <div key={f.id}>
               {i === bar && (
                 <RollbackBar
-                  onDragStart={() => setDragging(true)}
-                  onDragEnd={() => setDragging(false)}
+                  onDragStart={() => setDragging('rollback')}
+                  onDragEnd={() => setDragging(null)}
                   onMove={(d) => onRollback(clamp(bar + d, part.features.length))}
                 />
               )}
               <div
-                className="tree-row"
+                className={on ? 'tree-row on' : 'tree-row'}
+                onDragOver={(e) => {
+                  if (!dragging) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const pos = e.clientY < r.top + r.height / 2 ? i : i + 1;
+                  if (pointless(pos)) return setOver(null);
+                  e.preventDefault();
+                  setOver(pos);
+                }}
+                onDrop={(e) => {
+                  if (over === null) return;
+                  e.preventDefault();
+                  drop(over);
+                }}
                 style={{
+                  position: 'relative',
                   display: 'flex',
                   alignItems: 'center',
                   borderRadius: 8,
@@ -161,8 +229,51 @@ export function FeatureTree({
                   type="button"
                   data-ui-id={`tree.feature:${f.name}`}
                   aria-pressed={on}
+                  title="Drag to reorder (Alt+↑ ↓)"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', f.name);
+                    setDragging(f.id);
+                  }}
+                  onDragEnd={() => (setDragging(null), setOver(null))}
                   onClick={() => onSelect(f.id)}
                   onDoubleClick={() => onEdit(f.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onSelect(f.id);
+                    setMenu({ id: f.id, x: e.clientX, y: e.clientY });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'F2') {
+                      e.preventDefault();
+                      onSelect(f.id);
+                      setRenaming(f.id);
+                    } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      onSelect(f.id);
+                      setMenu({ id: f.id, x: r.left + 24, y: r.bottom });
+                    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                      e.preventDefault();
+                      onDelete(f.id);
+                    } else if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                      e.preventDefault();
+                      const to = e.key === 'ArrowUp' ? i - 1 : i + 2;
+                      if (to >= 0 && to <= part.features.length) onMove(f.id, to);
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      const next = part.features[i + (e.key === 'ArrowDown' ? 1 : -1)];
+                      if (!next) return;
+                      onSelect(next.id);
+                      e.currentTarget
+                        .closest('[data-ui-id="tree"]')
+                        ?.querySelector<HTMLButtonElement>(
+                          `[data-ui-id="tree.feature:${CSS.escape(next.name)}"]`,
+                        )
+                        ?.focus();
+                    }
+                  }}
                   style={{
                     flex: 1,
                     minWidth: 0,
@@ -185,18 +296,20 @@ export function FeatureTree({
                       minWidth: 0,
                     }}
                   >
+                    {renaming !== f.id && (
+                      <span
+                        style={{
+                          fontSize: 'var(--text-md)',
+                          fontWeight: 500,
+                          textDecoration: f.suppressed ? 'line-through' : 'none',
+                        }}
+                      >
+                        {f.name}
+                      </span>
+                    )}
                     <span
                       style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        textDecoration: f.suppressed ? 'line-through' : 'none',
-                      }}
-                    >
-                      {f.name}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 11,
+                        fontSize: 'var(--text-xs)',
                         color: bad ? 'var(--redtext)' : 'var(--muted)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
@@ -207,30 +320,42 @@ export function FeatureTree({
                     </span>
                   </span>
                 </button>
-                {on && (
-                  <span style={{ display: 'flex', paddingRight: 4 }}>
-                    <button
-                      type="button"
-                      className="btn ghost icon"
-                      style={{ width: 30, height: 30 }}
-                      aria-label={f.suppressed ? 'Unsuppress' : 'Suppress'}
-                      title={f.suppressed ? 'Unsuppress' : 'Suppress'}
-                      onClick={() => onSuppress(f.id, !f.suppressed)}
-                    >
-                      <Icon name={f.suppressed ? 'eyeOff' : 'eye'} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost icon"
-                      style={{ width: 30, height: 30 }}
-                      aria-label="Delete"
-                      title="Delete"
-                      onClick={() => onDelete(f.id)}
-                    >
-                      <Icon name="trash" />
-                    </button>
-                  </span>
+                {renaming === f.id && (
+                  <RenameField
+                    name={f.name}
+                    onDone={(name) => {
+                      setRenaming(null);
+                      if (name !== null && name.trim() && name.trim() !== f.name) {
+                        onRename(f.id, name.trim());
+                        focusRow(name.trim());
+                      } else focusRow(f.name);
+                    }}
+                  />
                 )}
+                <span className="row-actions" style={{ display: 'flex', paddingRight: 4 }}>
+                  <button
+                    type="button"
+                    className="btn ghost icon"
+                    data-ui-id={`tree.suppress:${f.name}`}
+                    style={{ width: 30, height: 30 }}
+                    aria-label={f.suppressed ? `Unsuppress ${f.name}` : `Suppress ${f.name}`}
+                    title={f.suppressed ? 'Unsuppress' : 'Suppress'}
+                    onClick={() => onSuppress(f.id, !f.suppressed)}
+                  >
+                    <Icon name={f.suppressed ? 'eyeOff' : 'eye'} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost icon"
+                    style={{ width: 30, height: 30 }}
+                    data-ui-id={`tree.delete:${f.name}`}
+                    aria-label={`Delete ${f.name}`}
+                    title="Delete (Del)"
+                    onClick={() => onDelete(f.id)}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </span>
               </div>
               {gap(i + 1)}
             </div>
@@ -238,13 +363,176 @@ export function FeatureTree({
         })}
         {bar >= part.features.length && part.features.length > 0 && (
           <RollbackBar
-            onDragStart={() => setDragging(true)}
-            onDragEnd={() => setDragging(false)}
+            onDragStart={() => setDragging('rollback')}
+            onDragEnd={() => setDragging(null)}
             onMove={(d) => onRollback(clamp(bar + d, part.features.length))}
           />
         )}
       </div>
+      {menu &&
+        (() => {
+          const at = part.features.findIndex((x) => x.id === menu.id);
+          const f = part.features[at];
+          if (!f) return null;
+          const items: { id: string; label: string; act: () => void; danger?: boolean }[] = [
+            ...(f.type === 'sketch'
+              ? [{ id: 'edit', label: 'Edit sketch', act: () => onEdit(f.id) }]
+              : []),
+            { id: 'rename', label: 'Rename', act: () => setRenaming(f.id) },
+            ...(at > 0 ? [{ id: 'up', label: 'Move up', act: () => onMove(f.id, at - 1) }] : []),
+            ...(at < part.features.length - 1
+              ? [{ id: 'down', label: 'Move down', act: () => onMove(f.id, at + 2) }]
+              : []),
+            {
+              id: 'suppress',
+              label: f.suppressed ? 'Unsuppress' : 'Suppress',
+              act: () => onSuppress(f.id, !f.suppressed),
+            },
+            { id: 'delete', label: 'Delete', act: () => onDelete(f.id), danger: true },
+          ];
+          return (
+            <RowMenu
+              x={menu.x}
+              y={menu.y}
+              items={items}
+              onClose={(restore) => {
+                setMenu(null);
+                if (restore) focusRow(f.name);
+              }}
+            />
+          );
+        })()}
     </aside>
+  );
+}
+
+const KEYS: Record<string, string> = { rename: 'F2', up: 'Alt+↑', down: 'Alt+↓', delete: 'Del' };
+
+/** Right-click menu for a feature row. Escape or a click elsewhere closes it. */
+function RowMenu({
+  x,
+  y,
+  items,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  items: { id: string; label: string; act: () => void; danger?: boolean }[];
+  onClose: (restoreFocus: boolean) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onClose = (restore: boolean) => close.current(restore);
+    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose(true);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const all = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+        const i = all.indexOf(document.activeElement as HTMLButtonElement);
+        all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      data-ui-id="tree.menu"
+      className="pop"
+      style={{
+        position: 'fixed',
+        left: Math.min(x, window.innerWidth - 188),
+        top: Math.min(y, window.innerHeight - items.length * 34 - 16),
+        zIndex: 40,
+        width: 180,
+        padding: 6,
+        background: 'var(--surface)',
+        border: '1px solid var(--line)',
+        borderRadius: 12,
+        boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+      }}
+    >
+      {items.map((it) => (
+        <button
+          key={it.id}
+          role="menuitem"
+          type="button"
+          className="btn ghost"
+          data-ui-id={`tree.menu.${it.id}`}
+          onClick={() => {
+            onClose(it.id !== 'rename' && it.id !== 'delete' && it.id !== 'edit');
+            it.act();
+          }}
+          style={{
+            width: '100%',
+            height: 32,
+            justifyContent: 'space-between',
+            fontSize: 'var(--text-md)',
+            color: it.danger ? 'var(--redtext)' : undefined,
+          }}
+        >
+          {it.label}
+          {KEYS[it.id] && (
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{KEYS[it.id]}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Inline name editor: Enter keeps, Escape cancels, clicking away keeps. */
+function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const [draft, setDraft] = useState(name);
+  const done = useRef(false);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(v);
+  };
+  return (
+    <input
+      aria-label="Feature name"
+      data-ui-id="tree.rename"
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => finish(draft)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(draft);
+        else if (e.key === 'Escape') finish(null);
+      }}
+      style={{
+        position: 'absolute',
+        left: 38,
+        top: 5,
+        width: 'calc(100% - 120px)',
+        height: 22,
+        padding: '0 6px',
+        fontSize: 'var(--text-md)',
+        fontWeight: 500,
+        border: '1px solid var(--sel)',
+        borderRadius: 6,
+        background: 'var(--surface)',
+        color: 'var(--ink)',
+      }}
+    />
   );
 }
 
@@ -269,7 +557,7 @@ function RollbackBar({
       draggable
       data-ui-id="tree.rollback"
       aria-label="Rollback bar. Use arrow keys to move."
-      title="Drag to roll back"
+      title="Drag up to hide later features"
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', 'rollback');
@@ -292,7 +580,9 @@ function RollbackBar({
       }}
     >
       <span style={{ flex: 1, height: 3, borderRadius: 2, background: 'var(--brand)' }} />
-      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--accenttext)' }}>Rollback</span>
+      <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--accenttext)' }}>
+        Rollback
+      </span>
     </button>
   );
 }

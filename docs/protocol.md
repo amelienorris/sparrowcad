@@ -6,16 +6,21 @@ Current version: **1**.
 Every request travels in an envelope `{ v, id, req }` and gets exactly one
 response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, message } }`.
 
-| Op           | Request                                    | Result                                        |
-| ------------ | ------------------------------------------ | --------------------------------------------- |
-| `hello`      | `clientVersion`                            | `protocolVersion`, `service`, `kernel`, `ops` |
-| `extrude`    | `profile` on a plane, `depth`, `direction` | `shape`                                       |
-| `fuse`       | `shapes` (2 or more)                       | `shape`                                       |
-| `fillet`     | `shape`, `radius`, `edges` selector        | `shape`                                       |
-| `tessellate` | `shape`, optional `tolerance`              | `positions`, `normals`, `indices`, `edges`    |
-| `measure`    | `shape`                                    | `volume` (mm³), `bbox` (mm)                   |
-| `export`     | `shape`, `format` (`step`, `stl`)          | `data` bytes, `mimeType`                      |
-| `release`    | `shapes`                                   | `released` count                              |
+| Op           | Request                                      | Result                                        |
+| ------------ | -------------------------------------------- | --------------------------------------------- |
+| `hello`      | `clientVersion`                              | `protocolVersion`, `service`, `kernel`, `ops` |
+| `extrude`    | `profile` on a plane, `depth`, `direction`   | `shape`                                       |
+| `revolve`    | `profile`, `axis` in the plane, `angle` °    | `shape`                                       |
+| `fuse`       | `shapes` (2 or more)                         | `shape`                                       |
+| `cut`        | `shape`, `tools` (1 or more)                 | `shape`                                       |
+| `fillet`     | `shape`, `radius`, `edges` selector          | `shape`                                       |
+| `shell`      | `shape`, `thickness`, `faces` to open        | `shape`                                       |
+| `chamfer`    | `shape`, `distance`, `edges` selector        | `shape`                                       |
+| `hole`       | `shape`, `plane`, `start`, `centers`, `hole` | `shape`                                       |
+| `tessellate` | `shape`, optional `tolerance`                | `positions`, `normals`, `indices`, `edges`    |
+| `measure`    | `shape`                                      | `volume` (mm³), `bbox` (mm)                   |
+| `export`     | `shape`, `format` (`step`, `stl`)            | `data` bytes, `mimeType`                      |
+| `release`    | `shapes`                                     | `released` count                              |
 
 Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
 `CONSTRUCTION_FAILED`, `INTERNAL`.
@@ -29,7 +34,23 @@ Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
   `{from, to}` and three-point arcs `{from, mid, to}`, joined end to start) or a
   full `circle {center, radius}`.
 
-Both are additive in version 1.
+Both take an optional `offset`: mm along the plane normal, so a profile can
+sit above the origin (a sketch on top of a part). Both are additive in version 1. `revolve` takes the same profiles and turns them
+round `axis` (`origin` and `direction` in plane coordinates) by `angle` degrees;
+a full turn has no start or end caps. To remove material, extrude the profile as a
+tool and pass it to `cut`.
+
+## Holes
+
+`hole` drills one round hole per entry in `centers` (`at` in plane coordinates,
+plus a `tag`), square to `plane`. Each starts `start` mm along the plane normal
+and runs against the normal, or with it when `flip` is true. `hole` holds
+`diameter`, `depth` and at most one of `counterbore {diameter, depth}` or
+`countersink {diameter, angle}`. Both services turn the same half cross-section
+(`holeOutline` in `packages/protocol/src/holes.ts`) round each hole's axis and
+cut it from the shape. The drill reaches `HOLE_LEAD` (1 mm) back past the start
+so the entry is clean. Hole faces are named `<name>/side:<part>.<tag>`, where
+part is `bore`, `bottom`, `cbore`, `seat` or `csink`.
 
 ## Generated names
 
@@ -43,6 +64,9 @@ using OCCT's shape history:
 | Cap at the sketch plane     | `<name>/start:<first tag>`                 |
 | Far cap                     | `<name>/end:<first tag>`                   |
 | Round made from an edge     | `<name>/round:<edge>`                      |
+| Bevel made from an edge     | `<name>/bevel:<edge>`                      |
+| Inside wall of a shell      | `<name>/inner:<face>`                      |
+| Wall or floor left by a cut | the cutting tool's own face name           |
 | Anything else made by an op | `<name>/face`, `<name>/corner`, `fuse/new` |
 
 `<name>` is the request's `name` (the app passes the feature id), `<tag>` is

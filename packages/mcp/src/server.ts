@@ -15,6 +15,14 @@ const shape = z.discriminatedUnion('kind', [
     center: point.optional(),
   }),
   z.object({ kind: z.literal('circle'), radius: z.number(), center: point.optional() }),
+  z.object({ kind: z.literal('point'), center: point }),
+  z.object({
+    kind: z.literal('slot'),
+    length: z.number().describe('mm between the centres of the round ends'),
+    width: z.number(),
+    center: point.optional(),
+    angle: z.number().optional().describe('degrees from the X axis, default 0'),
+  }),
 ]);
 const plane = z.enum(['top', 'front', 'right']);
 const direction = z.enum(['one', 'symmetric', 'reverse']);
@@ -59,20 +67,68 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        'Stages a new feature at the end of the tree. Sketches hold rectangles and circles on the top, front or right plane. Extrudes need a sketch (name or id). Fillets take "all" edges or edge names from get_tree.',
+        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles and points on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. Fillets and chamfers take \"all\" edges or edge names from get_tree. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
       inputSchema: {
-        type: z.enum(['sketch', 'extrude', 'fillet']),
+        type: z.enum([
+          'sketch',
+          'extrude',
+          'revolve',
+          'cut',
+          'fillet',
+          'chamfer',
+          'shell',
+          'hole',
+          'pattern',
+          'mirror',
+        ]),
         name: z.string().optional().describe('Defaults to the next free name, such as Sketch 2'),
         plane: plane.optional().describe('sketch only, default top'),
+        offset: z
+          .number()
+          .optional()
+          .describe(
+            'sketch only: mm along the plane normal, e.g. the part height to sketch on top',
+          ),
         shapes: z.array(shape).optional().describe('sketch only'),
-        sketch: z.string().optional().describe('extrude only: the sketch to extrude'),
-        depth: z.number().optional().describe('extrude only, mm'),
-        direction: direction.optional().describe('extrude only, default one'),
+        sketch: z.string().optional().describe('extrude, revolve, cut or hole: the sketch to use'),
+        diameter: z.number().optional().describe('hole only, mm'),
+        features: z.array(z.string()).optional().describe('pattern only: features to repeat'),
+        across: z
+          .enum(['vertical', 'horizontal'])
+          .optional()
+          .describe('mirror only: the sketch axis to reflect across, default vertical'),
+        kind: z.enum(['linear', 'circular']).optional().describe('pattern only, default linear'),
+        count: z.number().optional().describe('pattern only: how many in all, 2 to 100'),
+        spacing: z.number().optional().describe('linear pattern, mm, default 20'),
+        flip: z.boolean().optional().describe('hole only: drill from the back of the sketch'),
+        counterbore: z
+          .object({ diameter: z.number(), depth: z.number() })
+          .optional()
+          .describe('hole only: a wider recess at the top, mm'),
+        countersink: z
+          .object({ diameter: z.number(), angle: z.number() })
+          .optional()
+          .describe('hole only: a cone at the top, mm across and degrees'),
+        angle: z.number().optional().describe('revolve or circular pattern, degrees, default 360'),
+        axis: z
+          .enum(['horizontal', 'vertical'])
+          .optional()
+          .describe('revolve only, default vertical'),
+        depth: z.number().optional().describe('extrude or cut, mm; hole: omit to go through'),
+        direction: z
+          .union([direction, z.number()])
+          .optional()
+          .describe(
+            'extrude or cut: one, symmetric or reverse (default one); linear pattern: degrees from the sketch horizontal (default 0)',
+          ),
         radius: z.number().optional().describe('fillet only, mm'),
+        distance: z.number().optional().describe('chamfer only, mm'),
+        thickness: z.number().optional().describe('shell only, mm'),
+        faces: z.array(z.string()).optional().describe('shell only: faces to leave open'),
         edges: z
           .union([z.literal('all'), z.array(z.string())])
           .optional()
-          .describe('fillet only, default all'),
+          .describe('fillet or chamfer, default all'),
       },
     },
     (args) =>
@@ -90,15 +146,71 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             type: 'sketch',
             name: args.name,
             plane: args.plane,
+            offset: args.offset,
             shapes: need(args.shapes, 'shapes'),
           };
-        else if (args.type === 'extrude')
+        else if (args.type === 'extrude' || args.type === 'cut')
           spec = {
-            type: 'extrude',
+            type: args.type,
             name: args.name,
             sketch: need(args.sketch, 'a sketch'),
             depth: need(args.depth, 'a depth'),
-            direction: args.direction,
+            direction: (() => {
+              if (typeof args.direction === 'number')
+                throw new CommandError('direction is one, symmetric or reverse.');
+              return args.direction;
+            })(),
+          };
+        else if (args.type === 'revolve')
+          spec = {
+            type: 'revolve',
+            name: args.name,
+            sketch: need(args.sketch, 'a sketch'),
+            angle: args.angle,
+            axis: args.axis,
+          };
+        else if (args.type === 'mirror')
+          spec = {
+            type: 'mirror',
+            name: args.name,
+            features: need(args.features, 'features to mirror'),
+            across: args.across,
+          };
+        else if (args.type === 'pattern')
+          spec = {
+            type: 'pattern',
+            name: args.name,
+            features: need(args.features, 'features to repeat'),
+            kind: args.kind,
+            count: need(args.count, 'a count'),
+            spacing: args.spacing,
+            direction: typeof args.direction === 'number' ? args.direction : undefined,
+            angle: args.angle,
+          };
+        else if (args.type === 'hole')
+          spec = {
+            type: 'hole',
+            name: args.name,
+            sketch: need(args.sketch, 'a sketch'),
+            diameter: need(args.diameter, 'a diameter'),
+            depth: args.depth,
+            flip: args.flip,
+            counterbore: args.counterbore,
+            countersink: args.countersink,
+          };
+        else if (args.type === 'shell')
+          spec = {
+            type: 'shell',
+            name: args.name,
+            thickness: need(args.thickness, 'a thickness'),
+            faces: need(args.faces, 'faces to leave open'),
+          };
+        else if (args.type === 'chamfer')
+          spec = {
+            type: 'chamfer',
+            name: args.name,
+            distance: need(args.distance, 'a distance'),
+            edges: args.edges,
           };
         else
           spec = {
@@ -116,7 +228,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane. Extrude: name, suppressed, depth, direction. Fillet: name, suppressed, radius, edges.',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane, offset. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across.',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),
@@ -124,6 +236,23 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
       },
     },
     ({ feature, parameter, value }) => run(() => session.setParameter(feature, parameter, value)),
+  );
+
+  server.registerTool(
+    'move_feature',
+    {
+      title: 'Move feature',
+      description:
+        'Stages moving a feature in the tree: directly above or below another feature, or to the top or bottom. A feature must stay below the sketch it uses, the features it repeats, and the features its picked edges or faces came from.',
+      inputSchema: {
+        feature: z.string().describe('Feature name or id'),
+        above: z.string().optional().describe('Put it directly above this feature'),
+        below: z.string().optional().describe('Put it directly below this feature'),
+        to: z.enum(['top', 'bottom']).optional(),
+      },
+    },
+    ({ feature, above, below, to }) =>
+      run(() => session.moveFeature(feature, { above, below, to })),
   );
 
   server.registerTool(
@@ -169,9 +298,9 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Export',
       description:
-        'Writes the saved part as STEP or STL next to the .spcad file. Pending changes are not included.',
+        'Writes the saved part as STEP, STL or 3MF next to the .spcad file. Pending changes are not included.',
       inputSchema: {
-        format: z.enum(['step', 'stl']),
+        format: z.enum(['step', 'stl', '3mf']),
         file: z.string().optional().describe('File name only; defaults to the document name'),
       },
     },
