@@ -418,3 +418,155 @@ button:disabled {
   height: 30px;
   white-space: nowrap;
 }
+
+/* Explain mode: a card under a hovered tool with a short looping drawing. The
+   resting styles are each drawing's finished state, which reduced motion shows. */
+.explain {
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(22, 33, 58, 0.14);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink);
+  pointer-events: none;
+  animation: pop 0.15s ease-out;
+}
+.explain svg * {
+  transform-box: fill-box;
+}
+.ex-draw {
+  stroke-dasharray: 170;
+  animation: ex-draw 3s ease-in-out infinite;
+}
+@keyframes ex-draw {
+  0% {
+    stroke-dashoffset: 170;
+  }
+  55%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+.ex-rise {
+  transform-origin: bottom;
+  animation: ex-rise 3s ease-in-out infinite;
+}
+@keyframes ex-rise {
+  0%,
+  10% {
+    transform: scaleY(0);
+  }
+  55%,
+  100% {
+    transform: scaleY(1);
+  }
+}
+.ex-spin {
+  transform-origin: left;
+  animation: ex-spin 3s linear infinite;
+}
+@keyframes ex-spin {
+  0% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(-1);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+.ex-sink,
+.ex-pop {
+  transform-origin: center;
+  animation: ex-pop 3s ease-out infinite;
+}
+@keyframes ex-pop {
+  0%,
+  20% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.ex-copy1 {
+  animation: ex-copy1 3s ease-out infinite;
+}
+.ex-copy2 {
+  animation: ex-copy2 3s ease-out infinite;
+}
+@keyframes ex-copy1 {
+  0%,
+  25% {
+    opacity: 0;
+  }
+  40%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes ex-copy2 {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  65%,
+  100% {
+    opacity: 1;
+  }
+}
+.ex-flip {
+  transform-origin: left;
+  animation: ex-flip 3s ease-in-out infinite;
+}
+@keyframes ex-flip {
+  0%,
+  15% {
+    transform: scaleX(0);
+  }
+  55%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+.ex-out {
+  opacity: 0;
+  animation: ex-out 3s ease-in-out infinite;
+}
+.ex-in {
+  animation: ex-in 3s ease-in-out infinite;
+}
+@keyframes ex-out {
+  0%,
+  30% {
+    opacity: 1;
+  }
+  55%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes ex-in {
+  0%,
+  30% {
+    opacity: 0;
+  }
+  55%,
+  100% {
+    opacity: 1;
+  }
+}
+/* Disabled tools let the hover through to their wrapper, which explains them. */
+.toolbar-tool:disabled {
+  pointer-events: none;
+}
