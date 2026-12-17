@@ -8,6 +8,8 @@ import {
   addPoint,
   addRectangle,
   addSlot,
+  trimCurve,
+  trimSpan,
   constraintRefs,
   geometryOf,
   isDimension,
@@ -36,7 +38,7 @@ import {
   type View,
 } from './sketchMath';
 
-export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot';
+export type SketchTool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'trim';
 
 interface Props {
   feature: SketchFeature;
@@ -61,6 +63,7 @@ const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
   { id: 'circle', label: 'Circle', key: 'C' },
   { id: 'arc', label: 'Arc', key: 'A' },
   { id: 'slot', label: 'Slot', key: 'O' },
+  { id: 'trim', label: 'Trim', key: 'X' },
 ];
 
 /** Sketch mode: a 2D drawing board over the sketch plane. */
@@ -72,6 +75,8 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
   const [tool, setTool] = useState<SketchTool>(feature.sketch.geometry.length ? 'select' : 'line');
   const [selection, setSelection] = useState<Set<SketchId>>(new Set());
   const [pending, setPending] = useState<Pick[]>([]);
+  // Trim: the curve and spot under the pointer, so the piece to go can be shown.
+  const [trimAt, setTrimAt] = useState<{ id: SketchId; x: number; y: number } | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number; snap: SketchId | null } | null>(
     null,
   );
@@ -263,6 +268,15 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
       return;
     }
     if (e.button !== 0) return;
+    if (tool === 'trim') {
+      const id = nearestCurve(v, committed, sx, sy);
+      if (!id) return;
+      const [x, y] = toSketch(v, sx, sy);
+      const next = trimCurve(committed, id, x, y);
+      if (next) commit(next, 'Trim');
+      setTrimAt(null);
+      return;
+    }
     if (tool !== 'select') {
       place(pick(sx, sy, e.altKey));
       return;
@@ -292,6 +306,11 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
       const [x, y] = toSketch(v, sx, sy);
       setDrag({ ...drag, draft: solver.drag(committed, drag.point, x, y), moved: true });
       return;
+    }
+    if (tool === 'trim') {
+      const id = nearestCurve(v, committed, sx, sy);
+      const [x, y] = toSketch(v, sx, sy);
+      setTrimAt(id ? { id, x, y } : null);
     }
     const p = pick(sx, sy, e.altKey);
     setCursor({ x: p.x, y: p.y, snap: p.point });
@@ -647,7 +666,9 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
         {TOOLS.map((t) => (
           <button
             key={t.id}
-            className={t.id === 'slot' ? 'btn ghost tool minor' : 'btn ghost tool'}
+            className={
+              t.id === 'slot' || t.id === 'trim' ? 'btn ghost tool minor' : 'btn ghost tool'
+            }
             data-ui-id={`sketch.tool.${t.id}`}
             aria-pressed={tool === t.id}
             aria-label={t.label}
@@ -831,6 +852,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
           })}
           <Origin v={v} selected={selection.has(ORIGIN)} />
           <Preview v={v} s={shown} tool={tool} pending={pending} cursor={cursor} />
+          {tool === 'trim' && trimAt && <TrimPreview v={v} s={committed} at={trimAt} />}
           {cursor?.snap &&
             tool !== 'select' &&
             (() => {
@@ -1056,6 +1078,44 @@ function SizeLabel({
 }
 
 /** Rubber-band preview of what the next click will draw. */
+/** The piece a trim click would remove, drawn in red. */
+function TrimPreview({
+  v,
+  s,
+  at,
+}: {
+  v: View;
+  s: Sketch;
+  at: { id: SketchId; x: number; y: number };
+}) {
+  const span = trimSpan(s, at.id, at.x, at.y);
+  if (!span) return null;
+  const style = {
+    stroke: 'var(--red)',
+    strokeWidth: 4,
+    strokeLinecap: 'round',
+    fill: 'none',
+    opacity: 0.85,
+  } as const;
+  if (span.kind === 'line') {
+    const [ax, ay] = toScreen(v, span.a.x, span.a.y);
+    const [bx, by] = toScreen(v, span.b.x, span.b.y);
+    return <line data-ui-id="sketch.trim.preview" x1={ax} y1={ay} x2={bx} y2={by} {...style} />;
+  }
+  const n = Math.max(8, Math.ceil(span.sweep / 0.05));
+  const pts: string[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = span.from + (span.sweep * i) / n;
+    const [x, y] = toScreen(
+      v,
+      span.center.x + span.radius * Math.cos(t),
+      span.center.y + span.radius * Math.sin(t),
+    );
+    pts.push(`${x},${y}`);
+  }
+  return <polyline data-ui-id="sketch.trim.preview" points={pts.join(' ')} {...style} />;
+}
+
 /** Half the slot's width: how far the third click is from the line through the centres. */
 function slotRadius(
   a: { x: number; y: number },
