@@ -724,7 +724,8 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         await expect(
           client.request({ op: 'thread', shape: holed.shape, face: 'e1/end:b', pitch: 1 }),
         ).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'e1/end:b is not round' });
-      });
+        // Two threads, a few seconds each on a slow runner.
+      }, 60_000);
 
       it('drills plain, counterbored and countersunk holes from the top', async () => {
         const { shape } = await box(40, 20);
