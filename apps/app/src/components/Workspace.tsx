@@ -11,6 +11,8 @@ import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
   chamfer as makeChamfer,
   shell as makeShell,
+  draft as makeDraft,
+  usesFaces,
   cut as makeCut,
   hole as makeHole,
   pattern as makePattern,
@@ -78,6 +80,7 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   mirror: { words: ['flip', 'symmetry', 'reflect', 'copy'], needs: 'feature' },
   fillet: { words: ['round', 'edges', 'smooth', 'corner'] },
   shell: { words: ['hollow', 'wall', 'thickness', 'box'] },
+  draft: { words: ['taper', 'mould', 'mold', 'tilt', 'angle', 'cast'] },
   chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
 };
 
@@ -308,6 +311,18 @@ export function Workspace({
         },
       },
       {
+        id: 'draft',
+        icon: 'draft',
+        label: 'Draft',
+        enabled: hasBody,
+        act: () => {
+          const f = makeDraft(doc);
+          add(f);
+          // A draft needs faces to tilt, so start picking them straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -379,6 +394,7 @@ export function Workspace({
               byId('fillet'),
               byId('chamfer'),
               byId('shell'),
+              byId('draft'),
             ].filter((t) => t.enabled)
           : [];
   const anchor = useMemo(() => {
@@ -704,16 +720,14 @@ export function Workspace({
   };
 
   const startPicking = async (f: Feature) => {
-    if (!usesEdges(f) && f.type !== 'shell') return;
-    const kind = f.type === 'shell' ? 'faces' : 'edges';
+    if (!usesEdges(f) && !usesFaces(f)) return;
+    const kind = usesFaces(f) ? 'faces' : 'edges';
     const before = result?.before.get(f.id);
     if (!before) {
       setError(`There is no solid to pick ${kind} on yet.`);
       return;
     }
-    const picked = new Set(
-      f.type === 'shell' ? f.faces : f.edges.kind === 'names' ? f.edges.names : [],
-    );
+    const picked = new Set(usesFaces(f) ? f.faces : f.edges.kind === 'names' ? f.edges.names : []);
     setPicking({ id: f.id, kind, picked, mesh: null });
     const mesh = await rebuilder.mesh(before);
     setPicking((p) => (p?.id === f.id ? { ...p, mesh } : p));
@@ -1092,7 +1106,7 @@ export function Workspace({
               >
                 <button
                   className={
-                    t.id === 'loft' || t.id === 'sweep' || t.id === 'mirror'
+                    t.id === 'loft' || t.id === 'sweep' || t.id === 'mirror' || t.id === 'draft'
                       ? 'btn ghost toolbar-tool minor'
                       : 'btn ghost toolbar-tool'
                   }

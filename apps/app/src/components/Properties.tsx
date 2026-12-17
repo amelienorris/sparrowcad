@@ -108,6 +108,7 @@ export function Properties({
                     fillet: 'Fillet',
                     chamfer: 'Chamfer',
                     shell: 'Shell',
+                    draft: 'Draft',
                     hole: 'Hole',
                     pattern: 'Pattern',
                     mirror: 'Mirror',
@@ -365,55 +366,57 @@ export function Properties({
                     onPreview={(thickness) => onPreview(thickness === null ? null : { thickness })}
                     onCommit={(thickness) => onChange({ thickness })}
                   />
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                      fontSize: 'var(--text-md)',
-                    }}
-                  >
-                    <span style={{ fontWeight: 500 }}>Open faces</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                      <span data-ui-id="properties.faces" style={{ flex: 1 }}>
-                        {picking === null
-                          ? `${feature.faces.length} picked`
-                          : picking === 0
-                            ? 'Click faces in the view'
-                            : `${picking} picked`}
-                      </span>
-                      {picking === null ? (
-                        <button
-                          type="button"
-                          className="btn cta"
-                          data-ui-id="properties.pickFaces"
-                          onClick={() => onPickEdges(true)}
-                        >
-                          Pick faces
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="btn"
-                            data-ui-id="properties.cancelPick"
-                            onClick={onCancelPick}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            className="btn cta"
-                            data-ui-id="properties.donePick"
-                            disabled={picking === 0}
-                            onClick={() => onPickEdges(false)}
-                          >
-                            Done
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                  <FacePick
+                    label="Open faces"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
+              {feature.type === 'draft' && (
+                <>
+                  <NumberField
+                    label="Angle"
+                    bind="angle"
+                    unit="°"
+                    value={feature.angle}
+                    min={-30}
+                    max={30}
+                    step={0.5}
+                    slider
+                    onPreview={(angle) => onPreview(angle === null ? null : { angle })}
+                    onCommit={(angle) => onChange({ angle })}
+                  />
+                  <Select
+                    label="Pull from"
+                    uiId="pull"
+                    value={feature.plane}
+                    options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [
+                      p,
+                      PLANE_NAMES[p],
+                    ])}
+                    onChange={(plane) => onChange({ plane })}
+                  />
+                  <NumberField
+                    label="Offset"
+                    bind="offset"
+                    unit="mm"
+                    value={feature.offset}
+                    min={-1000}
+                    max={1000}
+                    step={0.5}
+                    onPreview={(offset) => onPreview(offset === null ? null : { offset })}
+                    onCommit={(offset) => onChange({ offset })}
+                  />
+                  <FacePick
+                    label="Faces to tilt"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
                 </>
               )}
               {(feature.type === 'fillet' || feature.type === 'chamfer') && (
@@ -990,11 +993,14 @@ function Check({
 
 function Select<T extends string>({
   label,
+  uiId,
   value,
   options,
   onChange,
 }: {
   label: string;
+  /** data-ui-id suffix, when the label is not one word. */
+  uiId?: string;
   value: T;
   options: [T, string][];
   onChange: (v: T) => void;
@@ -1011,7 +1017,7 @@ function Select<T extends string>({
     >
       {label}
       <select
-        data-ui-id={`properties.${label.toLowerCase()}`}
+        data-ui-id={`properties.${uiId ?? label.toLowerCase()}`}
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
         style={{
@@ -1030,5 +1036,72 @@ function Select<T extends string>({
         ))}
       </select>
     </label>
+  );
+}
+
+/** How many faces are picked, and the buttons to pick them in the view. */
+function FacePick({
+  label,
+  count,
+  picking,
+  onPick,
+  onCancel,
+}: {
+  label: string;
+  count: number;
+  picking: number | null;
+  onPick: (on: boolean) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        fontSize: 'var(--text-md)',
+      }}
+    >
+      <span style={{ fontWeight: 500 }}>{label}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+        <span data-ui-id="properties.faces" style={{ flex: 1 }}>
+          {picking === null
+            ? `${count} picked`
+            : picking === 0
+              ? 'Click faces in the view'
+              : `${picking} picked`}
+        </span>
+        {picking === null ? (
+          <button
+            type="button"
+            className="btn cta"
+            data-ui-id="properties.pickFaces"
+            onClick={() => onPick(true)}
+          >
+            Pick faces
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="btn"
+              data-ui-id="properties.cancelPick"
+              onClick={onCancel}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn cta"
+              data-ui-id="properties.donePick"
+              disabled={picking === 0}
+              onClick={() => onPick(false)}
+            >
+              Done
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   );
 }

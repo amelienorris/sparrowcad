@@ -189,6 +189,22 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "sweep.name must be a name without |, # or &";
     return {};
   }
+  if (op == "draft") {
+    if (!isStr(at(r, "shape"))) return "draft.shape must be a shape id";
+    const json& faces = at(r, "faces");
+    bool ok = faces.is_array() && !faces.empty();
+    if (ok)
+      for (const auto& x : faces) ok = ok && isStr(x);
+    if (!ok) return "draft.faces must list at least one face name";
+    const json& a = at(r, "angle");
+    if (!isNum(a) || a.get<double>() == 0 || std::abs(a.get<double>()) >= 90)
+      return "draft.angle must be a non-zero number of degrees under 90 either way";
+    const json& plane = at(r, "plane");
+    if (plane != "XY" && plane != "XZ" && plane != "YZ") return "draft.plane must be XY, XZ or YZ";
+    if (has(r, "offset") && !isNum(r["offset"])) return "draft.offset must be a number";
+    if (!isOptName(r, "name")) return "draft.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "fuse")
     return isShapeList(at(r, "shapes"), 2) ? Err{}
                                            : Err{"fuse.shapes must list at least 2 shape ids"};

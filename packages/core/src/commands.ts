@@ -15,6 +15,7 @@ import {
   findFeature,
   PATTERNABLE,
   sketchesOf,
+  usesFaces,
   type Feature,
   type Id,
   type SparrowDocument,
@@ -241,6 +242,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
+  draft: ['angle', 'plane', 'offset', 'faces'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
@@ -277,7 +279,7 @@ export function featureInputs(doc: SparrowDocument, f: Feature): Id[] {
       ? f.edges.kind === 'names'
         ? f.edges.names
         : []
-      : f.type === 'shell'
+      : usesFaces(f)
         ? f.faces
         : [];
   // Generated names start with the ids that made them, such as "seed.copy.2/side:3";
@@ -431,6 +433,16 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
     }
     case 'shell':
       if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
+    case 'draft':
+      if (!(typeof f.angle === 'number' && f.angle !== 0 && Math.abs(f.angle) < 90))
+        throw new CommandError('Angle must be between -90° and 90°, and not 0°.');
+      if (!['XY', 'XZ', 'YZ'].includes(f.plane))
+        throw new CommandError('Pick the top, front or right plane.');
+      if (!(typeof f.offset === 'number' && Number.isFinite(f.offset)))
+        throw new CommandError('Offset must be a number.');
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
       return;

@@ -619,6 +619,41 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
       });
 
+      it('drafts the sides of a box so it narrows upward, keeping their names', async () => {
+        const { shape } = await box(20, 20);
+        const sides = ['e1/side:b', 'e1/side:l', 'e1/side:r', 'e1/side:t'];
+        const d = await client.request({
+          op: 'draft',
+          shape,
+          faces: sides,
+          angle: 5,
+          plane: 'XY',
+          name: 'd1',
+        });
+        const v = await client.request({ op: 'measure', shape: d.shape });
+        const t = 20 - 2 * 10 * Math.tan((5 * Math.PI) / 180);
+        // A frustum: h/3 (A1 + A2 + sqrt(A1 A2)).
+        expect(v.volume).toBeCloseTo((10 / 3) * (400 + t * t + 20 * t), 2);
+        expect(v.bbox.min[0]).toBeCloseTo(0, 4);
+        expect(v.bbox.max[0]).toBeCloseTo(20, 4);
+        const m = await mesh(d.shape);
+        expect([...m.faceNames].sort()).toEqual(['e1/end:b', ...sides, 'e1/start:b']);
+        // Neutral plane at the top: the top keeps its size and the bottom grows.
+        const up = await client.request({
+          op: 'draft',
+          shape,
+          faces: sides,
+          angle: 5,
+          plane: 'XY',
+          offset: 10,
+        });
+        const u = await client.request({ op: 'measure', shape: up.shape });
+        expect(u.bbox.max[0]).toBeCloseTo(20 + 10 * Math.tan((5 * Math.PI) / 180), 4);
+        await expect(
+          client.request({ op: 'draft', shape, faces: ['e1/side:x'], angle: 5, plane: 'XY' }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      });
+
       it('drills plain, counterbored and countersunk holes from the top', async () => {
         const { shape } = await box(40, 20);
         const drill = (

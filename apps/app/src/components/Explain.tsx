@@ -155,6 +155,19 @@ const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
       </>
     ),
   },
+  draft: {
+    needs: 'Needs a solid first.',
+    text: 'Tilt side faces so the part slides out of a mould.',
+    art: (
+      <>
+        <path d="M20 50h50V22H20z" {...SOLID} opacity={0.35} />
+        <g className="ex-pop">
+          <path d="M20 50h50l-6-28H26z" {...NEW} />
+        </g>
+        <path d="M45 18V6M40 11l5-5 5 5" {...S} style={{ color: 'var(--sel)' }} />
+      </>
+    ),
+  },
   shell: {
     needs: 'Needs a solid first.',
     text: 'Hollow the part out, leaving walls.',

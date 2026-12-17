@@ -6,23 +6,24 @@ Current version: **1**.
 Every request travels in an envelope `{ v, id, req }` and gets exactly one
 response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, message } }`.
 
-| Op           | Request                                      | Result                                        |
-| ------------ | -------------------------------------------- | --------------------------------------------- |
-| `hello`      | `clientVersion`                              | `protocolVersion`, `service`, `kernel`, `ops` |
-| `extrude`    | `profile` on a plane, `depth`, `direction`   | `shape`                                       |
-| `revolve`    | `profile`, `axis` in the plane, `angle` °    | `shape`                                       |
-| `loft`       | `profiles` (2 or more, no holes), `ruled`    | `shape`                                       |
-| `sweep`      | `profile`, `path` on a plane                 | `shape`                                       |
-| `fuse`       | `shapes` (2 or more)                         | `shape`                                       |
-| `cut`        | `shape`, `tools` (1 or more)                 | `shape`                                       |
-| `fillet`     | `shape`, `radius`, `edges` selector          | `shape`                                       |
-| `shell`      | `shape`, `thickness`, `faces` to open        | `shape`                                       |
-| `chamfer`    | `shape`, `distance`, `edges` selector        | `shape`                                       |
-| `hole`       | `shape`, `plane`, `start`, `centers`, `hole` | `shape`                                       |
-| `tessellate` | `shape`, optional `tolerance`                | `positions`, `normals`, `indices`, `edges`    |
-| `measure`    | `shape`                                      | `volume` (mm³), `bbox` (mm)                   |
-| `export`     | `shape`, `format` (`step`, `stl`)            | `data` bytes, `mimeType`                      |
-| `release`    | `shapes`                                     | `released` count                              |
+| Op           | Request                                        | Result                                        |
+| ------------ | ---------------------------------------------- | --------------------------------------------- |
+| `hello`      | `clientVersion`                                | `protocolVersion`, `service`, `kernel`, `ops` |
+| `extrude`    | `profile` on a plane, `depth`, `direction`     | `shape`                                       |
+| `revolve`    | `profile`, `axis` in the plane, `angle` °      | `shape`                                       |
+| `loft`       | `profiles` (2 or more, no holes), `ruled`      | `shape`                                       |
+| `sweep`      | `profile`, `path` on a plane                   | `shape`                                       |
+| `fuse`       | `shapes` (2 or more)                           | `shape`                                       |
+| `cut`        | `shape`, `tools` (1 or more)                   | `shape`                                       |
+| `fillet`     | `shape`, `radius`, `edges` selector            | `shape`                                       |
+| `shell`      | `shape`, `thickness`, `faces` to open          | `shape`                                       |
+| `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset` | `shape`                                       |
+| `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
+| `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
+| `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
+| `measure`    | `shape`                                        | `volume` (mm³), `bbox` (mm)                   |
+| `export`     | `shape`, `format` (`step`, `stl`)              | `data` bytes, `mimeType`                      |
+| `release`    | `shapes`                                       | `released` count                              |
 
 Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
 `CONSTRUCTION_FAILED`, `INTERNAL`.
@@ -48,6 +49,14 @@ open or closed), keeping it at the same angle to the path, with square corners
 where the path turns. Sides are named `side:<profile tag>.<path tag>`, caps
 `start` and `end` after the profile's first tag. To remove material, extrude the profile as a
 tool and pass it to `cut`.
+
+## Draft
+
+`draft` tilts the named faces by `angle` degrees so the part pulls out of a
+mould along the normal of `plane`. Each face keeps its section where it
+crosses the plane moved `offset` mm along its normal (the neutral plane). A
+positive angle takes material off on the normal's side, so the part narrows
+that way; a negative one widens it. Drafted faces keep their names.
 
 ## Holes
 

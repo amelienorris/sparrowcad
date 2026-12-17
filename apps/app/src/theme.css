@@ -463,7 +463,7 @@ button:disabled {
   padding: 0 6px;
   gap: 4px;
 }
-@media (max-width: 1460px) {
+@media (max-width: 1540px) {
   .toolbar-tool .toolbar-label {
     display: none;
   }

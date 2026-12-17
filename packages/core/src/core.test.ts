@@ -16,6 +16,7 @@ import {
   rectangleSketch,
   revolve,
   sweep,
+  draft,
   loft,
   shell,
   hole,
@@ -334,6 +335,31 @@ describe('rebuild', () => {
     bus.undo();
     r = await rb.rebuild(bus.doc);
     expect(r.status.get(sw.id)).toEqual({ state: 'ok' });
+  });
+
+  it('drafts picked side faces and undoes it', async () => {
+    const { bus, ex } = startPart();
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    const sides = r.body!.mesh.faceNames.filter((n) => n.startsWith(`${ex.id}/side:`));
+    expect(sides).toHaveLength(4);
+    const d = draft(bus.doc, 5);
+    bus.execute({ type: 'feature.add', feature: d });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(d.id)).toMatchObject({ state: 'error', message: /Pick the faces/ });
+    bus.execute({ type: 'feature.update', id: d.id, params: { faces: sides } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(d.id)).toEqual({ state: 'ok' });
+    const t = 10 * Math.tan((5 * Math.PI) / 180);
+    // A prismatoid: h/6 (A1 + A2 + 4 Amid).
+    const v = (10 / 6) * (800 + (40 - 2 * t) * (20 - 2 * t) + 4 * (40 - t) * (20 - t));
+    expect(r.body!.measure.volume).toBeCloseTo(v, 2);
+    expect(r.body!.mesh.faceNames).toEqual(expect.arrayContaining(sides));
+    expect(() => bus.execute({ type: 'feature.update', id: d.id, params: { angle: 0 } })).toThrow(
+      /not 0/,
+    );
+    bus.undo();
+    expect(bus.doc.part.features[2]).toMatchObject({ faces: [] });
   });
 
   it('exports a closed 3MF mesh in millimetres from the service STL', async () => {
