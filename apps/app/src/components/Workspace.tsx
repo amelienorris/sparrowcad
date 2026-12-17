@@ -35,7 +35,14 @@ import type { Engine } from '../geometry';
 import { SketchEditor } from './SketchEditor';
 import { arcAngles } from './sketchMath';
 import { useDocument } from '../useDocument';
-import { download, pickDocument, safeName, saveDocument } from '../files';
+import {
+  EXPORT_TYPES,
+  pickDocument,
+  safeName,
+  saveDocument,
+  saveFile,
+  type FileHandle,
+} from '../files';
 import { isLearner, type Prefs } from '../prefs';
 import { CoachMark } from './CoachMark';
 import { FeatureTree } from './FeatureTree';
@@ -349,15 +356,25 @@ export function Workspace({
     const t = setTimeout(() => setNotice(null), 2500);
     return () => clearTimeout(t);
   }, [notice]);
-  const save = () => {
-    setNotice(`Saved ${saveDocument(doc, bus.history)}`);
-    setSavedDoc(doc);
+  // Where this part lives on disk, once saved or opened, so Ctrl+S writes back.
+  const fileHandle = useRef<FileHandle | null>(null);
+  const save = async (as = false) => {
+    try {
+      const r = await saveDocument(doc, bus.history, as ? null : fileHandle.current);
+      if (!r) return;
+      fileHandle.current = r.handle;
+      setNotice(`Saved ${r.name}`);
+      setSavedDoc(doc);
+    } catch (e) {
+      setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   const openFile = async () => {
     try {
       const file = await pickDocument();
       if (!file) return;
       open(file.doc);
+      fileHandle.current = file.handle;
       setSavedDoc(file.doc);
       setSelected(null);
       setFitKey((k) => k + 1);
@@ -370,8 +387,12 @@ export function Workspace({
     if (!result?.body) return;
     const r = await geometry.request({ op: 'export', shape: result.body.shape, format });
     const name = `${safeName(doc.name)}.${format === 'step' ? 'step' : 'stl'}`;
-    download(r.data, name, r.mimeType);
-    setNotice(`Exported ${name}`);
+    try {
+      const saved = await saveFile(r.data, name, r.mimeType, EXPORT_TYPES[format]);
+      if (saved) setNotice(`Exported ${saved.name}`);
+    } catch (e) {
+      setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   const keys = useRef({ save, openFile });
@@ -389,7 +410,7 @@ export function Workspace({
         bus.redo();
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        keys.current.save();
+        void keys.current.save(e.shiftKey);
       } else if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         void keys.current.openFile();
@@ -580,7 +601,7 @@ export function Workspace({
           <button
             className="btn ghost"
             data-ui-id="header.save"
-            onClick={save}
+            onClick={(e) => void save(e.shiftKey)}
             title="Save (Ctrl+S)"
             aria-label="Save"
           >
