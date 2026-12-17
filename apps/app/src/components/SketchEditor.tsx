@@ -1002,7 +1002,7 @@ export function SketchEditor({ feature, solver, learner, onCommit, onDone, onMes
             bottom: 12,
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
+            gap: 'var(--space-2)',
             padding: '6px 10px',
             borderRadius: 10,
             background: 'var(--surface)',
@@ -1629,7 +1629,7 @@ function TypedSize({
         top: pos[1] + 14,
         width: 96,
         height: 30,
-        padding: '0 8px',
+        padding: '0 var(--space-2)',
         border: `2px solid ${bad ? 'var(--red)' : 'var(--brand-strong)'}`,
         borderRadius: 8,
         background: 'var(--surface)',
@@ -1765,7 +1765,7 @@ function ConstrainMenu({ actions }: { actions: MenuAction[] }) {
           className="pop"
           style={{
             position: 'fixed',
-            marginTop: 4,
+            marginTop: 'var(--space-1)',
             zIndex: 20,
             width: 220,
             padding: 6,
