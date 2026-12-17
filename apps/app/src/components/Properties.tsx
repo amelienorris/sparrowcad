@@ -64,7 +64,7 @@ export function Properties({
       }}
     >
       {!feature ? (
-        <div style={{ padding: 16, color: 'var(--muted)', fontSize: 13 }}>
+        <div style={{ padding: 16, color: 'var(--muted)', fontSize: 'var(--text-md)' }}>
           <h2 className="eyebrow" style={{ marginBottom: 8 }}>
             Properties
           </h2>
@@ -81,7 +81,7 @@ export function Properties({
               gap: 4,
             }}
           >
-            <span className="eyebrow" style={{ fontSize: 11 }}>
+            <span className="eyebrow" style={{ fontSize: 'var(--text-xs)' }}>
               {
                 {
                   sketch: 'Sketch',
@@ -113,7 +113,7 @@ export function Properties({
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
-                fontSize: 13,
+                fontSize: 'var(--text-md)',
               }}
             >
               <span style={{ display: 'flex', gap: 8, fontWeight: 600 }}>
@@ -238,7 +238,7 @@ export function Properties({
             )}
             {feature.type === 'mirror' && (
               <>
-                <span data-ui-id="properties.repeats" style={{ fontSize: 13 }}>
+                <span data-ui-id="properties.repeats" style={{ fontSize: 'var(--text-md)' }}>
                   Mirrors {patternSeeds.join(', ') || 'nothing'}
                 </span>
                 <Select
@@ -276,7 +276,14 @@ export function Properties({
                   onPreview={(thickness) => onPreview(thickness === null ? null : { thickness })}
                   onCommit={(thickness) => onChange({ thickness })}
                 />
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    fontSize: 'var(--text-md)',
+                  }}
+                >
                   <span style={{ fontWeight: 500 }}>Open faces</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span data-ui-id="properties.faces" style={{ flex: 1 }}>
@@ -347,7 +354,14 @@ export function Properties({
                     onCommit={(distance) => onChange({ distance })}
                   />
                 )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    fontSize: 'var(--text-md)',
+                  }}
+                >
                   <span style={{ fontWeight: 500 }}>Edges</span>
                   {picking === null ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -433,7 +447,12 @@ function SketchHelp() {
   ];
   return (
     <div
-      style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', fontSize: 12 }}
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'auto 1fr',
+        gap: '6px 12px',
+        fontSize: 'var(--text-sm)',
+      }}
     >
       {rows.map(([k, d]) => (
         <span key={k} style={{ display: 'contents' }}>
@@ -572,7 +591,7 @@ function NumberField({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          fontSize: 13,
+          fontSize: 'var(--text-md)',
           fontWeight: 500,
         }}
       >
@@ -660,7 +679,7 @@ function PatternFields({
   const dir = String(f.direction);
   return (
     <>
-      <span data-ui-id="properties.repeats" style={{ fontSize: 13 }}>
+      <span data-ui-id="properties.repeats" style={{ fontSize: 'var(--text-md)' }}>
         Repeats {seedNames.join(', ') || 'nothing'}
       </span>
       <Select
@@ -835,7 +854,15 @@ function Check({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 500 }}>
+    <label
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        fontSize: 'var(--text-md)',
+        fontWeight: 500,
+      }}
+    >
       <input
         type="checkbox"
         data-ui-id={`properties.${uiId}`}
@@ -861,7 +888,13 @@ function Select<T extends string>({
 }) {
   return (
     <label
-      style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 500 }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        fontSize: 'var(--text-md)',
+        fontWeight: 500,
+      }}
     >
       {label}
       <select

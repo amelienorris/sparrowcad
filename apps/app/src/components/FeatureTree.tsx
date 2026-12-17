@@ -159,7 +159,7 @@ export function FeatureTree({
         }}
       >
         <h2 className="eyebrow">Feature tree</h2>
-        <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
           {part.features.length} {part.features.length === 1 ? 'feature' : 'features'}
         </span>
       </div>
@@ -179,7 +179,7 @@ export function FeatureTree({
             gap: 10,
             padding: '7px 10px',
             color: 'var(--muted)',
-            fontSize: 13,
+            fontSize: 'var(--text-md)',
           }}
         >
           <Icon name="plane" size={18} />
@@ -299,7 +299,7 @@ export function FeatureTree({
                     {renaming !== f.id && (
                       <span
                         style={{
-                          fontSize: 13,
+                          fontSize: 'var(--text-md)',
                           fontWeight: 500,
                           textDecoration: f.suppressed ? 'line-through' : 'none',
                         }}
@@ -309,7 +309,7 @@ export function FeatureTree({
                     )}
                     <span
                       style={{
-                        fontSize: 11,
+                        fontSize: 'var(--text-xs)',
                         color: bad ? 'var(--redtext)' : 'var(--muted)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
@@ -481,13 +481,13 @@ function RowMenu({
             width: '100%',
             height: 32,
             justifyContent: 'space-between',
-            fontSize: 13,
+            fontSize: 'var(--text-md)',
             color: it.danger ? 'var(--redtext)' : undefined,
           }}
         >
           {it.label}
           {KEYS[it.id] && (
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>{KEYS[it.id]}</span>
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{KEYS[it.id]}</span>
           )}
         </button>
       ))}
@@ -525,7 +525,7 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string | n
         width: 'calc(100% - 120px)',
         height: 22,
         padding: '0 6px',
-        fontSize: 13,
+        fontSize: 'var(--text-md)',
         fontWeight: 500,
         border: '1px solid var(--sel)',
         borderRadius: 6,
@@ -580,7 +580,9 @@ function RollbackBar({
       }}
     >
       <span style={{ flex: 1, height: 3, borderRadius: 2, background: 'var(--brand)' }} />
-      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--accenttext)' }}>Rollback</span>
+      <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--accenttext)' }}>
+        Rollback
+      </span>
     </button>
   );
 }
