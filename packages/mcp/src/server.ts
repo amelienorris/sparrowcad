@@ -67,12 +67,13 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles and points on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. Fillets and chamfers take \"all\" edges or edge names from get_tree. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
+        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles and points on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. Fillets and chamfers take \"all\" edges or edge names from get_tree. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
       inputSchema: {
         type: z.enum([
           'sketch',
           'extrude',
           'revolve',
+          'loft',
           'cut',
           'fillet',
           'chamfer',
@@ -93,6 +94,14 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
         sketch: z.string().optional().describe('extrude, revolve, cut or hole: the sketch to use'),
         diameter: z.number().optional().describe('hole only, mm'),
         features: z.array(z.string()).optional().describe('pattern only: features to repeat'),
+        sketches: z
+          .array(z.string())
+          .optional()
+          .describe('loft only: sketches to pass through, first to last'),
+        ruled: z
+          .boolean()
+          .optional()
+          .describe('loft only: straight surfaces between sketches instead of smooth'),
         across: z
           .enum(['vertical', 'horizontal'])
           .optional()
@@ -169,6 +178,13 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             angle: args.angle,
             axis: args.axis,
           };
+        else if (args.type === 'loft')
+          spec = {
+            type: 'loft',
+            name: args.name,
+            sketches: need(args.sketches, 'at least two sketches'),
+            ruled: args.ruled,
+          };
         else if (args.type === 'mirror')
           spec = {
             type: 'mirror',
@@ -228,7 +244,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Set parameter',
       description:
-        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane, offset. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across. Number settings also take an expression over the part variables as a string, such as "wall * 2".',
+        'Stages a change to one setting of a feature. Sketch: name, suppressed, plane, offset. Extrude and cut: name, suppressed, depth, direction. Revolve: name, suppressed, angle, axis. Loft: name, suppressed, sketches, ruled. Fillet: name, suppressed, radius, edges. Chamfer: name, suppressed, distance, edges. Shell: name, suppressed, thickness, faces. Hole: name, suppressed, kind (simple, counterbore, countersink), diameter, depth, through, flip, counterboreDiameter, counterboreDepth, countersinkDiameter, countersinkAngle. Pattern: name, suppressed, features, kind, count, spacing, direction, angle. Mirror: name, suppressed, features, across. Number settings also take an expression over the part variables as a string, such as "wall * 2".',
       inputSchema: {
         feature: z.string().describe('Feature name or id'),
         parameter: z.string(),

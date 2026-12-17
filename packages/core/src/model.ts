@@ -164,6 +164,15 @@ export interface MirrorFeature extends FeatureBase {
   across: 'vertical' | 'horizontal';
 }
 
+/** Adds material through two or more sketches' outlines, in order. */
+export interface LoftFeature extends FeatureBase {
+  type: 'loft';
+  /** The sketches to pass through, first to last. Each holds one outline. */
+  sketches: Id[];
+  /** Straight surfaces between neighbouring outlines instead of smooth ones. */
+  ruled: boolean;
+}
+
 /** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
@@ -171,6 +180,7 @@ export type Feature =
   | SketchFeature
   | ExtrudeFeature
   | RevolveFeature
+  | LoftFeature
   | CutFeature
   | FilletFeature
   | ChamferFeature
@@ -204,7 +214,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                   >
                 : T extends 'mirror'
                   ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
-                  : never;
+                  : T extends 'loft'
+                    ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
+                    : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -247,6 +259,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     sketch: 'Sketch',
     extrude: 'Extrude',
     revolve: 'Revolve',
+    loft: 'Loft',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

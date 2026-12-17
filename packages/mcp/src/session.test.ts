@@ -292,6 +292,29 @@ describe('AgentSession', () => {
     expect((await onDisk()).doc.part.variables).toHaveLength(2);
   });
 
+  it('lofts from a square up to a circle', async () => {
+    const s = await open();
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'rectangle', width: 20, height: 20 }] });
+    await s.addFeature({
+      type: 'sketch',
+      offset: 25,
+      shapes: [{ kind: 'circle', radius: 6 }],
+    });
+    await s.addFeature({ type: 'loft', sketches: ['Sketch 1', 'Sketch 2'] });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({
+      name: 'Loft 1',
+      params: { sketches: ['Sketch 1', 'Sketch 2'], ruled: false },
+      status: { state: 'ok' },
+    });
+    expect(tree.body!.bbox.max[2]).toBeCloseTo(25, 3);
+    expect(tree.body!.volume).toBeGreaterThan(25 * Math.PI * 36);
+    expect(tree.body!.volume).toBeLessThan(25 * 400);
+    await expect(s.addFeature({ type: 'loft', sketches: ['Sketch 1'] })).rejects.toThrow(
+      /at least two/,
+    );
+  });
+
   it('repeats a hole round the origin and edits the pattern', async () => {
     const s = await open();
     await box(s);

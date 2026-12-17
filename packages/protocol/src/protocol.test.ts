@@ -155,6 +155,34 @@ describe('validateRequest', () => {
     );
   });
 
+  it('checks loft requests', () => {
+    const square = {
+      kind: 'polygon',
+      plane: 'XY',
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+      ],
+    };
+    const circle = {
+      kind: 'region',
+      plane: 'XY',
+      offset: 20,
+      outer: { kind: 'circle', center: [5, 5], radius: 3 },
+      holes: [],
+    };
+    const ok = { op: 'loft', profiles: [square, circle] };
+    expect(validateRequest(ok)).toBeNull();
+    expect(validateRequest({ ...ok, ruled: true, name: 'f1' })).toBeNull();
+    expect(validateRequest({ ...ok, profiles: [square] })).toMatch(/at least 2/);
+    expect(
+      validateRequest({ ...ok, profiles: [square, { ...circle, holes: [circle.outer] }] }),
+    ).toMatch(/without holes/);
+    expect(validateRequest({ ...ok, ruled: 'yes' })).toMatch(/ruled/);
+    expect(validateRequest({ ...ok, profiles: [square, {}] })).toMatch(/loft.profile/);
+  });
+
   it('checks shell requests', () => {
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: ['f'] })).toBeNull();
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: [] })).toMatch(

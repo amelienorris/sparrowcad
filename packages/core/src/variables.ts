@@ -237,6 +237,7 @@ export const BINDABLE: Record<Feature['type'], readonly string[]> = {
   extrude: ['depth'],
   cut: ['depth'],
   revolve: ['angle'],
+  loft: [],
   fillet: ['radius'],
   chamfer: ['distance'],
   shell: ['thickness'],

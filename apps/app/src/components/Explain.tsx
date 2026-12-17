@@ -59,6 +59,19 @@ const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
       </>
     ),
   },
+  loft: {
+    needs: 'Needs two unused sketches, each one closed outline.',
+    text: 'Blend from one outline to the next into a solid.',
+    art: (
+      <>
+        <path d="M22 50h40l12-8H34z" {...S} style={{ color: 'var(--sel)' }} />
+        <ellipse cx="48" cy="18" rx="12" ry="4" {...S} style={{ color: 'var(--sel)' }} />
+        <g className="ex-rise">
+          <path d="M22 50L36 18h24l14 24z" {...NEW} opacity={0.8} />
+        </g>
+      </>
+    ),
+  },
   cut: {
     needs: 'Needs a solid and an unused sketch.',
     text: 'Remove an outline’s shape from the part.',

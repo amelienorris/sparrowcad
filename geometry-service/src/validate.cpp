@@ -157,6 +157,18 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "revolve.name must be a name without |, # or &";
     return {};
   }
+  if (op == "loft") {
+    const json& ps = at(r, "profiles");
+    if (!ps.is_array() || ps.size() < 2) return "loft.profiles must list at least 2 profiles";
+    for (const auto& p : ps) {
+      if (auto bad = checkProfile(p, op)) return bad;
+      if (p.contains("holes") && p["holes"].is_array() && !p["holes"].empty())
+        return "loft.profiles must be outlines without holes";
+    }
+    if (r.contains("ruled") && !r["ruled"].is_boolean()) return "loft.ruled must be true or false";
+    if (!isOptName(r, "name")) return "loft.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "fuse")
     return isShapeList(at(r, "shapes"), 2) ? Err{}
                                            : Err{"fuse.shapes must list at least 2 shape ids"};

@@ -45,6 +45,20 @@ export function validateRequest(req: unknown): string | null {
       if (!isOptName(r.name)) return 'revolve.name must be a name without |, # or &';
       return null;
     }
+    case 'loft': {
+      if (!Array.isArray(r.profiles) || r.profiles.length < 2)
+        return 'loft.profiles must list at least 2 profiles';
+      for (const p of r.profiles) {
+        const bad = checkProfile(p, 'loft');
+        if (bad) return bad;
+        if ((p as { kind: string; holes?: unknown[] }).holes?.length)
+          return 'loft.profiles must be outlines without holes';
+      }
+      if (r.ruled !== undefined && typeof r.ruled !== 'boolean')
+        return 'loft.ruled must be true or false';
+      if (!isOptName(r.name)) return 'loft.name must be a name without |, # or &';
+      return null;
+    }
     case 'fuse':
       return Array.isArray(r.shapes) && r.shapes.length >= 2 && r.shapes.every(isStr)
         ? null

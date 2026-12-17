@@ -464,6 +464,12 @@ button:disabled {
     display: none;
   }
 }
+/* Less used tools give up their names first. */
+@media (max-width: 1720px) {
+  .toolbar-tool.minor .toolbar-label {
+    display: none;
+  }
+}
 
 /* Context bar: a small floating toolbar next to the selection. */
 .context-bar {

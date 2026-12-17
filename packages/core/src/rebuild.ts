@@ -187,6 +187,28 @@ export class Rebuilder {
         }
         return out;
       }
+      case 'loft': {
+        const profiles = f.sketches.map((id) => {
+          const sketch = sketchOf(doc, { type: 'loft', sketch: id }, status);
+          const { regions } = sketchRegions(sketch.sketch, sketch.plane);
+          if (regions.length !== 1 || regions[0]!.holes.length)
+            throw new FriendlyError(
+              `${sketch.name} needs exactly one outline with nothing inside it.`,
+              'Loft through sketches that each hold one closed shape.',
+            );
+          return sketch.offset ? { ...regions[0]!, offset: sketch.offset } : regions[0]!;
+        });
+        const key = `loft:${JSON.stringify([f.id, profiles, f.ruled])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({ op: 'loft', profiles, ruled: f.ruled, name: f.id }),
+        );
+        if (!body) return { shape: solid, key };
+        const fusedKey = `fuse:${body.key}|${key}`;
+        const fused = await this.cached(fusedKey, () =>
+          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
+        );
+        return { shape: fused, key: fusedKey };
+      }
       case 'cut': {
         if (!body)
           throw new FriendlyError('There is no solid to cut yet.', 'Add an extrude above it.');
@@ -582,6 +604,12 @@ export class Rebuilder {
           state: 'error',
           message: 'This shape could not be revolved.',
           hint: 'Keep the outline off the axis, or try a smaller angle.',
+        };
+      if (f.type === 'loft')
+        return {
+          state: 'error',
+          message: 'These outlines could not be lofted.',
+          hint: 'Put the sketches on parallel planes at different heights, or try Ruled.',
         };
       if (f.type === 'mirror')
         return {

@@ -5,6 +5,7 @@ import {
   type CutFeature,
   type ExtrudeFeature,
   type RevolveFeature,
+  type LoftFeature,
   type ShellFeature,
   type HoleFeature,
   type PatternFeature,
@@ -96,6 +97,17 @@ export function revolve(doc: SparrowDocument, sketch: SketchFeature, angle = 360
     sketch: sketch.id,
     axis: line ? { kind: 'line', line: line.id } : { kind: 'vertical' },
     angle,
+  };
+}
+
+/** A smooth loft through sketches, in the order given. */
+export function loft(doc: SparrowDocument, sketches: SketchFeature[]): LoftFeature {
+  return {
+    id: newId(),
+    type: 'loft',
+    name: nextName(doc, 'loft'),
+    sketches: sketches.map((s) => s.id),
+    ruled: false,
   };
 }
 
