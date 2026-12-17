@@ -867,7 +867,10 @@ export function SketchEditor({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => setCursor(null)}
+        onPointerLeave={() => {
+          setCursor(null);
+          setTrimAt(null);
+        }}
         onWheel={onWheel}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -986,6 +989,7 @@ export function SketchEditor({
           {cursor?.snap &&
             tool !== 'select' &&
             tool !== 'offset' &&
+            tool !== 'trim' &&
             (() => {
               const [x, y] = scr(v, shown, cursor.snap);
               return (
