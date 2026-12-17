@@ -79,6 +79,25 @@ describe('AgentSession', () => {
     expect(history.map((h) => h.kind)).toEqual(['do', 'do', 'undo']);
   });
 
+  it('moves features and refuses moves that break the order', async () => {
+    const s = await open();
+    await box(s);
+    await s.addFeature({ type: 'sketch', shapes: [{ kind: 'circle', radius: 2 }] });
+    const moved = await s.moveFeature('Sketch 2', { to: 'top' });
+    expect(moved.order).toEqual(['Sketch 2', 'Sketch 1', 'Extrude 1']);
+    expect(moved.pending.at(-1)).toBe('Move Sketch 2 to the top');
+    await expect(s.moveFeature('Sketch 1', { below: 'Extrude 1' })).rejects.toThrow(
+      'Extrude 1 builds on Sketch 1, so it has to stay below it.',
+    );
+    await expect(s.moveFeature('Sketch 2', { above: 'Sketch 2' })).rejects.toThrow('different');
+    await expect(s.moveFeature('Sketch 2', {})).rejects.toThrow('Give one of');
+    const back = await s.moveFeature('Sketch 2', { below: 'Extrude 1' });
+    expect(back.order).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2']);
+    await s.applyChanges();
+    const { doc } = await onDisk();
+    expect(doc.part.features.map((f) => f.name)).toEqual(['Sketch 1', 'Extrude 1', 'Sketch 2']);
+  });
+
   it('rejects bad input and leaves the queue as it was', async () => {
     const s = await open();
     await box(s);
