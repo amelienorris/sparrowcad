@@ -666,6 +666,32 @@ export function SketchEditor({
   const canType =
     (pending.length === 1 && (tool === 'line' || tool === 'rect' || tool === 'circle')) ||
     (tool === 'offset' && !!offsetFrom);
+  // What the next click does, for tools that take more than one.
+  const hint = (() => {
+    const n = pending.length;
+    switch (tool) {
+      case 'line':
+        return n ? 'Click the next end' : 'Click where the line starts';
+      case 'rect':
+        return n ? 'Click the opposite corner' : 'Click a corner';
+      case 'circle':
+        return n ? 'Click to set the size' : 'Click the center';
+      case 'arc':
+        return ['Click the center', 'Click where the arc starts', 'Click where it ends'][n];
+      case 'slot':
+        return [
+          'Click the center of one end',
+          'Click the center of the other end',
+          'Click to set the width',
+        ][n];
+      case 'trim':
+        return 'Click a piece to remove it';
+      case 'offset':
+        return offsetFrom ? 'Click to place the copy' : 'Click a shape to offset';
+      default:
+        return undefined;
+    }
+  })();
   const canTypeRef = useRef(canType);
   canTypeRef.current = canType;
 
@@ -1098,6 +1124,7 @@ export function SketchEditor({
               fontVariantNumeric: 'tabular-nums',
             }}
           >
+            {hint && <span style={{ color: 'var(--ink)' }}>{hint} · </span>}
             {fmt(cursor.x)}, {fmt(cursor.y)} mm{canType && ' · Type a size'}
           </div>
         )}
