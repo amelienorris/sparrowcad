@@ -9,6 +9,8 @@ import {
   addPoint,
   addRectangle,
   addSlot,
+  trimCurve,
+  trimSpan,
   emptySketch,
   removeFromSketch,
   sampleLoop,
@@ -202,6 +204,114 @@ describe('slots', () => {
     const free = solver.solve(slot.sketch);
     expect(free.problems).toEqual([]);
     expect(free.dof).toBe(5);
+  });
+});
+
+describe('trim', () => {
+  /** A line between two new points. */
+  const line = (s: Sketch, x0: number, y0: number, x1: number, y1: number) => {
+    const a = addPoint(s, x0, y0);
+    const b = addPoint(a.sketch, x1, y1);
+    const l = addLine(b.sketch, a.ids[0]!, b.ids[0]!);
+    return { s: l.sketch, id: l.ids[0]!, a: a.ids[0]!, b: b.ids[0]! };
+  };
+  const ends = (s: Sketch, id: string) => {
+    const g = s.geometry.find((g) => g.id === id);
+    if (g?.kind !== 'line') throw new Error('not a line');
+    return [pt(s, g.a), pt(s, g.b)];
+  };
+
+  it('cuts the end of a line back to where it crosses another', () => {
+    const v = line(emptySketch(), 0, -10, 0, 10);
+    const h = line(v.s, -5, 4, 5, 4);
+    const out = trimCurve(h.s, v.id, 0, 8)!;
+    expect(ends(out, v.id)).toEqual([
+      [0, -10],
+      [0, 4],
+    ]);
+    // The old end point went with it; the crossing is shared with nothing yet.
+    expect(out.geometry.some((g) => g.id === v.b)).toBe(false);
+    expect(trimCurve(out, v.id, 0, -2)).not.toBeNull();
+    // The preview names the same piece.
+    expect(trimSpan(h.s, v.id, 0, 8)).toEqual({
+      kind: 'line',
+      a: { x: 0, y: 4 },
+      b: { x: 0, y: 10 },
+    });
+  });
+
+  it('removes a line nothing crosses, and the middle of one crossed twice', () => {
+    const lone = line(emptySketch(), 0, 0, 10, 0);
+    expect(trimCurve(lone.s, lone.id, 5, 0)!.geometry).toEqual([]);
+
+    let s = line(emptySketch(), 0, 0, 30, 0);
+    const h = s;
+    s = line(s.s, 10, -5, 10, 5);
+    s = line(s.s, 20, -5, 20, 5);
+    let sk = addConstraint(s.s, { kind: 'horizontal', line: h.id }).sketch;
+    sk = addConstraint(sk, { kind: 'length', line: h.id, value: 30 }).sketch;
+    const out = trimCurve(sk, h.id, 15, 0)!;
+    const lines = out.geometry.filter((g) => g.kind === 'line');
+    expect(lines).toHaveLength(4);
+    expect(ends(out, h.id)).toEqual([
+      [0, 0],
+      [10, 0],
+    ]);
+    const other = lines.find((g) => g.id !== h.id && pt(out, (g as { a: string }).a)[1] === 0)!;
+    expect(ends(out, other.id)).toEqual([
+      [20, 0],
+      [30, 0],
+    ]);
+    // Both pieces stay horizontal; the old 30 mm length is gone.
+    expect(out.constraints.filter((c) => c.kind === 'horizontal')).toHaveLength(2);
+    expect(out.constraints.some((c) => c.kind === 'length')).toBe(false);
+    expect(solver.solve(out).problems).toEqual([]);
+  });
+
+  it('turns a crossed circle into an arc that closes with the trimmed line', () => {
+    // A circle r=10 and a chord at y = 5 sticking out both sides.
+    let s = emptySketch();
+    const c = addPoint(s, 0, 0);
+    const k = addCircle(c.sketch, c.ids[0]!, 10);
+    const chord = line(k.sketch, -20, 5, 20, 5);
+    s = chord.s;
+    // Keep the bottom of the circle, and the chord between the crossings: a D shape.
+    s = trimCurve(s, k.ids[0]!, 0, 10)!;
+    expect(s.geometry.find((g) => g.id === k.ids[0])?.kind).toBe('arc');
+    s = trimCurve(s, chord.id, -15, 5)!;
+    s = trimCurve(s, chord.id, 15, 5)!;
+    const x = Math.sqrt(75);
+    const [a, b] = ends(s, chord.id);
+    expect(a![0]).toBeCloseTo(-x, 3);
+    expect(b![0]).toBeCloseTo(x, 3);
+    const { regions } = sketchRegions(s, 'XY');
+    expect(regions).toHaveLength(1);
+    const ys = sampleLoop(regions[0]!.outer).map((p) => p[1]);
+    expect(Math.min(...ys)).toBeCloseTo(-10, 1);
+    expect(Math.max(...ys)).toBeCloseTo(5, 3);
+    expect(solver.solve(s).problems).toEqual([]);
+  });
+
+  it('splits an arc crossed twice and keeps the two pieces the same size', () => {
+    let s = emptySketch();
+    const ids: string[] = [];
+    for (const [x, y] of [
+      [0, 0],
+      [10, 0],
+      [-10, 0],
+    ] as const) {
+      const p = addPoint(s, x, y);
+      s = p.sketch;
+      ids.push(p.ids[0]!);
+    }
+    const arc = addArc(s, ids[0]!, ids[1]!, ids[2]!);
+    s = line(arc.sketch, -3, -1, -3, 20).s;
+    s = line(s, 3, -1, 3, 20).s;
+    const out = trimCurve(s, arc.ids[0]!, 0, 10)!;
+    const arcs = out.geometry.filter((g) => g.kind === 'arc');
+    expect(arcs).toHaveLength(2);
+    expect(out.constraints.filter((c) => c.kind === 'equal')).toHaveLength(1);
+    expect(solver.solve(out).problems).toEqual([]);
   });
 });
 
