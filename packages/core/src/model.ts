@@ -173,6 +173,15 @@ export interface LoftFeature extends FeatureBase {
   ruled: boolean;
 }
 
+/** Moves one sketch's outline along another sketch's path. */
+export interface SweepFeature extends FeatureBase {
+  type: 'sweep';
+  /** The sketch holding the outline to move. */
+  sketch: Id;
+  /** The sketch holding the path: lines and arcs joined end to end. */
+  path: Id;
+}
+
 /** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
@@ -181,6 +190,7 @@ export type Feature =
   | ExtrudeFeature
   | RevolveFeature
   | LoftFeature
+  | SweepFeature
   | CutFeature
   | FilletFeature
   | ChamferFeature
@@ -216,7 +226,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                   ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
                   : T extends 'loft'
                     ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
-                    : never;
+                    : T extends 'sweep'
+                      ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
+                      : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -237,6 +249,14 @@ export function usesSketch(
   f: Feature,
 ): f is ExtrudeFeature | RevolveFeature | CutFeature | HoleFeature {
   return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut' || f.type === 'hole';
+}
+
+/** Every sketch a feature builds from. */
+export function sketchesOf(f: Feature): Id[] {
+  if (usesSketch(f)) return [f.sketch];
+  if (f.type === 'loft') return f.sketches;
+  if (f.type === 'sweep') return [f.sketch, f.path];
+  return [];
 }
 
 /** Features that work on picked edges of the body. */
@@ -260,6 +280,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     extrude: 'Extrude',
     revolve: 'Revolve',
     loft: 'Loft',
+    sweep: 'Sweep',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

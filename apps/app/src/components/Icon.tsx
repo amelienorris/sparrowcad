@@ -10,6 +10,7 @@ const PATHS = {
   chamfer: 'M5 19v-8l6-6h8',
   mirror: 'M12 3v18M9 6L4 18h5zM15 6l5 12h-5z',
   loft: 'M4 20h12l4-3H8zM9 4h6v3H9zM4 20L9 7M16 20l-1-13',
+  sweep: 'M3 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M6 15c0-6 4-9 12-9M9 18c0-4 4-6 9-6M18 6v6',
   pattern: 'M3 9h4v6H3zM10 9h4v6h-4zM17 9h4v6h-4z',
   hole: 'M3 10l9-4 9 4-9 4zM3 10v4l9 4 9-4v-4M9.5 10a2.5 1.1 0 1 0 5 0 2.5 1.1 0 1 0-5 0',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',

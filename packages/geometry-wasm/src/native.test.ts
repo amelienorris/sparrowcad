@@ -198,6 +198,57 @@ if (bin && modeling) {
       }
     });
 
+    it('names a sweep the same way', async () => {
+      const wasm = (await createNodeGeometryClient()).client;
+      const native = await start();
+      const r45 = 10 * Math.SQRT1_2;
+      const req: GeometryRequest = {
+        op: 'sweep',
+        name: 'S1',
+        profile: {
+          kind: 'region',
+          plane: 'XZ',
+          outer: {
+            kind: 'segments',
+            segments: [
+              { kind: 'line', from: [-3, -3], to: [3, -3], tag: 'b' },
+              { kind: 'line', from: [3, -3], to: [3, 3], tag: 'r' },
+              { kind: 'line', from: [3, 3], to: [-3, 3], tag: 't' },
+              { kind: 'line', from: [-3, 3], to: [-3, -3], tag: 'l' },
+            ],
+          },
+          holes: [{ kind: 'circle', center: [0, 0], radius: 1.5, tag: 'h' }],
+        },
+        path: {
+          plane: 'XY',
+          segments: [
+            { kind: 'line', from: [0, 0], to: [0, 20], tag: 'a' },
+            { kind: 'arc', from: [0, 20], mid: [10 - r45, 20 + r45], to: [10, 30], tag: 'c' },
+            { kind: 'line', from: [10, 30], to: [20, 30], tag: 'd' },
+          ],
+        },
+      };
+      try {
+        const [a, b] = await Promise.all(
+          [wasm, native].map(async (c) => {
+            const { shape } = await c.request(req);
+            const mesh = await c.request({ op: 'tessellate', shape });
+            const m = await c.request({ op: 'measure', shape });
+            return { faces: [...mesh.faceNames].sort(), v: m.volume };
+          }),
+        );
+        expect(a!.faces).toContain('S1/side:r.c');
+        expect(a!.faces).toContain('S1/side:h.d');
+        expect(b!.faces).toEqual(a!.faces);
+        // Pappus: area times path length.
+        const exact = (36 - Math.PI * 2.25) * (30 + 5 * Math.PI);
+        expect(a!.v).toBeCloseTo(exact, 0);
+        expect(b!.v).toBeCloseTo(exact, 0);
+      } finally {
+        native.close();
+      }
+    });
+
     async function run(client: GeometryClient) {
       const a = await client.request(steps[0] as Extract<GeometryRequest, { op: 'extrude' }>);
       const b = await client.request(steps[1] as Extract<GeometryRequest, { op: 'extrude' }>);

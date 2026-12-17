@@ -8,6 +8,7 @@ import {
   SketchSolver,
   addCircle,
   addConstraint,
+  addLine,
   addPoint,
   addRectangle,
   addSlot,
@@ -20,6 +21,7 @@ import {
   hole,
   holeCenters,
   loft,
+  sweep,
   pattern,
   mirror,
   newId,
@@ -62,7 +64,9 @@ export type SketchShape =
   /** A lone point: where a hole goes. */
   | { kind: 'point'; center: [number, number] }
   /** Straight sides with round ends; length is between the end centres. */
-  | { kind: 'slot'; length: number; width: number; center?: [number, number]; angle?: number };
+  | { kind: 'slot'; length: number; width: number; center?: [number, number]; angle?: number }
+  /** Lines through the points in turn: a path to sweep along. Closed joins the last to the first. */
+  | { kind: 'path'; points: [number, number][]; closed?: boolean };
 
 export type FeatureSpec =
   | {
@@ -96,6 +100,14 @@ export type FeatureSpec =
       /** Sketches to pass through, first to last, by name or id. */
       sketches: string[];
       ruled?: boolean;
+    }
+  | {
+      type: 'sweep';
+      name?: string;
+      /** The sketch with the outline to move, by name or id. */
+      sketch: string;
+      /** The sketch with the path, by name or id. */
+      path: string;
     }
   | {
       type: 'mirror';
@@ -532,6 +544,13 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
       const base = loft(doc, sketches as SketchFeature[]);
       return { ...base, name, ruled: spec.ruled ?? false };
     }
+    case 'sweep': {
+      const [outline, path] = [spec.sketch, spec.path].map((r) => resolveFeature(doc, r));
+      for (const s of [outline!, path!])
+        if (s.type !== 'sketch') throw new CommandError(`${s.name} is not a sketch.`);
+      const base = sweep(doc, outline as SketchFeature, path as SketchFeature);
+      return { ...base, name };
+    }
     case 'mirror': {
       const base = mirror(
         doc,
@@ -591,6 +610,19 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
 function buildSketch(shapes: SketchShape[]): Sketch {
   let s = emptySketch();
   for (const shape of shapes) {
+    if (shape.kind === 'path') {
+      const pts = shape.points;
+      if (pts.length < 2) throw new CommandError('Paths need at least two points.');
+      const ids: string[] = [];
+      for (const [x, y] of pts) {
+        const p = addPoint(s, x, y);
+        s = p.sketch;
+        ids.push(p.ids[0]!);
+      }
+      const n = shape.closed ? ids.length : ids.length - 1;
+      for (let i = 0; i < n; i++) s = addLine(s, ids[i]!, ids[(i + 1) % ids.length]!).sketch;
+      continue;
+    }
     const [cx, cy] = shape.center ?? [0, 0];
     if (shape.kind === 'point') {
       s = addPoint(s, cx, cy).sketch;
@@ -634,6 +666,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   cut: ['name', 'suppressed', 'depth', 'direction'],
   revolve: ['name', 'suppressed', 'angle', 'axis'],
   loft: ['name', 'suppressed', 'sketches', 'ruled'],
+  sweep: ['name', 'suppressed', 'sketch', 'path'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
   shell: ['name', 'suppressed', 'thickness', 'faces'],
@@ -721,6 +754,13 @@ function parameterCommand(
         id: f.id,
         params: { features: value.map((r) => resolveFeature(doc, r).id) },
       };
+    case 'sketch':
+    case 'path': {
+      if (typeof value !== 'string') throw new CommandError(`${parameter} is a sketch name.`);
+      const s = resolveFeature(doc, value);
+      if (s.type !== 'sketch') throw new CommandError(`${s.name} is not a sketch.`);
+      return { type: 'feature.update', id: f.id, params: { [parameter]: s.id } };
+    }
     case 'sketches':
       if (!(Array.isArray(value) && value.every((v) => typeof v === 'string')))
         throw new CommandError('sketches is a list of sketch names.');
@@ -790,6 +830,12 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
         ...common,
         sketches: f.sketches.map((id) => findFeature(doc, id)?.name ?? id),
         ruled: f.ruled,
+      };
+    case 'sweep':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        path: findFeature(doc, f.path)?.name ?? f.path,
       };
     case 'mirror':
       return {

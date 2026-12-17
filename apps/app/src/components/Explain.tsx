@@ -72,6 +72,19 @@ const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
       </>
     ),
   },
+  sweep: {
+    needs: 'Needs an unused sketch with one closed outline and another with a path.',
+    text: 'Move an outline along a path into a solid.',
+    art: (
+      <>
+        <ellipse cx="24" cy="46" rx="4" ry="8" {...S} style={{ color: 'var(--sel)' }} />
+        <path d="M24 46c0-18 14-28 40-28" {...S} style={{ color: 'var(--sel)' }} />
+        <g className="ex-rise">
+          <path d="M24 38c2-14 16-24 40-24v8c-20 0-32 8-32 24z" {...NEW} opacity={0.8} />
+        </g>
+      </>
+    ),
+  },
   cut: {
     needs: 'Needs a solid and an unused sketch.',
     text: 'Remove an outline’s shape from the part.',

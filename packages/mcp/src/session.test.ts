@@ -315,6 +315,39 @@ describe('AgentSession', () => {
     );
   });
 
+  it('sweeps a circle along a bent path', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      plane: 'front',
+      shapes: [{ kind: 'circle', radius: 2 }],
+    });
+    await s.addFeature({
+      type: 'sketch',
+      shapes: [
+        {
+          kind: 'path',
+          points: [
+            [0, 0],
+            [0, 20],
+            [20, 20],
+          ],
+        },
+      ],
+    });
+    await s.addFeature({ type: 'sweep', sketch: 'Sketch 1', path: 'Sketch 2' });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[2]).toMatchObject({
+      name: 'Sweep 1',
+      params: { sketch: 'Sketch 1', path: 'Sketch 2' },
+      status: { state: 'ok' },
+    });
+    expect(tree.body!.volume).toBeCloseTo(Math.PI * 4 * 40, 0);
+    await expect(s.setParameter('Sweep 1', 'path', 'Sketch 1')).rejects.toThrow(
+      /their own sketches/,
+    );
+  });
+
   it('repeats a hole round the origin and edits the pattern', async () => {
     const s = await open();
     await box(s);

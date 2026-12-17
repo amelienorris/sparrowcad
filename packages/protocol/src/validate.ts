@@ -59,6 +59,14 @@ export function validateRequest(req: unknown): string | null {
       if (!isOptName(r.name)) return 'loft.name must be a name without |, # or &';
       return null;
     }
+    case 'sweep': {
+      const bad = checkProfile(r.profile, 'sweep');
+      if (bad) return bad;
+      return (
+        checkPath(r.path) ??
+        (isOptName(r.name) ? null : 'sweep.name must be a name without |, # or &')
+      );
+    }
     case 'fuse':
       return Array.isArray(r.shapes) && r.shapes.length >= 2 && r.shapes.every(isStr)
         ? null
@@ -174,6 +182,23 @@ function checkProfile(p: unknown, op: string): string | null {
   for (const h of p.holes) {
     const badHole = checkLoop(h, `${op}.profile.holes[]`);
     if (badHole) return badHole;
+  }
+  return null;
+}
+
+function checkPath(p: unknown): string | null {
+  if (!isObj(p)) return 'sweep.path must be a path';
+  if (!PLANES.has(p.plane as string)) return 'sweep.path.plane must be XY, XZ or YZ';
+  if (p.offset !== undefined && !isNum(p.offset)) return 'sweep.path.offset must be a number';
+  const segs = p.segments;
+  if (!Array.isArray(segs) || !segs.length)
+    return 'sweep.path.segments must list at least one segment';
+  const bad = checkLoop({ kind: 'segments', segments: segs }, 'sweep.path');
+  if (bad) return bad;
+  for (let i = 1; i < segs.length; i++) {
+    const [a, b] = [segs[i - 1].to as number[], segs[i].from as number[]];
+    if (Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!) > 1e-6)
+      return 'sweep.path.segments must join head to tail';
   }
   return null;
 }

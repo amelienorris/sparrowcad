@@ -13,7 +13,7 @@ import {
   type MeshData,
   type ShapeId,
 } from '@sparrowcad/protocol';
-import { sketchRegions } from './sketch/profile.js';
+import { sketchPath, sketchRegions } from './sketch/profile.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
   activeFeatures,
@@ -201,6 +201,38 @@ export class Rebuilder {
         const key = `loft:${JSON.stringify([f.id, profiles, f.ruled])}`;
         const solid = await this.cached(key, () =>
           this.geometry.request({ op: 'loft', profiles, ruled: f.ruled, name: f.id }),
+        );
+        if (!body) return { shape: solid, key };
+        const fusedKey = `fuse:${body.key}|${key}`;
+        const fused = await this.cached(fusedKey, () =>
+          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
+        );
+        return { shape: fused, key: fusedKey };
+      }
+      case 'sweep': {
+        const outline = sketchOf(doc, { type: 'sweep', sketch: f.sketch }, status);
+        const { regions } = sketchRegions(outline.sketch, outline.plane);
+        if (regions.length !== 1)
+          throw new FriendlyError(
+            `${outline.name} needs exactly one closed outline.`,
+            'Sweep a sketch that holds one closed shape.',
+          );
+        const profile = outline.offset ? { ...regions[0]!, offset: outline.offset } : regions[0]!;
+        const pathSketch = sketchOf(doc, { type: 'sweep', sketch: f.path }, status);
+        const segments = sketchPath(pathSketch.sketch);
+        if (!segments)
+          throw new FriendlyError(
+            `${pathSketch.name} needs one path of lines and arcs joined end to end.`,
+            'Remove branches and loose pieces from the path.',
+          );
+        const path = {
+          plane: pathSketch.plane,
+          ...(pathSketch.offset ? { offset: pathSketch.offset } : {}),
+          segments,
+        };
+        const key = `sweep:${JSON.stringify([f.id, profile, path])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({ op: 'sweep', profile, path, name: f.id }),
         );
         if (!body) return { shape: solid, key };
         const fusedKey = `fuse:${body.key}|${key}`;
@@ -610,6 +642,12 @@ export class Rebuilder {
           state: 'error',
           message: 'These outlines could not be lofted.',
           hint: 'Put the sketches on parallel planes at different heights, or try Ruled.',
+        };
+      if (f.type === 'sweep')
+        return {
+          state: 'error',
+          message: 'This outline could not be swept along the path.',
+          hint: 'Make the outline smaller than the tightest bend in the path.',
         };
       if (f.type === 'mirror')
         return {

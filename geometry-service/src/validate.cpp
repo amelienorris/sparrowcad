@@ -169,6 +169,26 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "loft.name must be a name without |, # or &";
     return {};
   }
+  if (op == "sweep") {
+    if (auto bad = checkProfile(at(r, "profile"), op)) return bad;
+    const json& path = at(r, "path");
+    if (!path.is_object()) return "sweep.path must be a path";
+    const json& plane = at(path, "plane");
+    if (plane != "XY" && plane != "XZ" && plane != "YZ") return "sweep.path.plane must be XY, XZ or YZ";
+    if (has(path, "offset") && !isNum(path["offset"])) return "sweep.path.offset must be a number";
+    const json& segs = at(path, "segments");
+    if (!segs.is_array() || segs.empty()) return "sweep.path.segments must list at least one segment";
+    if (auto bad = checkLoop({{"kind", "segments"}, {"segments", segs}}, "sweep.path")) return bad;
+    for (std::size_t i = 1; i < segs.size(); ++i) {
+      const json& a = segs[i - 1]["to"];
+      const json& b = segs[i]["from"];
+      if (std::hypot(a[0].get<double>() - b[0].get<double>(),
+                     a[1].get<double>() - b[1].get<double>()) > 1e-6)
+        return "sweep.path.segments must join head to tail";
+    }
+    if (!isOptName(r, "name")) return "sweep.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "fuse")
     return isShapeList(at(r, "shapes"), 2) ? Err{}
                                            : Err{"fuse.shapes must list at least 2 shape ids"};

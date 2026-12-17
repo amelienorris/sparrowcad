@@ -27,6 +27,7 @@
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
@@ -280,6 +281,78 @@ json Kernel::loft(const json& req) {
       },
       name + "/face");
   return {{"shape", keep(solid, std::move(names))}};
+}
+
+/// Moves a profile along a path. Each outline is swept on its own, with square
+/// corners where the path turns, and the holes are cut from the outer one.
+/// Sides are named after both the profile and the path curves.
+json Kernel::sweepAlong(const json& req) {
+  const std::string name = req.value("name", "sweep");
+  const json& path = req["path"];
+  std::vector<TaggedEdge> pathTagged;
+  const TopoDS_Wire spine =
+      buildWire({{"kind", "segments"}, {"segments", path["segments"]}}, profileFrame(path), 0,
+                &pathTagged);
+  for (std::size_t i = 0; i < pathTagged.size(); ++i)
+    if (!path["segments"][i].contains("tag")) pathTagged[i].tag = "path" + std::to_string(i);
+  const auto spineEdges = subShapes(spine, TopAbs_EDGE);
+  const std::vector<std::string> spineTag = edgeTags(spineEdges, pathTagged);
+  // The path segment a side face runs along: the one nearest its centre.
+  auto segmentOf = [&](const TopoDS_Shape& face) {
+    const TopoDS_Vertex c = BRepBuilderAPI_MakeVertex(centreOf(face, true)).Vertex();
+    int best = 1;
+    double bestD = 1e300;
+    for (int i = 1; i <= spineEdges.Extent(); ++i) {
+      BRepExtrema_DistShapeShape d(c, spineEdges(i));
+      if (d.IsDone() && d.Value() < bestD) best = i, bestD = d.Value();
+    }
+    return spineTag[best - 1];
+  };
+
+  const Frame f = profileFrame(req["profile"]);
+  const std::vector<json> loops = loopsOf(req["profile"]);
+  std::string cap = "profile";
+  std::vector<Kept> solids;
+  for (std::size_t li = 0; li < loops.size(); ++li) {
+    std::vector<TaggedEdge> tagged;
+    const TopoDS_Wire wire = buildWire(loops[li], f, li, &tagged);
+    if (li == 0)
+      for (const auto& t : tagged)
+        if (cap == "profile" || t.tag < cap) cap = t.tag;
+    const auto wireEdges = subShapes(wire, TopAbs_EDGE);
+    const std::vector<std::string> edgeTag = edgeTags(wireEdges, tagged);
+    BRepOffsetAPI_MakePipeShell op(spine);
+    op.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    op.Add(wire);
+    op.Build();
+    if (!op.IsDone() || !op.MakeSolid()) throw ServiceError("CONSTRUCTION_FAILED", "sweep failed");
+    const TopoDS_Shape solid = op.Shape();
+    const TopoDS_Shape first = op.FirstShape();
+    const TopoDS_Shape last = op.LastShape();
+    Names names = carryNames(
+        op, solid, {},
+        [&](const TopTools_IndexedMapOfShape& faces, std::vector<std::optional<std::string>>& out) {
+          for (int i = 1; i <= wireEdges.Extent(); ++i)
+            for (const auto& g : op.Generated(wireEdges(i))) {
+              const int pos = faces.FindIndex(g);
+              if (pos > 0 && !out[pos - 1])
+                out[pos - 1] = name + "/side:" + edgeTag[i - 1] + "." + segmentOf(g);
+            }
+          for (const auto& [cap_shape, label] :
+               {std::pair{first, "/start:"}, std::pair{last, "/end:"}}) {
+            const auto capFaces = subShapes(cap_shape, TopAbs_FACE);
+            for (int c = 1; c <= capFaces.Extent(); ++c) {
+              const int pos = faces.FindIndex(capFaces(c));
+              if (pos > 0 && !out[pos - 1]) out[pos - 1] = name + label + cap;
+            }
+          }
+        },
+        name + "/face");
+    solids.push_back({solid, std::move(names)});
+  }
+  if (solids.size() == 1) return {{"shape", keep(solids[0].shape, std::move(solids[0].faces))}};
+  Kept out = cutAll(solids[0], std::vector<Kept>(solids.begin() + 1, solids.end()));
+  return {{"shape", keep(out.shape, std::move(out.faces))}};
 }
 
 /// Turns each hole's outline round its axis and cuts it from the shape. The

@@ -23,6 +23,11 @@ const shape = z.discriminatedUnion('kind', [
     center: point.optional(),
     angle: z.number().optional().describe('degrees from the X axis, default 0'),
   }),
+  z.object({
+    kind: z.literal('path'),
+    points: z.array(point).min(2).describe('lines run through these in turn'),
+    closed: z.boolean().optional().describe('join the last point back to the first'),
+  }),
 ]);
 const plane = z.enum(['top', 'front', 'right']);
 const direction = z.enum(['one', 'symmetric', 'reverse']);
@@ -67,13 +72,14 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles and points on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. Fillets and chamfers take \"all\" edges or edge names from get_tree. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
+        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles, slots, points and paths (lines through points) on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. A sweep moves one sketch's closed outline (sketch) along another sketch's path (path), such as a circle on the front plane along a path on the top plane that starts at the origin. Fillets and chamfers take \"all\" edges or edge names from get_tree. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
       inputSchema: {
         type: z.enum([
           'sketch',
           'extrude',
           'revolve',
           'loft',
+          'sweep',
           'cut',
           'fillet',
           'chamfer',
@@ -91,7 +97,11 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             'sketch only: mm along the plane normal, e.g. the part height to sketch on top',
           ),
         shapes: z.array(shape).optional().describe('sketch only'),
-        sketch: z.string().optional().describe('extrude, revolve, cut or hole: the sketch to use'),
+        sketch: z
+          .string()
+          .optional()
+          .describe('extrude, revolve, cut or hole: the sketch to use; sweep: the outline'),
+        path: z.string().optional().describe('sweep only: the sketch with the path'),
         diameter: z.number().optional().describe('hole only, mm'),
         features: z.array(z.string()).optional().describe('pattern only: features to repeat'),
         sketches: z
@@ -184,6 +194,13 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             name: args.name,
             sketches: need(args.sketches, 'at least two sketches'),
             ruled: args.ruled,
+          };
+        else if (args.type === 'sweep')
+          spec = {
+            type: 'sweep',
+            name: args.name,
+            sketch: need(args.sketch, 'a sketch with the outline'),
+            path: need(args.path, 'a sketch with the path'),
           };
         else if (args.type === 'mirror')
           spec = {
