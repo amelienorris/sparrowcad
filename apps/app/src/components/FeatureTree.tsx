@@ -246,7 +246,7 @@ export function FeatureTree({
                   position: 'relative',
                   display: 'flex',
                   alignItems: 'center',
-                  borderRadius: 8,
+                  borderRadius: 'var(--radius)',
                   background: on ? 'var(--bluetint)' : 'transparent',
                   boxShadow: on ? 'inset 0 0 0 1px var(--sel)' : 'none',
                   opacity: rolled || f.suppressed ? 0.55 : 1,
@@ -493,7 +493,7 @@ function RowMenu({
         padding: 6,
         background: 'var(--surface)',
         border: '1px solid var(--line)',
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         boxShadow: '0 12px 32px rgba(22,33,58,.18)',
       }}
     >
@@ -559,7 +559,7 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string | n
         fontSize: 'var(--text-md)',
         fontWeight: 500,
         border: '1px solid var(--sel)',
-        borderRadius: 6,
+        borderRadius: 'var(--radius)',
         background: 'var(--surface)',
         color: 'var(--ink)',
       }}

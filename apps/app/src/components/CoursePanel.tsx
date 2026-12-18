@@ -38,7 +38,7 @@ export function CoursePanel({
         gap: 10,
         background: 'var(--surface)',
         border: `1px solid ${done ? 'var(--brand-strong)' : 'var(--line)'}`,
-        borderRadius: 14,
+        borderRadius: 'var(--radius)',
         boxShadow: '0 12px 32px rgba(22,33,58,.16)',
         fontSize: 'var(--text-md)',
       }}

@@ -36,7 +36,7 @@ export function IntentCards({
         maxWidth: 'calc(100% - 32px)',
         background: 'var(--surface)',
         border: '1px solid var(--line)',
-        borderRadius: 14,
+        borderRadius: 'var(--radius)',
         boxShadow: '0 12px 32px rgba(22,33,58,.16)',
       }}
       onMouseLeave={() => onPreview(null)}
@@ -70,7 +70,7 @@ export function IntentCards({
             gap: 2,
             padding: '8px 12px',
             border: '1px solid var(--line)',
-            borderRadius: 10,
+            borderRadius: 'var(--radius)',
             textAlign: 'left',
           }}
         >

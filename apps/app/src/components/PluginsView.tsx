@@ -10,7 +10,7 @@ export interface PluginRun {
 
 const card: React.CSSProperties = {
   padding: 16,
-  borderRadius: 12,
+  borderRadius: 'var(--radius)',
   background: 'var(--surface)',
   border: '1px solid var(--line)',
   display: 'grid',

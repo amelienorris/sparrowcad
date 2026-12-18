@@ -241,7 +241,7 @@ function CourseCard({
       style={{
         gridColumn: '1 / -1',
         padding: 16,
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         background: 'var(--minttint)',
         border: `1px solid ${active ? 'var(--brand-strong)' : 'var(--line)'}`,
         display: 'flex',
@@ -308,7 +308,7 @@ function ChallengeCard({
       data-state={done ? 'done' : open ? 'open' : 'locked'}
       style={{
         padding: 14,
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         background: done ? 'var(--minttint)' : 'var(--surface)',
         border: `1px solid ${done || active ? 'var(--brand-strong)' : 'var(--line)'}`,
         opacity: open || done ? 1 : 0.6,
@@ -369,7 +369,7 @@ function SkillCard({
       onBlur={() => setPlaying(false)}
       style={{
         padding: 12,
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         background: earned ? 'var(--minttint)' : 'var(--surface)',
         border: `1px solid ${earned ? 'var(--brand-strong)' : 'var(--line)'}`,
         opacity: state === 'locked' ? 0.6 : 1,

@@ -112,7 +112,7 @@ const field = {
   height: 28,
   padding: '0 6px',
   border: '1px solid var(--line)',
-  borderRadius: 6,
+  borderRadius: 'var(--radius)',
   background: 'var(--surface)',
   fontSize: 'var(--text-sm)',
   minWidth: 0,

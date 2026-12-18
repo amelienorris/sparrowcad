@@ -70,7 +70,7 @@ export function BranchMenu({
             padding: 6,
             background: 'var(--surface)',
             border: '1px solid var(--line)',
-            borderRadius: 12,
+            borderRadius: 'var(--radius)',
             boxShadow: '0 12px 32px rgba(22,33,58,.18)',
             display: 'flex',
             flexDirection: 'column',

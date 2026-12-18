@@ -294,7 +294,7 @@ function Bubble({ turn, onShow }: { turn: TutorTurn; onShow: (id: string) => voi
         justifySelf: mine ? 'end' : 'start',
         maxWidth: '88%',
         padding: '8px 12px',
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         background: mine ? 'var(--minttint)' : 'var(--soft)',
         whiteSpace: 'pre-wrap',
         lineHeight: 1.45,

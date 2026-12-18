@@ -14,7 +14,7 @@ import { Icon } from './Icon';
 const field = {
   height: 34,
   border: '1px solid var(--line)',
-  borderRadius: 8,
+  borderRadius: 'var(--radius)',
   background: 'var(--surface)',
   padding: '0 8px',
   fontSize: 'var(--text-md)',
@@ -268,7 +268,7 @@ export function SplitPanel({
                     display: 'grid',
                     gap: 2,
                     padding: '10px 12px',
-                    borderRadius: 10,
+                    borderRadius: 'var(--radius)',
                     cursor: 'pointer',
                     background: on ? 'var(--bluetint)' : 'var(--surface)',
                     border: on ? '2px solid var(--brand)' : '1px solid var(--line)',

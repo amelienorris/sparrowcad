@@ -73,7 +73,7 @@ export function CommandPalette({
           width: 'min(560px, calc(100vw - 32px))',
           background: 'var(--surface)',
           border: '1px solid var(--line)',
-          borderRadius: 14,
+          borderRadius: 'var(--radius)',
           boxShadow: '0 24px 64px rgba(22,33,58,.28)',
           overflow: 'hidden',
         }}
@@ -122,7 +122,7 @@ export function CommandPalette({
                   <div
                     style={{
                       padding: '8px 12px 4px',
-                      fontSize: 11,
+                      fontSize: 'var(--text-xs)',
                       fontWeight: 600,
                       color: 'var(--muted)',
                       textTransform: 'uppercase',
@@ -145,7 +145,7 @@ export function CommandPalette({
                     alignItems: 'center',
                     gap: 12,
                     padding: '9px 12px',
-                    borderRadius: 9,
+                    borderRadius: 'var(--radius)',
                     cursor: a.disabledReason ? 'default' : 'pointer',
                     background: selected ? 'var(--hover)' : 'transparent',
                     opacity: a.disabledReason ? 0.55 : 1,
@@ -156,13 +156,17 @@ export function CommandPalette({
                   {a.disabledReason && (
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>{a.disabledReason}</span>
                   )}
-                  {query && <span style={{ fontSize: 11, color: 'var(--muted)' }}>{a.group}</span>}
+                  {query && (
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
+                      {a.group}
+                    </span>
+                  )}
                   {a.shortcut && (
                     <kbd
                       style={{
                         marginLeft: 'auto',
                         fontFamily: 'inherit',
-                        fontSize: 11,
+                        fontSize: 'var(--text-xs)',
                         color: 'var(--muted)',
                       }}
                     >

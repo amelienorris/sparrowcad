@@ -318,7 +318,7 @@ function Card({
         padding: 20,
         minHeight: 150,
         textAlign: 'left',
-        borderRadius: 16,
+        borderRadius: 'var(--radius-lg)',
         border: `1.5px solid ${on ? 'var(--brand-strong)' : 'var(--line)'}`,
         background: on ? 'var(--minttint)' : 'var(--surface)',
       }}

@@ -31,7 +31,7 @@ export function ChallengeTracker({
         zIndex: 5,
         width: 260,
         padding: 14,
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         background: done ? 'var(--minttint)' : 'var(--surface)',
         border: `1px solid ${done ? 'var(--brand-strong)' : 'var(--line)'}`,
         boxShadow: '0 12px 32px rgba(22,33,58,.14)',

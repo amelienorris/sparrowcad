@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 const field = {
   height: 34,
   border: '1px solid var(--line)',
-  borderRadius: 8,
+  borderRadius: 'var(--radius)',
   background: 'var(--surface)',
   padding: '0 8px',
   fontSize: 'var(--text-md)',
