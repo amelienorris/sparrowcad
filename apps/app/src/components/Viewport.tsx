@@ -45,6 +45,8 @@ interface Props {
   onFaceClick?: (name: string) => void;
   /** Faces drawn as selected outside picking, for example one part of an assembly. */
   selectedFaces?: ((name: string) => boolean) | null;
+  /** RGB per mesh vertex, 0..1, to colour the body (stress results); null for the plain look. */
+  colors?: Float32Array | null;
 }
 
 interface Scene {
@@ -57,6 +59,8 @@ interface Scene {
   grid: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   materials: {
     face: THREE.MeshStandardMaterial;
+    /** The body coloured per vertex, for stress results. */
+    tinted: THREE.MeshStandardMaterial;
     edge: THREE.LineBasicMaterial;
     sketch: THREE.LineBasicMaterial;
     hover: LineMaterial;
@@ -94,6 +98,7 @@ export function Viewport({
   keys = true,
   onFaceClick,
   selectedFaces,
+  colors = null,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -138,6 +143,14 @@ export function Viewport({
       face: new THREE.MeshStandardMaterial({
         roughness: 0.55,
         metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+      tinted: new THREE.MeshStandardMaterial({
+        roughness: 0.6,
+        metalness: 0,
+        vertexColors: true,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
@@ -288,6 +301,19 @@ export function Viewport({
       }
     }
   }, [mesh]);
+
+  useEffect(() => {
+    const body = s.current?.body;
+    if (!body || !mesh) return;
+    const g = body.geometry;
+    if (colors && colors.length === mesh.positions.length) {
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      body.material = s.current!.materials.tinted;
+    } else {
+      g.deleteAttribute('color');
+      body.material = s.current!.materials.face;
+    }
+  }, [mesh, colors]);
 
   useEffect(() => {
     const v = s.current;

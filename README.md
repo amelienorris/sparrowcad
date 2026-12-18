@@ -108,6 +108,16 @@ the flat size, and Export flat pattern writes a DXF with the blank on layer
 CUT and the bend lines on layer BEND, unrolled with the K-factor. Holes cut
 into the sheet are not in the flat pattern yet.
 
+## Check strength
+
+The gauge button in the header opens Check strength. Pick the faces that are
+held still and the faces that are pushed on, give the force and its direction,
+and press Check. It fills the part with small cubes, solves a linear static
+load in the browser, and reports the highest stress, how far it bends and the
+safety factor against the material's yield, then colours the model by stress.
+It is an estimate: walls thinner than about two cubes are missed, and printed
+parts are weaker across layers than the numbers say.
+
 ## Variants
 
 One part can come in several sizes. Under Variables, press + beside
