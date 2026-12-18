@@ -222,6 +222,8 @@ function describe(list: Command[]): string {
       return 'Move rollback bar';
     case 'document.rename':
       return `Rename to ${first.name}`;
+    case 'properties.set':
+      return 'Edit part properties';
     case 'variant.set':
       return first.values === null ? `Delete variant ${first.name}` : `Save variant ${first.name}`;
     case 'variant.use':

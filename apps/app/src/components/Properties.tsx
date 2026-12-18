@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLANE_FRAMES, PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
 import {
   suggestFillet,
@@ -47,6 +47,8 @@ interface Props {
   /** The selected sheet's flat pattern, when it builds. */
   flat?: FlatPattern | null;
   onExportFlat?: () => void;
+  /** Shown when no feature is selected: the part's own properties. */
+  partPanel?: ReactNode;
 }
 
 /** Lets number fields take expressions such as "width / 2". */
@@ -76,6 +78,7 @@ export function Properties({
   onRepair,
   flat,
   onExportFlat,
+  partPanel,
 }: Props) {
   return (
     <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
@@ -101,6 +104,14 @@ export function Properties({
               Properties
             </h2>
             Select a feature to edit it.
+            {partPanel && (
+              <div style={{ marginTop: 'var(--space-4)', color: 'var(--ink)' }}>
+                <h2 className="eyebrow" style={{ marginBottom: 'var(--space-2)' }}>
+                  Part
+                </h2>
+                {partPanel}
+              </div>
+            )}
           </div>
         ) : (
           <>

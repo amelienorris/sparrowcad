@@ -6,7 +6,9 @@ import {
   explodeOffsets,
   faceFrame,
   faceStarting,
+  findHardware,
   hardwarePart,
+  seatPrefixOf,
   hasLength,
   insertHardware,
   rotationBetween,
@@ -38,6 +40,7 @@ import { pickDocument } from '../files';
 import { Icon, type IconName } from './Icon';
 import { Check, NumberField, Select } from './Properties';
 import { Viewport } from './Viewport';
+import { BomPanel } from './PartProperties';
 
 /** Joins an instance id and a face name into one name for the combined mesh. */
 const SEP = '|';
@@ -62,7 +65,11 @@ const STATUS_TEXT: Record<Exclude<MateStatus, 'ok'>, string> = {
 };
 
 type Selection =
-  { kind: 'instance'; id: Id } | { kind: 'mate'; id: Id } | { kind: 'hardware' } | null;
+  | { kind: 'instance'; id: Id }
+  | { kind: 'mate'; id: Id }
+  | { kind: 'hardware' }
+  | { kind: 'bom' }
+  | null;
 
 /** Placing hardware: the round face it goes on, once picked, then the face it sits on. */
 interface Placing {
@@ -85,6 +92,7 @@ export function AssemblyMode({
   onFit,
   insertKey,
   hardwareKey,
+  bomKey,
   overlays,
   onError,
   onEditPart,
@@ -100,6 +108,8 @@ export function AssemblyMode({
   insertKey: number;
   /** Bumped by the palette to open the hardware library. */
   hardwareKey: number;
+  /** Bumped by the palette to open the parts list. */
+  bomKey: number;
   /** Error and notice banners, shown over the view. */
   overlays: ReactNode;
   onError: (message: string) => void;
@@ -165,6 +175,12 @@ export function AssemblyMode({
     lastHardware.current = hardwareKey;
     setSelection({ kind: 'hardware' });
   }, [hardwareKey]);
+  const lastBom = useRef(bomKey);
+  useEffect(() => {
+    if (bomKey === lastBom.current) return;
+    lastBom.current = bomKey;
+    setSelection({ kind: 'bom' });
+  }, [bomKey]);
 
   /**
    * Adds the hardware as one undo step. With a round face it is mated on
@@ -174,10 +190,13 @@ export function AssemblyMode({
     setPlacing(null);
     try {
       const built = hardwarePart(spec);
+      // A size already in the assembly reuses its part, so read its seat from that part.
+      const used = findHardware(asm, spec)?.part ?? built.part;
       let seatFace: string | undefined;
-      if (seat) {
-        const r = await rebuilder.rebuild({ ...doc, assembly: undefined, part: built.part });
-        seatFace = r.body ? faceStarting(r.body.mesh.faceNames, built.seatFace) : undefined;
+      const prefix = seatPrefixOf(used);
+      if (seat && prefix) {
+        const r = await rebuilder.rebuild({ ...doc, assembly: undefined, part: used });
+        seatFace = r.body ? faceStarting(r.body.mesh.faceNames, prefix) : undefined;
       }
       // Start it on the hole's axis so the mates only have a short way to go.
       let placement: Placement = {
@@ -380,6 +399,15 @@ export function AssemblyMode({
               setSelection(selection?.kind === 'hardware' ? null : { kind: 'hardware' });
             }}
           />
+          <Tool
+            id="bom"
+            icon="list"
+            label="Parts list"
+            active={selection?.kind === 'bom'}
+            disabled={!asm.instances.length}
+            title="Part numbers, descriptions and materials"
+            onClick={() => setSelection(selection?.kind === 'bom' ? null : { kind: 'bom' })}
+          />
           <label
             title="Explode"
             style={{
@@ -565,6 +593,8 @@ export function AssemblyMode({
             run={run}
             onDelete={() => run({ type: 'mate.remove', id: mate.id }) && setSelection(null)}
           />
+        ) : selection?.kind === 'bom' ? (
+          <BomPanel asm={asm} docName={doc.name} run={run} onError={onError} />
         ) : selection?.kind === 'hardware' ? (
           <HardwarePanel
             spec={spec}

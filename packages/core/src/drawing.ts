@@ -12,6 +12,7 @@ import type { GeometryClient, MeshData, ShapeId } from '@sparrowcad/protocol';
 import { faceFrame, solveMates, type Assembly } from './assembly.js';
 import type { Id, SparrowDocument } from './model.js';
 import type { Rebuilder } from './rebuild.js';
+import type { BomRow } from './properties.js';
 
 export type V2 = [number, number];
 type V3 = [number, number, number];
@@ -56,12 +57,6 @@ export interface Sheet {
   scale: number;
   lines: { a: V2; b: V2; kind: LineKind }[];
   texts: { at: V2; text: string; size: number; anchor: 'start' | 'middle' | 'end' }[];
-}
-
-export interface BomRow {
-  item: number;
-  name: string;
-  qty: number;
 }
 
 export interface DrawingInput {
@@ -180,16 +175,36 @@ export function layoutDrawing(input: DrawingInput): Sheet {
   // Parts list above the title block, header row on top.
   let bomTop = ty + TITLE_H;
   if (input.bom?.length) {
-    const rows = [{ item: 'ITEM', name: 'PART', qty: 'QTY' }, ...input.bom.map((r) => ({ ...r }))];
+    // ITEM | PART NO. (when any part has one) | DESCRIPTION | MATERIAL (when any has one) | QTY
+    const hasNo = input.bom.some((r) => r.number);
+    const hasMat = input.bom.some((r) => r.material);
+    const cols: { w: number; get: (r: BomRow) => string; head: string; mid?: boolean }[] = [
+      { w: 12, get: (r) => String(r.item), head: 'ITEM', mid: true },
+      ...(hasNo ? [{ w: 30, get: (r: BomRow) => r.number ?? '', head: 'PART NO.' }] : []),
+      { w: 0, get: (r) => r.description ?? r.name, head: hasNo || hasMat ? 'DESCRIPTION' : 'PART' },
+      ...(hasMat ? [{ w: 32, get: (r: BomRow) => r.material ?? '', head: 'MATERIAL' }] : []),
+      { w: 14, get: (r) => String(r.qty), head: 'QTY', mid: true },
+    ];
+    const fixed = cols.reduce((a, c) => a + c.w, 0);
+    for (const c of cols) if (!c.w) c.w = TITLE_W - fixed;
+    // About 1.7 mm per character at 3 mm text; longer cells end in an ellipsis.
+    const fit = (t: string, w: number) => {
+      const n = Math.floor((w - 3) / 1.7);
+      return t.length > n ? t.slice(0, Math.max(1, n - 1)) + '…' : t;
+    };
     const y0 = ty + TITLE_H;
-    rows.reverse().forEach((r, i) => {
+    const rows = [null, ...input.bom].reverse();
+    rows.forEach((r, i) => {
       const y = y0 + i * ROW_H;
       rect(tx, y, W - MARGIN, y + ROW_H);
-      line([tx + 16, y], [tx + 16, y + ROW_H]);
-      line([W - MARGIN - 20, y], [W - MARGIN - 20, y + ROW_H]);
-      text([tx + 8, y + 1.8], String(r.item), 3, 'middle');
-      text([tx + 19, y + 1.8], String(r.name), 3);
-      text([W - MARGIN - 10, y + 1.8], String(r.qty), 3, 'middle');
+      let x = tx;
+      cols.forEach((c, k) => {
+        if (k) line([x, y], [x, y + ROW_H]);
+        const t = fit(r ? c.get(r) : c.head, c.w);
+        if (c.mid) text([x + c.w / 2, y + 1.8], t, 3, 'middle');
+        else text([x + 3, y + 1.8], t, 3);
+        x += c.w;
+      });
     });
     bomTop = y0 + rows.length * ROW_H;
   }
@@ -472,15 +487,6 @@ export function sheetToDxf(sheet: Sheet): string {
 }
 
 // ---- from a document ---------------------------------------------------------
-
-/** One row per part in an assembly, with how many copies it has. */
-export function partsList(asm: Assembly): BomRow[] {
-  return asm.components.map((c, i) => ({
-    item: i + 1,
-    name: c.name,
-    qty: asm.instances.filter((x) => x.component === c.id).length,
-  }));
-}
 
 /**
  * The shape to draw: the part's body, or every part of an assembly where its
