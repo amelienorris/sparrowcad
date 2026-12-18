@@ -420,13 +420,14 @@ export class Rebuilder {
         let out: Body = body;
         for (const face of f.faces) {
           const prev: Body = out;
-          const key = `thread:${prev.key}|${JSON.stringify([f.id, f.pitch, face])}`;
+          const key = `thread:${prev.key}|${JSON.stringify([f.id, f.pitch, face])}${f.leadIn ? '|lead' : ''}`;
           const shape = await this.cached(key, () =>
             this.geometry.request({
               op: 'thread',
               shape: prev.shape,
               face,
               pitch: f.pitch,
+              ...(f.leadIn ? { leadIn: true } : {}),
               name: f.id,
             }),
           );

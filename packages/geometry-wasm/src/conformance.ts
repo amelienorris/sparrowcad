@@ -9,6 +9,7 @@ import {
   type GeometryClient,
   type HoleCenter,
   type HoleSpec,
+  type MeasureResult,
 } from '@sparrowcad/protocol';
 
 export function geometryConformance(label: string, start: () => Promise<GeometryClient>) {
@@ -898,6 +899,99 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
           client.request({ op: 'thread', shape: holed.shape, face: 'e1/end:b', pitch: 1 }),
         ).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'e1/end:b is not round' });
         // Two threads, a few seconds each on a slow runner.
+      }, 60_000);
+
+      it('leads threads in at open ends only', async () => {
+        if (!(await client.hello()).ops.includes('thread')) return;
+        /** Lowest and highest z of the faces whose names start with `prefix`. */
+        const zRange = async (shape: string, prefix: string) => {
+          const m = await mesh(shape);
+          const zs: number[] = [];
+          m.faceNames.forEach((n, i) => {
+            if (!n.startsWith(prefix)) return;
+            const [first, count] = [m.faceRanges[i * 2]!, m.faceRanges[i * 2 + 1]!];
+            for (let k = first; k < first + count; k++)
+              zs.push(m.positions[m.indices[k]! * 3 + 2]!);
+          });
+          return zs.length ? [Math.min(...zs), Math.max(...zs)] : null;
+        };
+        // A rod standing on a plate: its tip is open, its foot meets a shoulder.
+        const plate = await box(20, 20);
+        const rod = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            offset: 10,
+            outer: { kind: 'circle', center: [10, 10], radius: 5, tag: 'c' },
+            holes: [],
+          },
+          depth: 20,
+          direction: 'one',
+          name: 's1',
+        });
+        const stud = await client.request({ op: 'fuse', shapes: [plate.shape, rod.shape] });
+        const plain = await client.request({
+          op: 'thread',
+          shape: stud.shape,
+          face: 's1/side:c',
+          pitch: 1,
+          name: 't1',
+        });
+        const led = await client.request({
+          op: 'thread',
+          shape: stud.shape,
+          face: 's1/side:c',
+          pitch: 1,
+          leadIn: true,
+          name: 't1',
+        });
+        const depth = (5 / 16) * Math.sqrt(3);
+        const lead = await zRange(led.shape, 't1/lead');
+        expect(lead).not.toBeNull();
+        expect(lead![0]).toBeGreaterThan(30 - depth - 0.05);
+        expect(lead![1]).toBeCloseTo(30, 3);
+        const [a, b] = (await Promise.all(
+          [plain, led].map((x) => client.request({ op: 'measure', shape: x.shape })),
+        )) as [MeasureResult, MeasureResult];
+        // The tip loses a small ring; the foot keeps its full thread.
+        expect(a.volume - b.volume).toBeGreaterThan(0.5);
+        expect(a.volume - b.volume).toBeLessThan(Math.PI * 2 * 5 * depth * depth);
+        expect(b.bbox.max[2]).toBeCloseTo(30, 4);
+
+        // A blind hole: its mouth is open, its floor is not.
+        const { shape } = await box(20, 20);
+        const holed = await client.request({
+          op: 'hole',
+          shape,
+          plane: 'XY',
+          start: 10,
+          centers: [{ at: [10, 10], tag: 'p1' }],
+          hole: { diameter: 8, depth: 7 },
+          name: 'k1',
+        });
+        const tapped = await client.request({
+          op: 'thread',
+          shape: holed.shape,
+          face: 'k1/side:bore.p1',
+          pitch: 1.25,
+          leadIn: true,
+          name: 't2',
+        });
+        const mouth = await zRange(tapped.shape, 't2/lead');
+        const deep = ((5 / 8) * Math.sqrt(3) * 1.25) / 2;
+        expect(mouth).not.toBeNull();
+        expect(mouth![0]).toBeGreaterThan(10 - deep - 0.05);
+        expect(mouth![1]).toBeCloseTo(10, 3);
+        await expect(
+          client.request({
+            op: 'thread',
+            shape: holed.shape,
+            face: 'k1/side:bore.p1',
+            pitch: 1,
+            leadIn: 1 as unknown as boolean,
+          }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       }, 60_000);
 
       it('drills plain, counterbored and countersunk holes from the top', async () => {

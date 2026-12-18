@@ -66,6 +66,7 @@
 #include <Standard_Version.hxx>
 #include <StlAPI_Writer.hxx>
 #include <TopExp.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Circ.hxx>
@@ -891,7 +892,65 @@ json Kernel::thread(const json& req) {
     // Out of the groove, the lower flank faces down the axis.
     names.push_back(name + (gn.Dot(axis) < 0 ? "/flank:lower" : "/flank:upper"));
   }
-  Kept out = cutAll(src, {{groove, std::move(names)}}, false);
+  std::vector<Kept> tools{{groove, std::move(names)}};
+  if (req.value("leadIn", false)) {
+    // Faces across each end of the round face.
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(src.shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    const double tol = 1e-6 * (1 + radius);
+    // Open: the flat face across the end stays inside a shaft's circle, or
+    // reaches outside a bore's. A shoulder or a blind hole's floor is not.
+    auto open = [&](double v) {
+      const gp_Pnt end = pos.Location().Translated(gp_Vec(axis) * v);
+      for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+        for (const auto& nb : edgeFaces.FindFromKey(ex.Current())) {
+          if (nb.IsSame(face) || BRepAdaptor_Surface(TopoDS::Face(nb)).GetType() != GeomAbs_Plane)
+            continue;
+          bool level = true, any = false;
+          double far = 0;
+          for (TopExp_Explorer vx(nb, TopAbs_VERTEX); vx.More(); vx.Next()) {
+            const gp_Vec d(end, BRep_Tool::Pnt(TopoDS::Vertex(vx.Current())));
+            const double along = d.Dot(gp_Vec(axis));
+            if (std::abs(along) > tol) level = false;
+            far = std::max(far, (d - gp_Vec(axis) * along).Magnitude());
+            any = true;
+          }
+          if (level && any) return inside ? far > radius + tol : far <= radius + tol;
+        }
+      }
+      return false;
+    };
+    const double e = std::max(0.01, depth * 0.1);
+    using Pt = std::array<double, 2>;
+    const std::array<Pt, 3> pts =
+        inside ? std::array<Pt, 3>{Pt{root + e, -e}, Pt{radius - e, -e}, Pt{radius - e, depth + e}}
+               : std::array<Pt, 3>{Pt{root - e, -e}, Pt{radius + e, depth + e}, Pt{radius + e, -e}};
+    const int hyp = inside ? 2 : 0;
+    json segs = json::array();
+    for (int i = 0; i < 3; ++i) {
+      const Pt& a = pts[i];
+      const Pt& b = pts[(i + 1) % 3];
+      segs.push_back({{"kind", "line"},
+                      {"from", {a[0], a[1]}},
+                      {"to", {b[0], b[1]}},
+                      {"tag", i == hyp ? std::string("lead") : "s" + std::to_string(i)}});
+    }
+    for (const auto& [v, inward] : {std::pair{v0, gp_Vec(axis)}, std::pair{v1, -gp_Vec(axis)}}) {
+      if (!open(v)) continue;
+      const gp_Pnt o = pos.Location().Translated(gp_Vec(axis) * v);
+      const gp_Vec radial(pos.XDirection());
+      const Frame f{o, radial, inward, radial.Crossed(inward)};
+      Kept lead = sweep({{{"kind", "segments"}, {"segments", segs}}}, f, name,
+                        [&](const TopoDS_Face& tri) {
+                          return std::make_unique<BRepPrimAPI_MakeRevol>(
+                              tri, gp_Ax1(o, gp_Dir(inward)), 2 * M_PI);
+                        });
+      for (auto& n : lead.faces)
+        if (n.find(":lead") != std::string::npos) n = name + "/lead";
+      tools.push_back(std::move(lead));
+    }
+  }
+  Kept out = cutAll(src, tools, false);
   return {{"shape", keep(out.shape, std::move(out.faces))}};
 }
 

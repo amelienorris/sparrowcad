@@ -572,6 +572,12 @@ export function Properties({
                     onPreview={(pitch) => onPreview(pitch === null ? null : { pitch })}
                     onCommit={(pitch) => onChange({ pitch })}
                   />
+                  <Check
+                    label="Lead-in"
+                    uiId="leadIn"
+                    checked={!!feature.leadIn}
+                    onChange={(leadIn) => onChange({ leadIn })}
+                  />
                   <FacePick
                     label="Round faces"
                     count={feature.faces.length}
