@@ -1,4 +1,5 @@
 import type { Course } from '@sparrowcad/core';
+import { ToolArt } from './Explain';
 import { Icon } from './Icon';
 
 /**
@@ -95,6 +96,11 @@ export function CoursePanel({
                     style={{ display: 'block', marginTop: 2, color: 'var(--muted)' }}
                   >
                     {s.text}
+                    {s.tool && (
+                      <span style={{ display: 'block', marginTop: 6 }}>
+                        <ToolArt id={s.tool} playing />
+                      </span>
+                    )}
                   </span>
                 )}
               </span>
