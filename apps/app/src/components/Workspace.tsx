@@ -41,6 +41,9 @@ import {
   usesEdges,
   stlTo3mf,
   THREEMF_MIME,
+  findRepairs,
+  type Repair,
+  type SparrowDocument,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -123,6 +126,12 @@ export function Workspace({
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
+  // Checked repairs for the broken feature, for the document they were found on.
+  const [repairs, setRepairs] = useState<{
+    doc: SparrowDocument;
+    feature: string;
+    list: Repair[] | 'loading';
+  } | null>(null);
   const closeDrawing = useCallback(() => setDrawingOpen(false), []);
   const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
@@ -589,6 +598,22 @@ export function Workspace({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  /** Selects the first broken feature and tries repairs for it. */
+  const fixModel = async () => {
+    if (!result?.failed || result.doc !== doc) return;
+    const at = doc;
+    const failed = result.failed;
+    setSelected(failed);
+    setRepairs({ doc: at, feature: failed, list: 'loading' });
+    try {
+      const list = await findRepairs(at, rebuilder, result);
+      setRepairs((r) => (r?.doc === at ? { doc: at, feature: failed, list } : r));
+    } catch (e) {
+      setRepairs(null);
+      setError(`Could not try fixes: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   const exportAs = async (format: 'step' | 'stl' | '3mf') => {
     setExportOpen(false);
     exportTrigger();
@@ -807,6 +832,14 @@ export function Workspace({
             },
           ]
         : []),
+      {
+        id: 'part.fix',
+        title: 'Fix my model',
+        group: 'Edit',
+        keywords: ['repair', 'error', 'broken', 'help', 'doctor', 'heal', 'red'],
+        disabledReason: result?.failed ? undefined : 'Nothing is broken',
+        run: () => void fixModel(),
+      },
       {
         id: 'file.export.step',
         title: 'Export STEP',
@@ -1526,6 +1559,20 @@ export function Workspace({
                 )
                 .filter((f) => f.type === 'sketch')
                 .map((f) => ({ id: f.id, name: f.name }))}
+              repairs={
+                repairs && repairs.doc === doc && repairs.feature === feature?.id
+                  ? repairs.list
+                  : undefined
+              }
+              onFindRepairs={
+                feature && result?.failed === feature.id && result.doc === doc
+                  ? () => void fixModel()
+                  : undefined
+              }
+              onRepair={(r) => {
+                run(r.commands, `Fix ${feature?.name ?? 'feature'}: ${r.label}`);
+                setRepairs(null);
+              }}
               patternSeeds={
                 feature?.type === 'pattern' || feature?.type === 'mirror'
                   ? feature.features.map(
