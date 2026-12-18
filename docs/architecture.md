@@ -125,6 +125,14 @@
   build transform per piece. Printers are kept on the device and nothing is
   stored in the document: geometry is a cache, and so are the pieces.
 
+- **Hardware.** `packages/core/src/hardware.ts` builds ISO metric hex bolts,
+  socket head screws, nuts and washers (M3 to M16) from size tables as
+  ordinary feature histories, so they rebuild, mate and export like any
+  part. Threads are left plain. The component keeps its `hardware` spec for
+  parts lists, and a second bolt of the same size reuses the component.
+  `insertHardware` returns one batch: the instance, a concentric mate on the
+  picked hole or shaft and, if picked, a planar mate seating it.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.
