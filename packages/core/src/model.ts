@@ -1,6 +1,7 @@
 import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
 import type { Sketch, SketchId } from './sketch/model.js';
 import { createAssemblyData, type Assembly } from './assembly.js';
+import type { Branches } from './branches.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -23,6 +24,8 @@ export interface SparrowDocument {
    * assembly's components; `part` then stays empty.
    */
   assembly?: Assembly;
+  /** Other versions of the part's history. Left out until a branch is made. */
+  branches?: Branches;
 }
 
 export interface Part {

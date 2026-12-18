@@ -190,5 +190,7 @@ function describe(list: Command[]): string {
       return 'Edit mate';
     case 'assembly.explode':
       return first.amount ? 'Explode' : 'Collapse';
+    case 'branches.set':
+      return 'Change branch';
   }
 }

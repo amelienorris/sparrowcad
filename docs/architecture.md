@@ -69,6 +69,13 @@
   edges" finds Fillet), stay listed when they can't run with the reason why,
   and each has a stable id used as `palette.item.<id>` for lessons.
 
+- **Branches.** `doc.branches` lists other versions of the part's history.
+  The active one is `doc.part` as always; the others keep theirs, and each
+  remembers the history it started from. One command, `branches.set`, swaps
+  part and list together, so switching, making, merging and deleting are all
+  one undo step. `mergeParts` (`packages/core/src/branches.ts`) merges by
+  feature id against that start: one-sided changes are taken, two-sided ones
+  keep the active side and are reported.
 - **Assemblies.** A document with an `assembly` holds components (its own
   copy of each part it uses, so the file opens the same anywhere), instances
   (a component at a placement: position plus a unit quaternion) and mates.

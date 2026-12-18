@@ -18,9 +18,11 @@ import {
   usesFaces,
   type Feature,
   type Id,
+  type Part,
   type SparrowDocument,
 } from './model.js';
 import type { Component, Instance, Mate, Placement } from './assembly.js';
+import type { Branches } from './branches.js';
 
 /**
  * Every change to a document is a Command: a plain, serialisable object.
@@ -70,7 +72,13 @@ export type Command =
       id: Id;
       params: Partial<Pick<Mate, 'name' | 'type' | 'a' | 'b' | 'offset' | 'flip'>>;
     }
-  | { type: 'assembly.explode'; amount: number };
+  | { type: 'assembly.explode'; amount: number }
+  /**
+   * Sets the part and the branch list together: switching, making, merging
+   * and deleting branches. Build it with createBranch, switchBranch,
+   * mergeBranch or deleteBranch. null branches ends branching.
+   */
+  | { type: 'branches.set'; part: Part; branches: Branches | null };
 
 export type CommandType = Command['type'];
 
@@ -362,6 +370,19 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
         inverse: { type: 'mate.update', id: cmd.id, params: old as typeof cmd.params },
       };
     }
+    case 'branches.set': {
+      if (cmd.branches) checkBranches(next, cmd.branches);
+      for (const f of cmd.part.features) checkFeature({ ...next, part: cmd.part }, f);
+      const old: Command = {
+        type: 'branches.set',
+        part: doc.part,
+        branches: doc.branches ?? null,
+      };
+      next.part = structuredClone(cmd.part);
+      if (cmd.branches) next.branches = structuredClone(cmd.branches);
+      else delete next.branches;
+      return { doc: next, inverse: old };
+    }
     case 'assembly.explode': {
       const asm = assemblyOf(next);
       if (!Number.isFinite(cmd.amount) || cmd.amount < 0 || cmd.amount > 1)
@@ -372,6 +393,20 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       return { doc: next, inverse: { type: 'assembly.explode', amount: old } };
     }
   }
+}
+
+function checkBranches(doc: SparrowDocument, b: Branches) {
+  const ids = new Set(b.list.map((x) => x.id));
+  if (ids.size !== b.list.length) throw new CommandError('Two branches share an id.');
+  if (!ids.has(b.active)) throw new CommandError('The active branch is missing.');
+  const names = new Set(b.list.map((x) => x.name.trim().toLowerCase()));
+  if (names.size !== b.list.length) throw new CommandError('Two branches share a name.');
+  for (const x of b.list) {
+    if (!x.name.trim()) throw new CommandError('A branch needs a name.');
+    if (x.id === b.active ? x.part : !x.part)
+      throw new CommandError(`Branch ${x.name} is missing its history.`);
+  }
+  if (doc.assembly) throw new CommandError('Branches are for parts, not assemblies.');
 }
 
 function assemblyOf(doc: SparrowDocument) {

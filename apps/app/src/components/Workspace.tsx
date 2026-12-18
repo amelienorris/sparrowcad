@@ -42,6 +42,11 @@ import {
   stlTo3mf,
   THREEMF_MIME,
   findRepairs,
+  branchesOf,
+  createBranch,
+  deleteBranch,
+  mergeBranch,
+  switchBranch,
   skillsShown,
   CHALLENGES,
   challengeDone,
@@ -76,6 +81,7 @@ import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
+import { BranchMenu } from './BranchMenu';
 import { SkillToast } from './SkillToast';
 import { SkillTree, type LearnTab } from './SkillTree';
 import { ChallengeTracker } from './ChallengeTracker';
@@ -655,6 +661,26 @@ export function Workspace({
     }
   };
 
+  const branchName = (id: string) => branchesOf(doc).list.find((x) => x.id === id)?.name ?? id;
+  const newBranch = (name: string) => {
+    if (run(createBranch(doc, newId(), name), `New branch ${name}`))
+      setNotice(`On branch ${name}. Main stays as it was.`);
+  };
+  const mergeIn = (id: string) => {
+    const { command, result } = mergeBranch(doc, id);
+    const from = branchName(id);
+    if (!result.changes && !result.conflicts.length) {
+      setNotice(`Nothing new on ${from}`);
+      return;
+    }
+    if (!run(command, `Merge ${from}`)) return;
+    setNotice(
+      result.conflicts.length
+        ? `Merged ${from}. Kept this branch's ${result.conflicts.map((c) => c.name).join(', ')}, changed on both.`
+        : `Merged ${from}: ${result.changes} ${result.changes === 1 ? 'change' : 'changes'}`,
+    );
+  };
+
   /** Starts a challenge, checked against the open part. */
   const startChallenge = (c: Challenge) => {
     setSkillsOpen(false);
@@ -895,6 +921,24 @@ export function Workspace({
             },
           ]
         : []),
+      ...(doc.assembly
+        ? []
+        : [
+            {
+              id: 'branch.new',
+              title: 'New branch',
+              group: 'Edit' as const,
+              keywords: ['branch', 'version', 'try', 'idea', 'fork', 'variant'],
+              run: () =>
+                newBranch(
+                  (() => {
+                    for (let i = 1; ; i++)
+                      if (!branchesOf(doc).list.some((x) => x.name === `Idea ${i}`))
+                        return `Idea ${i}`;
+                  })(),
+                ),
+            },
+          ]),
       {
         id: 'learn.skills',
         title: 'Skills',
@@ -1208,6 +1252,17 @@ export function Workspace({
           onRename={(name) => run({ type: 'document.rename', name })}
           saved={onDisk && !unsaved}
         />
+        {!doc.assembly && (doc.branches || !isLearner(prefs.experience)) && (
+          <BranchMenu
+            doc={doc}
+            onCreate={newBranch}
+            onSwitch={(id) => {
+              if (run(switchBranch(doc, id), `Switch to ${branchName(id)}`)) setSelected(null);
+            }}
+            onMerge={mergeIn}
+            onDelete={(id) => run(deleteBranch(doc, id), `Delete branch ${branchName(id)}`)}
+          />
+        )}
         <div style={{ display: 'flex', gap: 2, marginLeft: 'var(--space-2)' }}>
           <button
             className="btn ghost icon"
