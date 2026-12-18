@@ -62,7 +62,8 @@ import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import type { PaletteAction } from '../palette';
-import { readAutosave, writeAutosave } from '../autosave';
+import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
+import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
 
@@ -452,18 +453,72 @@ export function Workspace({
   // Autosave: restore the last session once at start, unless work has begun,
   // then keep the browser's copy current a moment after each change.
   const restored = useRef(false);
-  useEffect(() => {
-    void readAutosave().then((file) => {
-      if (restored.current) return;
+  // Set when opening a share link put the previous session aside.
+  const [stashed, setStashed] = useState(false);
+  const openShared = async () => {
+    if (!hasSharedPart(location.hash)) return false;
+    const hash = location.hash;
+    history.replaceState(null, '', location.pathname + location.search);
+    // Wait a tick so the document's own "clear stale errors" effect runs first.
+    await Promise.resolve();
+    try {
+      const shared = readSharedPart(hash);
+      if (await stashAutosave()) setStashed(true);
       restored.current = true;
-      if (!file?.doc.part.features.length || bus.doc.part.features.length) return;
-      open(file.doc);
+      open(shared);
+      fileHandle.current = null;
+      setOnDisk(false);
+      setSelected(null);
       setFitKey((k) => k + 1);
-      setNotice('Restored your last session');
-    });
-    // Run once on mount; bus and open are stable.
+      setNotice('Opened a shared part');
+    } catch (e) {
+      // Keep the last session open behind the message.
+      if (!restored.current) restore(await readAutosave());
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    return true;
+  };
+  useEffect(() => {
+    const onHash = () => void openShared();
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    void openShared().then((shared) => {
+      if (shared) return;
+      void readAutosave().then(restore);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const restore = (file: Awaited<ReturnType<typeof readAutosave>>) => {
+    if (restored.current) return;
+    restored.current = true;
+    if (!file?.doc.part.features.length || bus.doc.part.features.length) return;
+    open(file.doc);
+    setFitKey((k) => k + 1);
+    setNotice('Restored your last session');
+  };
+  const reopenStash = async () => {
+    const file = await readStash();
+    setStashed(false);
+    if (!file) return;
+    open(file.doc);
+    fileHandle.current = null;
+    setOnDisk(false);
+    setSelected(null);
+    setFitKey((k) => k + 1);
+    setNotice('Reopened your last session');
+    void clearStash();
+  };
+  const copyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareLink(doc, location.href));
+      setNotice('Link copied. Anyone with it can open this part.');
+    } catch {
+      setError('Could not copy the link. Allow clipboard access and try again.');
+    }
+  };
   useEffect(() => {
     if (!restored.current) return;
     const t = setTimeout(() => void writeAutosave(doc, bus.history).catch(() => {}), 400);
@@ -680,6 +735,29 @@ export function Workspace({
         keywords: ['download', 'spcad', 'keep'],
         run: () => void save(),
       },
+      {
+        id: 'file.share',
+        title: 'Copy share link',
+        group: 'File',
+        keywords: ['send', 'url', 'link', 'collaborate'],
+        disabledReason: !canShare()
+          ? 'Share links work in the browser app'
+          : doc.part.features.length
+            ? undefined
+            : 'Add a feature first',
+        run: () => void copyShareLink(),
+      },
+      ...(stashed
+        ? [
+            {
+              id: 'file.reopen',
+              title: 'Reopen my last session',
+              group: 'File' as const,
+              keywords: ['restore', 'previous', 'back', 'autosave'],
+              run: () => void reopenStash(),
+            },
+          ]
+        : []),
       {
         id: 'file.export.step',
         title: 'Export STEP',
@@ -989,6 +1067,17 @@ export function Workspace({
                   label="STL"
                   sub="For 3D printing, any slicer"
                 />
+                {canShare() && (
+                  <MenuItem
+                    uiId="export.share"
+                    onClick={() => {
+                      setExportOpen(false);
+                      void copyShareLink();
+                    }}
+                    label="Share link"
+                    sub="Copies a link to this part"
+                  />
+                )}
               </div>
             )}
           </div>

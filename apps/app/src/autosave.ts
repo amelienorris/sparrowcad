@@ -42,3 +42,34 @@ export async function readAutosave(): Promise<ReturnType<typeof readSpcad> | nul
     return null;
   }
 }
+
+const STASH = 'before-share';
+
+/**
+ * Keeps the autosaved document aside before a shared part replaces it, so
+ * opening a link never loses work. One slot; a newer stash replaces it.
+ */
+export async function stashAutosave(): Promise<boolean> {
+  try {
+    const bytes = await run<Uint8Array | undefined>('readonly', (s) => s.get(KEY));
+    if (!bytes || !readSpcad(bytes).doc.part.features.length) return false;
+    await run('readwrite', (s) => s.put(bytes, STASH));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The document kept aside by stashAutosave, or null. */
+export async function readStash(): Promise<ReturnType<typeof readSpcad> | null> {
+  try {
+    const bytes = await run<Uint8Array | undefined>('readonly', (s) => s.get(STASH));
+    return bytes ? readSpcad(bytes) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearStash() {
+  await run('readwrite', (s) => s.delete(STASH)).catch(() => {});
+}
