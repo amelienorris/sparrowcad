@@ -7,6 +7,7 @@ import {
   type OcctKernel,
   type ShapeHandle,
   type SurfaceData,
+  type Vec3 as OcctVec3,
 } from 'occt-wasm';
 import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
 import {
@@ -598,14 +599,28 @@ export class OcctGeometryService {
     if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
     const faces = this.k.getSubShapes(src, 'face');
     try {
-      const ev = this.k.shellWithHistory(
-        src,
-        positions.map((i) => faces[i]!),
-        req.thickness,
-        1e-6,
-        this.k.subShapeHashes(src, 'face', HASH_BOUND),
-        HASH_BOUND,
-      );
+      let ev: ReturnType<OcctKernel['shellWithHistory']>;
+      try {
+        ev = this.k.shellWithHistory(
+          src,
+          positions.map((i) => faces[i]!),
+          req.thickness,
+          1e-6,
+          this.k.subShapeHashes(src, 'face', HASH_BOUND),
+          HASH_BOUND,
+        );
+      } catch (e) {
+        // OCCT's thick solid fails on some rounded bodies (a fillet on every
+        // edge, for one). Build the same shell from an inward offset instead.
+        const out = this.shellByOffset(
+          { shape: src, names: srcNames },
+          positions.map((i) => faces[i]!),
+          req.thickness,
+          name,
+        );
+        if (!out) throw e;
+        return this.keep(out.shape, out.names);
+      }
       // An open face becomes the rim and keeps its name; each wall gets an
       // inside face named after it.
       const names = carryNames(
@@ -622,6 +637,76 @@ export class OcctGeometryService {
       return this.keep(ev.result, names);
     } finally {
       for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /**
+   * A shell as body less its inward offset, opened by pushing each open
+   * face's inner copy out through the wall. Only for flat open faces; null
+   * when that does not apply or does not give a valid solid.
+   */
+  private shellByOffset(
+    body: Named,
+    open: ShapeHandle[],
+    thickness: number,
+    name: string,
+  ): Named | null {
+    const temp: ShapeHandle[] = [];
+    try {
+      const hashes = this.k.subShapeHashes(body.shape, 'face', HASH_BOUND);
+      const off = this.k.offsetWithHistory(body.shape, -thickness, 1e-6, hashes, HASH_BOUND);
+      temp.push(off.result);
+      const inner: Named = {
+        shape: off.result,
+        names: carryNames(
+          this.k,
+          off,
+          [
+            {
+              shape: body.shape,
+              names: body.names.map((n) => `${name}/inner:${n.replaceAll('|', '&')}`),
+            },
+          ],
+          () => {},
+          `${name}/inner`,
+        ),
+      };
+      const innerFaces = this.k.getSubShapes(inner.shape, 'face');
+      temp.push(...innerFaces);
+      const tools: Named[] = [];
+      for (const face of open) {
+        if (this.k.surfaceType(face) !== 'plane') return null;
+        const uv = this.k.uvBounds(face);
+        const n = this.k.surfaceNormal(face, (uv.uMin + uv.uMax) / 2, (uv.vMin + uv.vMax) / 2);
+        const p = this.k.getSurfaceCenterOfMass(face);
+        const dot = (a: OcctVec3, b: OcctVec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+        const match = innerFaces.find((g) => {
+          if (this.k.surfaceType(g) !== 'plane') return false;
+          const guv = this.k.uvBounds(g);
+          const gn = this.k.surfaceNormal(g, (guv.uMin + guv.uMax) / 2, (guv.vMin + guv.vMax) / 2);
+          const q = this.k.getSurfaceCenterOfMass(g);
+          const d = dot({ x: q.x - p.x, y: q.y - p.y, z: q.z - p.z }, n);
+          return dot(gn, n) > 1 - 1e-9 && Math.abs(d + thickness) < 1e-4 * Math.max(1, thickness);
+        });
+        if (!match) return null;
+        const reach = thickness * 2;
+        const tool = this.k.extrude(match, n.x * reach, n.y * reach, n.z * reach);
+        temp.push(tool);
+        tools.push({
+          shape: tool,
+          names: new Array(this.k.subShapeCount(tool, 'face')).fill(`${name}/opening`),
+        });
+      }
+      const out = this.cutAll(body, [inner, ...tools]);
+      if (!this.k.isValid(out.shape) || this.k.subShapeCount(out.shape, 'solid') !== 1) {
+        this.k.release(out.shape);
+        return null;
+      }
+      return out;
+    } catch {
+      return null;
+    } finally {
+      for (const h of temp) this.k.release(h);
     }
   }
 

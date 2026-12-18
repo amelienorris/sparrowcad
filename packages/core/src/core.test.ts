@@ -347,7 +347,10 @@ describe('rebuild', () => {
     const d = draft(bus.doc, 5);
     bus.execute({ type: 'feature.add', feature: d });
     r = await rb.rebuild(bus.doc);
-    expect(r.status.get(d.id)).toMatchObject({ state: 'error', message: /Pick the faces/ });
+    // Nothing picked yet: waiting, not broken, and the body stays as it was.
+    expect(r.status.get(d.id)).toMatchObject({ state: 'skipped', message: /Pick the faces/ });
+    expect(r.failed).toBeNull();
+    expect(r.body!.measure.volume).toBeCloseTo(8000, 3);
     bus.execute({ type: 'feature.update', id: d.id, params: { faces: sides } });
     r = await rb.rebuild(bus.doc);
     expect(r.status.get(d.id)).toEqual({ state: 'ok' });
@@ -674,6 +677,40 @@ describe('rebuild', () => {
     });
   });
 
+  it('hollows a body rounded on every edge', async () => {
+    const { bus, ex } = startPart();
+    bus.execute({ type: 'feature.add', feature: fillet(bus.doc, 2) });
+    const rb = new Rebuilder(geometry);
+    const rounded = await rb.rebuild(bus.doc);
+    const top = rounded.body!.mesh.faceNames.find(
+      (n) => n === `${ex.id}/end:${n.split(':').pop()}`,
+    )!;
+    expect(top).toBeTruthy();
+    const h = { ...shell(bus.doc, 1), faces: [top] };
+    bus.execute({ type: 'feature.add', feature: h });
+    const r = await rb.rebuild(bus.doc);
+    expect(r.status.get(h.id)).toEqual({ state: 'ok' });
+    const v = r.body!.measure.volume;
+    // Thinner than the solid it came from, and not just its skin.
+    expect(v).toBeLessThan(rounded.body!.measure.volume * 0.4);
+    expect(v).toBeGreaterThan(1000);
+    expect(r.body!.measure.bbox.max[2]).toBeCloseTo(10, 3);
+  });
+
+  it('rounds a hollowed body with a default that fits its walls', async () => {
+    const { bus, ex } = startPart();
+    const rb = new Rebuilder(geometry);
+    const plain = await rb.rebuild(bus.doc);
+    const top = plain.body!.mesh.faceNames.find((n) => n.startsWith(`${ex.id}/end:`))!;
+    bus.execute({ type: 'feature.add', feature: { ...shell(bus.doc, 1), faces: [top] } });
+    const f = fillet(bus.doc);
+    expect(f.radius).toBe(0.4);
+    expect(chamfer(bus.doc).distance).toBe(0.4);
+    bus.execute({ type: 'feature.add', feature: f });
+    const r = await rb.rebuild(bus.doc);
+    expect(r.status.get(f.id)).toEqual({ state: 'ok' });
+  });
+
   it('hollows the body with the picked face open, and undoes it', async () => {
     const { bus, ex } = startPart();
     const rb = new Rebuilder(geometry);
@@ -691,7 +728,10 @@ describe('rebuild', () => {
     expect(r.status.get(h.id)).toEqual({ state: 'ok' });
     bus.execute({ type: 'feature.update', id: h.id, params: { faces: [] } });
     r = await rb.rebuild(bus.doc);
-    expect(r.status.get(h.id)).toMatchObject({ message: 'Pick the faces to leave open.' });
+    expect(r.status.get(h.id)).toEqual({
+      state: 'skipped',
+      message: 'Pick the faces to leave open.',
+    });
     bus.undo();
     bus.undo();
     expect(bus.doc.part.features[2]).toMatchObject({ faces: [top] });
