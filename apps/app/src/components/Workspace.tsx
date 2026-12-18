@@ -56,6 +56,8 @@ import {
   type SkillId,
   type Repair,
   type SparrowDocument,
+  type BusSnapshot,
+  type Part,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -133,8 +135,28 @@ export function Workspace({
   onPrefs: (p: Partial<Prefs>) => void;
   onReopenWelcome: () => void;
 }) {
-  const { bus, doc, shown, result, service, error, setError, run, open, rebuilder, setPreview } =
-    useDocument(geometry);
+  const {
+    bus,
+    doc,
+    shown,
+    result,
+    service,
+    error,
+    setError,
+    run,
+    open,
+    restore: restoreBus,
+    rebuilder,
+    setPreview,
+  } = useDocument(geometry);
+  // Editing one part of an assembly: the assembly waits here, undo and all.
+  const [editingIn, setEditingIn] = useState<{
+    outside: BusSnapshot;
+    component: Id;
+    name: string;
+    assembly: string;
+    start: Part;
+  } | null>(null);
   const [selected, setSelected] = useState<Id | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
@@ -616,10 +638,11 @@ export function Workspace({
     }
   };
   useEffect(() => {
-    if (!restored.current) return;
+    // Inside a part of an assembly, the assembly's last autosave stands.
+    if (!restored.current || editingIn) return;
     const t = setTimeout(() => void writeAutosave(doc, bus.history).catch(() => {}), 400);
     return () => clearTimeout(t);
-  }, [doc, bus]);
+  }, [doc, bus, editingIn]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 2500);
@@ -628,6 +651,12 @@ export function Workspace({
   // Where this part lives on disk, once saved or opened, so Ctrl+S writes back.
   const fileHandle = useRef<FileHandle | null>(null);
   const save = async (as = false) => {
+    // Saving from inside a part saves the whole assembly with the edit in it.
+    if (editingIn) {
+      finishEdit(true);
+      setTimeout(() => void keys.current.save(as));
+      return;
+    }
     try {
       const copy = as && onDisk;
       const r = await saveDocument(doc, bus.history, as ? null : fileHandle.current);
@@ -641,6 +670,35 @@ export function Workspace({
     } catch (e) {
       setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
     }
+  };
+  /** Steps into one part of the assembly to change its features. */
+  const editPart = (componentId: Id) => {
+    const comp = doc.assembly?.components.find((c) => c.id === componentId);
+    if (!comp || editingIn) return;
+    const outside = bus.snapshot();
+    const { assembly: _assembly, branches: _branches, ...rest } = doc;
+    open({ ...rest, name: comp.name, part: comp.part });
+    setEditingIn({
+      outside,
+      component: comp.id,
+      name: comp.name,
+      assembly: doc.name,
+      start: comp.part,
+    });
+    setSelected(null);
+    setEditing(null);
+    setFitKey((k) => k + 1);
+  };
+  /** Back to the assembly; keeping the change makes it one undo step there. */
+  const finishEdit = (keep: boolean) => {
+    if (!editingIn) return;
+    const part = doc.part;
+    restoreBus(editingIn.outside);
+    setEditingIn(null);
+    setSelected(null);
+    setEditing(null);
+    if (keep && part !== editingIn.start)
+      run({ type: 'component.update', id: editingIn.component, part }, `Edit ${editingIn.name}`);
   };
   /** A new assembly holding this part, fixed in place, so more parts can be mated to it. */
   const startAssembly = () => {
@@ -662,6 +720,10 @@ export function Workspace({
     setNotice('Made an assembly. Insert parts to mate them.');
   };
   const openFile = async () => {
+    if (editingIn) {
+      setError('Finish editing the part first: press Done.');
+      return;
+    }
     try {
       const file = await pickDocument();
       if (!file) return;
@@ -918,16 +980,26 @@ export function Workspace({
               run: () => setInsertKey((k) => k + 1),
             },
           ]
-        : [
-            {
-              id: 'file.assembly',
-              title: 'Make an assembly from this part',
-              group: 'File' as const,
-              keywords: ['assembly', 'assemble', 'mate', 'parts', 'combine', 'join'],
-              disabledReason: hasBody ? undefined : 'Make a solid first',
-              run: () => startAssembly(),
-            },
-          ]),
+        : editingIn
+          ? [
+              {
+                id: 'editpart.done',
+                title: `Done editing ${editingIn.name}`,
+                group: 'File' as const,
+                keywords: ['assembly', 'back', 'finish', 'return'],
+                run: () => finishEdit(true),
+              },
+            ]
+          : [
+              {
+                id: 'file.assembly',
+                title: 'Make an assembly from this part',
+                group: 'File' as const,
+                keywords: ['assembly', 'assemble', 'mate', 'parts', 'combine', 'join'],
+                disabledReason: hasBody ? undefined : 'Make a solid first',
+                run: () => startAssembly(),
+              },
+            ]),
       {
         id: 'file.share',
         title: 'Copy share link',
@@ -1307,12 +1379,40 @@ export function Workspace({
           SparrowCAD
         </span>
         <div style={{ width: 1, height: 24, background: 'var(--line)' }} />
-        <DocName
-          name={doc.name}
-          onRename={(name) => run({ type: 'document.rename', name })}
-          saved={onDisk && !unsaved}
-        />
-        {!doc.assembly && (doc.branches || !isLearner(prefs.experience)) && (
+        {editingIn ? (
+          <div
+            data-ui-id="editpart"
+            style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-md)' }}
+          >
+            <span>
+              Editing <strong>{editingIn.name}</strong>{' '}
+              <span style={{ color: 'var(--muted)' }}>in {editingIn.assembly}</span>
+            </span>
+            <button
+              className="btn cta"
+              data-ui-id="editpart.done"
+              title="Back to the assembly"
+              onClick={() => finishEdit(true)}
+            >
+              Done
+            </button>
+            <button
+              className="btn ghost"
+              data-ui-id="editpart.cancel"
+              title="Back to the assembly without these changes"
+              onClick={() => finishEdit(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <DocName
+            name={doc.name}
+            onRename={(name) => run({ type: 'document.rename', name })}
+            saved={onDisk && !unsaved}
+          />
+        )}
+        {!doc.assembly && !editingIn && (doc.branches || !isLearner(prefs.experience)) && (
           <BranchMenu
             doc={doc}
             onCreate={newBranch}
@@ -1492,6 +1592,7 @@ export function Workspace({
           insertKey={insertKey}
           overlays={overlays}
           onError={setError}
+          onEditPart={editPart}
         />
       ) : (
         <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
