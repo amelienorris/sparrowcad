@@ -45,6 +45,7 @@ const PATHS = {
   close: 'M6 6l12 12M18 6L6 18',
   plus: 'M12 5v14M5 12h14',
   // Sketch tools.
+  napkin: 'M3 17c3-5 5-9 8-9s2 6 5 6 3-4 5-6M4 21h16',
   select: 'M5 3l14 8-6 2-3 6z',
   point: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3',
   line: 'M5 19L19 5M5 19h.01M19 5h.01',
