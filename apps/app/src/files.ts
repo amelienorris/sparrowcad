@@ -99,6 +99,8 @@ export const EXPORT_TYPES = {
   pdf: [{ description: 'PDF drawing', accept: { 'application/pdf': ['.pdf'] } }],
   dxf: [{ description: 'DXF drawing', accept: { 'image/vnd.dxf': ['.dxf'] } }],
   svg: [{ description: 'SVG drawing', accept: { 'image/svg+xml': ['.svg'] } }],
+  spclass: [{ description: 'SparrowCAD class', accept: { 'application/json': ['.spclass'] } }],
+  csv: [{ description: 'Spreadsheet', accept: { 'text/csv': ['.csv'] } }],
 } satisfies Record<string, PickerTypes>;
 
 /** Opens a part. Returns its handle too where the browser gives one, so Save writes back. */

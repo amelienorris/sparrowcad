@@ -81,6 +81,8 @@ import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
+import { ClassroomView } from './ClassroomView';
+import { hasClassLink, readClassLink, useJoinedClass } from '../classroom';
 import { BranchMenu } from './BranchMenu';
 import { SkillToast } from './SkillToast';
 import { SkillTree, type LearnTab } from './SkillTree';
@@ -147,6 +149,9 @@ export function Workspace({
   const closeSkills = useCallback(() => setSkillsOpen(false), []);
   const { progress, record, complete } = useSkills();
   const [activeId, setActiveId] = useActiveChallenge();
+  const [joinedClass, joinClass] = useJoinedClass();
+  const [classroomOpen, setClassroomOpen] = useState(false);
+  const closeClassroom = useCallback(() => setClassroomOpen(false), []);
   const challenge = CHALLENGES.find((c) => c.id === activeId) ?? null;
   const checks = useMemo(
     () =>
@@ -522,6 +527,20 @@ export function Workspace({
   // Set when opening a share link put the previous session aside.
   const [stashed, setStashed] = useState(false);
   const openShared = async () => {
+    if (hasClassLink(location.hash)) {
+      const hash = location.hash;
+      history.replaceState(null, '', location.pathname + location.search);
+      await Promise.resolve();
+      try {
+        const pack = readClassLink(hash);
+        joinClass(pack);
+        setSkillsOpen('challenges');
+        setNotice(`Joined ${pack.name}`);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      return false;
+    }
     if (!hasSharedPart(location.hash)) return false;
     const hash = location.hash;
     history.replaceState(null, '', location.pathname + location.search);
@@ -945,6 +964,13 @@ export function Workspace({
         group: 'View',
         keywords: ['learn', 'skill tree', 'progress', 'badges', 'lessons', 'what next'],
         run: () => setSkillsOpen('skills'),
+      },
+      {
+        id: 'learn.classroom',
+        title: 'Classroom',
+        group: 'View',
+        keywords: ['class', 'teacher', 'student', 'school', 'mark', 'grade', 'join', 'homework'],
+        run: () => setClassroomOpen(true),
       },
       {
         id: 'learn.challenges',
@@ -1827,6 +1853,16 @@ export function Workspace({
           onStart={startChallenge}
           active={challenge && !challengeMet ? challenge.id : null}
           initialTab={skillsOpen}
+          classPack={joinedClass}
+          onLeaveClass={() => joinClass(null)}
+        />
+      )}
+      {classroomOpen && (
+        <ClassroomView
+          rebuilder={rebuilder}
+          joined={joinedClass}
+          onJoin={joinClass}
+          onClose={closeClassroom}
         />
       )}
       {earnedNow.length > 0 && isLearner(prefs.experience) && !skillsOpen && (
