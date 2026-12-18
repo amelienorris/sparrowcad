@@ -37,7 +37,11 @@
   good body stays visible, and the error carries a hint and, where possible, a
   one-click fix.
 - **Files.** `.spcad` is a zip with `manifest.json`, `document.json` and
-  `history.jsonl`. Old schemas migrate on open.
+  `history.jsonl`. Old schemas migrate on open. In the app, autosave keeps
+  the latest document plus up to five snapshots a minute or more apart in
+  IndexedDB (`apps/app/src/recovery.ts`). Each tab keeps a heartbeat mark
+  while open; a mark left stale means the last session crashed, so its
+  snapshots are offered instead of reopened.
 - **Edges.** Features never store raw edge or face indices. The geometry
   service names faces from the sketch curves and features that made them and
   carries the names through booleans and fillets with OCCT's history. Edges are
