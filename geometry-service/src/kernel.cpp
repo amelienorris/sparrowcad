@@ -1098,7 +1098,9 @@ json Kernel::measure(const json& req) {
   BRepBndLib::AddOptimal(k.shape, box, Standard_False, Standard_False);
   double x0, y0, z0, x1, y1, z1;
   box.Get(x0, y0, z0, x1, y1, z1);
-  return {{"volume", props.Mass()}, {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}}};
+  return {{"volume", props.Mass()},
+          {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}},
+          {"solids", subShapes(k.shape, TopAbs_SOLID).Extent()}};
 }
 
 json Kernel::exportShape(const json& req) {

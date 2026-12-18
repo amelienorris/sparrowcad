@@ -319,6 +319,21 @@ export function Properties({
                     ]}
                     onChange={(direction) => onChange({ direction })}
                   />
+                  {feature.type === 'extrude' ? (
+                    <Check
+                      label="Merge"
+                      uiId="merge"
+                      checked={feature.merge !== false}
+                      onChange={(merge) => onChange({ merge })}
+                    />
+                  ) : (
+                    <Check
+                      label="Keep piece"
+                      uiId="keep"
+                      checked={!!feature.keep}
+                      onChange={(keep) => onChange({ keep })}
+                    />
+                  )}
                 </>
               )}
               {feature.type === 'revolve' && (
@@ -359,6 +374,12 @@ export function Properties({
                             : { kind: v as 'vertical' | 'horizontal' },
                       })
                     }
+                  />
+                  <Check
+                    label="Merge"
+                    uiId="merge"
+                    checked={feature.merge !== false}
+                    onChange={(merge) => onChange({ merge })}
                   />
                 </>
               )}

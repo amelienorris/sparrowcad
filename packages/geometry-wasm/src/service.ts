@@ -177,6 +177,7 @@ export class OcctGeometryService {
         return {
           volume: this.k.getVolume(s),
           bbox: { min: [b.xmin, b.ymin, b.zmin], max: [b.xmax, b.ymax, b.zmax] },
+          solids: this.k.subShapeCount(s, 'solid'),
         };
       }
       case 'export': {
