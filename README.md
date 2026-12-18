@@ -1,4 +1,10 @@
-<p align="center"><img src="apps/app/public/sparrowcad-logo-navy.png" width="96" alt=""></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/app/public/sparrowcad-logo-white.png">
+    <source media="(prefers-color-scheme: light)" srcset="apps/app/public/sparrowcad-logo-navy.png">
+    <img src="apps/app/public/sparrowcad-logo-navy.png" width="160" alt="SparrowCAD logo">
+  </picture>
+</p>
 
 # SparrowCAD
 
