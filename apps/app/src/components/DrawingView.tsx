@@ -8,6 +8,9 @@ import {
   sheetToDxf,
   sheetToPdf,
   sheetToSvg,
+  variantDocument,
+  variantNames,
+  zipFiles,
   type Rebuilder,
   type SheetSize,
   type SparrowDocument,
@@ -17,6 +20,7 @@ import {
 import type { GeometryClient } from '@sparrowcad/protocol';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EXPORT_TYPES, safeName, saveFile } from '../files';
+import { getSolver } from '../solver';
 import { Icon } from './Icon';
 
 type Format = 'pdf' | 'dxf' | 'svg';
@@ -29,6 +33,27 @@ const SIZES = Object.keys(SHEETS) as SheetSize[];
 const defaultSize = (): SheetSize =>
   /^en-(US|CA)$/.test(globalThis.navigator?.language ?? '') ? 'Letter' : 'A4';
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** The sheet's title: the part, and the variant when one is drawn. */
+const titleOf = (doc: SparrowDocument, variant: string | null) =>
+  variant ? `${doc.name} ${variant}` : doc.name;
+
+/** The four views of the document, as one variant of it. */
+async function drawVariant(
+  doc: SparrowDocument,
+  variant: string | null,
+  rebuilder: Rebuilder,
+  geometry: GeometryClient,
+): Promise<Record<ViewName, ViewLines> | null> {
+  const d = variant ? variantDocument(doc, variant, await getSolver()) : doc;
+  const made = await drawingShape(d, rebuilder, geometry);
+  if (!made) return null;
+  try {
+    return await projectViews(geometry, made.shape);
+  } finally {
+    if (made.release.length) void geometry.request({ op: 'release', shapes: made.release });
+  }
+}
 
 /**
  * A 2D drawing of the part or assembly: front, top, right and iso views with
@@ -53,40 +78,45 @@ export function DrawingView({
   const [views, setViews] = useState<Record<ViewName, ViewLines> | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const variants = doc.assembly ? [] : variantNames(doc);
+  // Starts on the variant the part is set to; null draws the part as it is.
+  const [variant, setVariant] = useState<string | null>(() =>
+    doc.part.variant && variants.includes(doc.part.variant) ? doc.part.variant : null,
+  );
 
-  // Project once when opened. The views do not depend on the sheet size.
+  // Project when opened and when the variant changes. The views do not depend on the sheet size.
   const docRef = useRef(doc);
   useEffect(() => {
     let live = true;
+    setViews(null);
     void (async () => {
-      let release: string[] = [];
       try {
-        const made = await drawingShape(docRef.current, rebuilder, geometry);
-        if (!made) {
-          if (live) {
-            onError('Nothing to draw yet. Make a solid first.');
-            onClose();
-          }
+        const v = await drawVariant(docRef.current, variant, rebuilder, geometry);
+        if (!live) return;
+        if (!v) {
+          onError(
+            variant
+              ? `${variant} doesn't build. Fix it, or pick another variant.`
+              : 'Nothing to draw yet. Make a solid first.',
+          );
+          if (!variant) onClose();
           return;
         }
-        release = made.release;
-        const v = await projectViews(geometry, made.shape);
-        if (live) setViews(v);
+        setViews(v);
       } catch (e) {
         if (live) {
           onError(`Could not make the drawing: ${e instanceof Error ? e.message : String(e)}`);
           onClose();
         }
-      } finally {
-        if (release.length) void geometry.request({ op: 'release', shapes: release });
       }
     })();
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rebuilder, geometry]);
+  }, [rebuilder, geometry, variant]);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -101,13 +131,13 @@ export function DrawingView({
     () =>
       views &&
       layoutDrawing({
-        title: doc.name,
+        title: titleOf(doc, variant),
         size,
         views,
         bom: doc.assembly ? partsList(doc.assembly) : undefined,
         date: today(),
       }),
-    [views, size, doc.name, doc.assembly],
+    [views, size, doc, variant],
   );
   const svg = useMemo(() => sheet && sheetToSvg(sheet), [sheet]);
   const preview = useMemo(
@@ -122,7 +152,7 @@ export function DrawingView({
     try {
       const saved = await saveFile(
         data,
-        `${safeName(doc.name)} drawing.${format}`,
+        `${safeName(titleOf(doc, variant))} drawing.${format}`,
         MIME[format],
         EXPORT_TYPES[format],
       );
@@ -134,6 +164,37 @@ export function DrawingView({
     } catch (e) {
       setSaved(null);
       setProblem(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /** One PDF per variant, named after it, in one zip. */
+  const exportEvery = async () => {
+    setBusy(true);
+    setSaved(null);
+    try {
+      const files: { name: string; data: Uint8Array }[] = [];
+      for (const v of variants) {
+        const lines = await drawVariant(doc, v, rebuilder, geometry);
+        if (!lines) throw new Error(`${v} doesn't build. Fix it, then try again.`);
+        const title = titleOf(doc, v);
+        const page = layoutDrawing({ title, size, views: lines, date: today() });
+        files.push({ name: `${safeName(title)} drawing.pdf`, data: sheetToPdf(page) });
+      }
+      const done = await saveFile(
+        zipFiles(files),
+        `${safeName(doc.name)} drawings.zip`,
+        'application/zip',
+        EXPORT_TYPES.zip,
+      );
+      setProblem(null);
+      if (done) {
+        setSaved(`Exported ${done.name}`);
+        onExported?.();
+      }
+    } catch (e) {
+      setProblem(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -188,6 +249,26 @@ export function DrawingView({
             ))}
           </select>
         </label>
+        {variants.length > 0 && (
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-md)' }}
+          >
+            Variant
+            <select
+              data-ui-id="drawing.variant"
+              value={variant ?? ''}
+              onChange={(e) => setVariant(e.target.value || null)}
+              style={{ height: 32 }}
+            >
+              <option value="">As it is now</option>
+              {variants.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {sheet && (
           <span style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
             Scale {scaleLabel(sheet.scale)}
@@ -205,6 +286,17 @@ export function DrawingView({
           >
             {problem ?? saved}
           </span>
+        )}
+        {variants.length > 1 && (
+          <button
+            className="btn ghost"
+            data-ui-id="drawing.export.every"
+            disabled={busy}
+            title="One PDF per variant, in a zip"
+            onClick={() => void exportEvery()}
+          >
+            {busy ? <span className="spinner" aria-hidden /> : null} Every variant
+          </button>
         )}
         {(['pdf', 'dxf', 'svg'] as const).map((f) => (
           <button
