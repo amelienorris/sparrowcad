@@ -43,6 +43,10 @@ import {
   THREEMF_MIME,
   findRepairs,
   skillsShown,
+  CHALLENGES,
+  challengeDone,
+  checkChallenge,
+  type Challenge,
   type Skill,
   type SkillId,
   type Repair,
@@ -73,8 +77,9 @@ import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
 import { SkillToast } from './SkillToast';
-import { SkillTree } from './SkillTree';
-import { useSkills } from '../skills';
+import { SkillTree, type LearnTab } from './SkillTree';
+import { ChallengeTracker } from './ChallengeTracker';
+import { useActiveChallenge, useSkills } from '../skills';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -132,9 +137,22 @@ export function Workspace({
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
-  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState<LearnTab | false>(false);
   const closeSkills = useCallback(() => setSkillsOpen(false), []);
-  const { progress, record } = useSkills();
+  const { progress, record, complete } = useSkills();
+  const [activeId, setActiveId] = useActiveChallenge();
+  const challenge = CHALLENGES.find((c) => c.id === activeId) ?? null;
+  const checks = useMemo(
+    () =>
+      challenge && result && result.doc === doc
+        ? checkChallenge(challenge, doc, result.status, result.body?.measure ?? null)
+        : null,
+    [challenge, doc, result],
+  );
+  const challengeMet = !!checks && challengeDone(checks);
+  useEffect(() => {
+    if (challenge && challengeMet) complete(challenge.id);
+  }, [challenge, challengeMet, complete]);
   // Newly earned skills, shown to learners for a moment.
   const [earnedNow, setEarnedNow] = useState<SkillId[]>([]);
   const learn = useCallback(
@@ -637,6 +655,13 @@ export function Workspace({
     }
   };
 
+  /** Starts a challenge, checked against the open part. */
+  const startChallenge = (c: Challenge) => {
+    setSkillsOpen(false);
+    setActiveId(c.id);
+    setNotice(`Challenge: ${c.brief}`);
+  };
+
   /** Starts the tool for a skill, or says what it needs first. */
   const trySkill = (s: Skill) => {
     setSkillsOpen(false);
@@ -875,7 +900,14 @@ export function Workspace({
         title: 'Skills',
         group: 'View',
         keywords: ['learn', 'skill tree', 'progress', 'badges', 'lessons', 'what next'],
-        run: () => setSkillsOpen(true),
+        run: () => setSkillsOpen('skills'),
+      },
+      {
+        id: 'learn.challenges',
+        title: 'Challenges',
+        group: 'View',
+        keywords: ['learn', 'practice', 'exercise', 'task', 'goal', 'game'],
+        run: () => setSkillsOpen('challenges'),
       },
       {
         id: 'part.fix',
@@ -1306,7 +1338,7 @@ export function Workspace({
             data-ui-id="header.skills"
             aria-label="Skills"
             title="Skills"
-            onClick={() => setSkillsOpen(true)}
+            onClick={() => setSkillsOpen('skills')}
           >
             <Icon name="skills" />
           </button>
@@ -1556,6 +1588,18 @@ export function Workspace({
               />
             )}
             {overlays}
+            {challenge && checks && !editingSketch && (
+              <ChallengeTracker
+                challenge={challenge}
+                checks={checks}
+                done={challengeMet}
+                onQuit={() => setActiveId(null)}
+                onNext={() => {
+                  setActiveId(null);
+                  setSkillsOpen('challenges');
+                }}
+              />
+            )}
           </main>
           <div
             ref={propsDrawer}
@@ -1720,14 +1764,23 @@ export function Workspace({
           onExported={() => learn(['drawing'])}
         />
       )}
-      {skillsOpen && <SkillTree progress={progress} onClose={closeSkills} onTry={trySkill} />}
+      {skillsOpen && (
+        <SkillTree
+          progress={progress}
+          onClose={closeSkills}
+          onTry={trySkill}
+          onStart={startChallenge}
+          active={challenge && !challengeMet ? challenge.id : null}
+          initialTab={skillsOpen}
+        />
+      )}
       {earnedNow.length > 0 && isLearner(prefs.experience) && !skillsOpen && (
         <SkillToast
           ids={earnedNow}
           progress={progress}
           onOpen={() => {
             setEarnedNow([]);
-            setSkillsOpen(true);
+            setSkillsOpen('skills');
           }}
           onDone={() => setEarnedNow([])}
         />

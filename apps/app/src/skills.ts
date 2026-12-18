@@ -1,4 +1,4 @@
-import { earn, emptyProgress, type SkillId, type SkillProgress } from '@sparrowcad/core';
+import { earn, emptyProgress, finish, type SkillId, type SkillProgress } from '@sparrowcad/core';
 import { useCallback, useState } from 'react';
 
 /** Skill progress stays on this device. Nothing is sent anywhere. */
@@ -29,6 +29,15 @@ export function useSkills() {
     }
     return fresh;
   }, []);
+  const complete = useCallback((id: string) => {
+    const next = finish(load(), id, new Date().toISOString().slice(0, 10));
+    try {
+      localStorage.setItem(KEY, JSON.stringify(next));
+    } catch {
+      // As above.
+    }
+    setProgress(next);
+  }, []);
   const reset = useCallback(() => {
     try {
       localStorage.removeItem(KEY);
@@ -37,5 +46,28 @@ export function useSkills() {
     }
     setProgress(emptyProgress());
   }, []);
-  return { progress, record, reset };
+  return { progress, record, complete, reset };
+}
+
+const ACTIVE = 'sparrowcad.challenge.v1';
+
+/** The challenge under way, kept across reloads. */
+export function useActiveChallenge() {
+  const [active, setActive] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(ACTIVE);
+    } catch {
+      return null;
+    }
+  });
+  const set = useCallback((id: string | null) => {
+    try {
+      if (id) localStorage.setItem(ACTIVE, id);
+      else localStorage.removeItem(ACTIVE);
+    } catch {
+      // Lasts the session.
+    }
+    setActive(id);
+  }, []);
+  return [active, set] as const;
 }

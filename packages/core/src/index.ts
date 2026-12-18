@@ -11,3 +11,4 @@ export * from './assembly.js';
 export * from './drawing.js';
 export * from './doctor.js';
 export * from './skills.js';
+export * from './challenges.js';

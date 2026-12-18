@@ -73,6 +73,11 @@ fillet that builds earns Fillet, exporting earns Export. Doing something
 advanced earns the path to it too. Progress stays in this browser. New
 learners get a short "New skill" note; everyone else earns them quietly.
 
+The Challenges tab has small parts to make, from a 40 × 20 × 10 block to a
+threaded bolt. Start one and a card in the corner ticks off each goal as the
+part changes, checked against the real geometry (size in any orientation,
+volume, holes, features used).
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and
