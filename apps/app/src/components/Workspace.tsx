@@ -83,6 +83,9 @@ import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
 import { ClassroomView } from './ClassroomView';
 import { PluginsView, type PluginRun } from './PluginsView';
+import { TutorPanel } from './TutorPanel';
+import { describeScene } from '../tutor/context';
+import { SKILLS } from '@sparrowcad/core';
 import { runPlugin, usePlugins } from '../plugins/host';
 import { hasClassLink, readClassLink, useJoinedClass } from '../classroom';
 import { BranchMenu } from './BranchMenu';
@@ -158,6 +161,8 @@ export function Workspace({
   const { plugins, install: installPlugin, remove: removePlugin } = usePlugins();
   const [pluginsOpen, setPluginsOpen] = useState<null | 'list' | PluginRun>(null);
   const closePlugins = useCallback(() => setPluginsOpen(null), []);
+  const [tutorOpen, setTutorOpen] = useState(false);
+  const closeTutor = useCallback(() => setTutorOpen(false), []);
   const challenge = CHALLENGES.find((c) => c.id === activeId) ?? null;
   const checks = useMemo(
     () =>
@@ -979,6 +984,13 @@ export function Workspace({
         run: () => setClassroomOpen(true),
       },
       {
+        id: 'learn.tutor',
+        title: 'Ask the tutor',
+        group: 'View',
+        keywords: ['help', 'hint', 'stuck', 'ai', 'claude', 'question', 'teacher', 'explain'],
+        run: () => setTutorOpen(true),
+      },
+      {
         id: 'plugins.open',
         title: 'Plugins',
         group: 'View',
@@ -1438,6 +1450,16 @@ export function Workspace({
           </div>
           <button
             className="btn ghost icon"
+            data-ui-id="header.tutor"
+            aria-label="Tutor"
+            title="Tutor"
+            aria-pressed={tutorOpen}
+            onClick={() => setTutorOpen((o) => !o)}
+          >
+            <Icon name="tutor" />
+          </button>
+          <button
+            className="btn ghost icon"
             data-ui-id="header.skills"
             aria-label="Skills"
             title="Skills"
@@ -1693,6 +1715,7 @@ export function Workspace({
             {overlays}
             {challenge && checks && !editingSketch && (
               <ChallengeTracker
+                left={tutorOpen}
                 challenge={challenge}
                 checks={checks}
                 done={challengeMet}
@@ -1885,6 +1908,30 @@ export function Workspace({
           joined={joinedClass}
           onJoin={joinClass}
           onClose={closeClassroom}
+        />
+      )}
+      {tutorOpen && (
+        <TutorPanel
+          onClose={closeTutor}
+          scene={() =>
+            describeScene({
+              doc,
+              result,
+              challenge: challenge && !challengeMet ? challenge : null,
+              checks,
+              editing: editingSketch?.name ?? null,
+              earned: SKILLS.filter((k) => progress.earned[k.id]).map((k) => k.name),
+              experience: prefs.experience,
+            })
+          }
+          suggestions={[
+            ...(result?.failed && result.doc === doc ? ['Why is my part red?'] : []),
+            ...(challenge && !challengeMet
+              ? [`How do I start the ${challenge.name} challenge?`]
+              : []),
+            'What should I try next?',
+            part.features.length ? 'How could I make this part better?' : 'How do I start a part?',
+          ]}
         />
       )}
       {pluginsOpen && (

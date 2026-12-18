@@ -386,6 +386,13 @@ button[aria-disabled='true'] {
   animation: coach-pulse 1.4s ease-out infinite;
 }
 
+/* Tutor pointer: a control the tutor pointed at rings for a moment. */
+.tutor-pulse {
+  outline: 2px solid var(--brand-strong);
+  outline-offset: 2px;
+  animation: coach-pulse 0.8s ease-out 3;
+}
+
 /* Narrow windows: side panels become drawers over the viewport. */
 .drawer {
   display: contents;
