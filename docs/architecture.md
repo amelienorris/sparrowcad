@@ -60,6 +60,14 @@
   on a `CommandBus.preview`, rebuilds with the same `Rebuilder` and kernel as
   the app, and never writes the document. `python/` wraps it via subprocess
   and `--json`, so there is one geometry path.
+- **Co-editing.** Off unless someone starts or joins a session. `packages/relay`
+  is a dependency-free WebSocket relay that a school or club runs itself: it
+  orders steps (command lists) per room and keeps the latest snapshot and the
+  steps since in memory, forgetting a room once it is empty. Every client
+  applies the same steps in relay order to the same snapshot
+  (`CoeditSession` in core), so all agree; a person's own steps show on top
+  until echoed and are replayed when someone else's land first. Undo stays
+  per person and goes out as ordinary steps.
 - **Assistants.** `packages/mcp` is a stdio MCP server bound to one `.spcad`
   file. `add_feature` and `set_parameter` check each change against the
   document and stage it; `preview_changes` rebuilds the staged copy

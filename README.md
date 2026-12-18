@@ -136,6 +136,27 @@ round the outside down 0.3 mm past the bottom. Zero X and Y on the front-left
 corner of the part and Z on its top. Undercuts and slopes are left as steps;
 there are no tabs yet, so hold the part down. Settings stay on this device.
 
+## Co-editing
+
+Edit one part with others in real time through a relay you run yourself.
+Nothing is sent until someone starts or joins a session.
+
+1. Run the relay on a machine everyone can reach, such as a school server:
+   `pnpm --filter @sparrowcad/relay build && node packages/relay/dist/relay.mjs --port 8787`.
+   It has no dependencies, writes nothing to disk and forgets a room once it
+   is empty. Set `RELAY_TOKEN` to require a token, and `RELAY_ORIGINS` to the
+   page origins allowed to connect. When the app is served over HTTPS, put the
+   relay behind an HTTPS proxy (Caddy, nginx) and use its `wss://` address.
+2. In the app, press the people button, enter the relay address and your
+   name, and press Start with this part. Share the room code.
+3. Others enter the same relay and the code and press Join. Joining replaces
+   their open part with the room's.
+
+Everyone sees each change as it happens. Undo undoes your own changes. If two
+people change the same thing at once, the relay's order wins and the other
+person is told their change was undone. Save keeps a copy on your computer as
+usual.
+
 ## Variants
 
 One part can come in several sizes. Under Variables, press + beside

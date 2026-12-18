@@ -28,6 +28,8 @@ export interface ExecuteOptions {
 }
 
 type Listener = (doc: SparrowDocument) => void;
+/** Told the commands each local step applied: an edit, or an undo's or redo's commands. */
+type CommandListener = (commands: Command[], label: string) => void;
 
 /** A whole bus state, to step into something else and come back. */
 export interface BusSnapshot {
@@ -46,6 +48,7 @@ export class CommandBus {
   private undoStack: Transaction[] = [];
   private redoStack: Transaction[] = [];
   private listeners = new Set<Listener>();
+  private commandListeners = new Set<CommandListener>();
   readonly history: HistoryEntry[] = [];
 
   constructor(private current: SparrowDocument) {}
@@ -85,6 +88,7 @@ export class CommandBus {
     this.undoStack.push(tx);
     this.redoStack = [];
     this.log('do', tx);
+    this.emit(list, tx.label);
     return this.commit(doc);
   }
 
@@ -102,6 +106,7 @@ export class CommandBus {
     const { doc } = this.applyAll(this.current, tx.inverse);
     this.redoStack.push(tx);
     this.log('undo', tx);
+    this.emit(tx.inverse, `Undo ${tx.label}`);
     this.commit(doc);
     return true;
   }
@@ -112,8 +117,18 @@ export class CommandBus {
     const { doc } = this.applyAll(this.current, tx.commands);
     this.undoStack.push(tx);
     this.log('redo', tx);
+    this.emit(tx.commands, tx.label);
     this.commit(doc);
     return true;
+  }
+
+  /**
+   * Shows a document that changed somewhere else, such as a co-editor's edit,
+   * keeping undo: undo then runs this person's own inverse commands on top.
+   * Tells no command listener, since nothing was done here.
+   */
+  replace(doc: SparrowDocument): void {
+    this.commit(doc);
   }
 
   /** Replaces the document, for example after opening a file. Clears undo. */
@@ -143,6 +158,12 @@ export class CommandBus {
     this.commit(s.doc);
   }
 
+  /** Hears every local step's commands, for sending them to co-editors. */
+  onCommands(fn: CommandListener): () => void {
+    this.commandListeners.add(fn);
+    return () => this.commandListeners.delete(fn);
+  }
+
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -157,6 +178,10 @@ export class CommandBus {
       inverse.unshift(r.inverse);
     }
     return { doc, inverse };
+  }
+
+  private emit(commands: Command[], label: string) {
+    for (const fn of this.commandListeners) fn(commands, label);
   }
 
   private commit(doc: SparrowDocument): SparrowDocument {
