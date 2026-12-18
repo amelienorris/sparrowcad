@@ -10,3 +10,4 @@ export * from './variables.js';
 export * from './assembly.js';
 export * from './drawing.js';
 export * from './doctor.js';
+export * from './skills.js';

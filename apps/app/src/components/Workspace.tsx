@@ -42,6 +42,9 @@ import {
   stlTo3mf,
   THREEMF_MIME,
   findRepairs,
+  skillsShown,
+  type Skill,
+  type SkillId,
   type Repair,
   type SparrowDocument,
 } from '@sparrowcad/core';
@@ -69,6 +72,9 @@ import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
+import { SkillToast } from './SkillToast';
+import { SkillTree } from './SkillTree';
+import { useSkills } from '../skills';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -126,6 +132,23 @@ export function Workspace({
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const closeSkills = useCallback(() => setSkillsOpen(false), []);
+  const { progress, record } = useSkills();
+  // Newly earned skills, shown to learners for a moment.
+  const [earnedNow, setEarnedNow] = useState<SkillId[]>([]);
+  const learn = useCallback(
+    (ids: Iterable<SkillId>) => {
+      const fresh = record(ids);
+      if (fresh.length) setEarnedNow(fresh);
+    },
+    [record],
+  );
+  // Skills shown by the part, once it has rebuilt.
+  useEffect(() => {
+    if (doc.assembly) learn(skillsShown(doc));
+    else if (result && result.doc === doc) learn(skillsShown(doc, result.status));
+  }, [doc, result, learn]);
   // Checked repairs for the broken feature, for the document they were found on.
   const [repairs, setRepairs] = useState<{
     doc: SparrowDocument;
@@ -614,6 +637,18 @@ export function Workspace({
     }
   };
 
+  /** Starts the tool for a skill, or says what it needs first. */
+  const trySkill = (s: Skill) => {
+    setSkillsOpen(false);
+    const t = tools.find((x) => x.id === s.feature);
+    if (!t) return;
+    if (t.enabled) t.act();
+    else
+      setNotice(
+        s.feature === 'sketch' ? 'Pick a plane to sketch on' : `${s.name} needs a solid first`,
+      );
+  };
+
   const exportAs = async (format: 'step' | 'stl' | '3mf') => {
     setExportOpen(false);
     exportTrigger();
@@ -630,7 +665,10 @@ export function Workspace({
       const [data, mime] =
         format === '3mf' ? [stlTo3mf(r.data, doc.name), THREEMF_MIME] : [r.data, r.mimeType];
       const saved = await saveFile(data, name, mime, EXPORT_TYPES[format]);
-      if (saved) setNotice(`Exported ${saved.name}`);
+      if (saved) {
+        setNotice(`Exported ${saved.name}`);
+        learn(['export']);
+      }
     } catch (e) {
       setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -832,6 +870,13 @@ export function Workspace({
             },
           ]
         : []),
+      {
+        id: 'learn.skills',
+        title: 'Skills',
+        group: 'View',
+        keywords: ['learn', 'skill tree', 'progress', 'badges', 'lessons', 'what next'],
+        run: () => setSkillsOpen(true),
+      },
       {
         id: 'part.fix',
         title: 'Fix my model',
@@ -1258,6 +1303,15 @@ export function Workspace({
           </div>
           <button
             className="btn ghost icon"
+            data-ui-id="header.skills"
+            aria-label="Skills"
+            title="Skills"
+            onClick={() => setSkillsOpen(true)}
+          >
+            <Icon name="skills" />
+          </button>
+          <button
+            className="btn ghost icon"
             data-ui-id="header.settings"
             aria-label="Experience settings"
             title="Experience settings"
@@ -1570,7 +1624,8 @@ export function Workspace({
                   : undefined
               }
               onRepair={(r) => {
-                run(r.commands, `Fix ${feature?.name ?? 'feature'}: ${r.label}`);
+                if (run(r.commands, `Fix ${feature?.name ?? 'feature'}: ${r.label}`))
+                  learn(['fix']);
                 setRepairs(null);
               }}
               patternSeeds={
@@ -1662,6 +1717,19 @@ export function Workspace({
           geometry={geometry}
           onClose={closeDrawing}
           onError={setError}
+          onExported={() => learn(['drawing'])}
+        />
+      )}
+      {skillsOpen && <SkillTree progress={progress} onClose={closeSkills} onTry={trySkill} />}
+      {earnedNow.length > 0 && isLearner(prefs.experience) && !skillsOpen && (
+        <SkillToast
+          ids={earnedNow}
+          progress={progress}
+          onOpen={() => {
+            setEarnedNow([]);
+            setSkillsOpen(true);
+          }}
+          onDone={() => setEarnedNow([])}
         />
       )}
       {/* One tip at a time: the coach tour comes first. */}

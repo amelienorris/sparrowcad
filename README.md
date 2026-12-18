@@ -66,6 +66,13 @@ Export → Drawing lays out front, top, right and isometric views on a sheet
 assemblies, a parts list. Save it as PDF to print, DXF for laser cutters and
 other CAD apps, or SVG.
 
+## Skills
+
+The star in the header opens the skill tree. Skills are earned by doing: a
+fillet that builds earns Fillet, exporting earns Export. Doing something
+advanced earns the path to it too. Progress stays in this browser. New
+learners get a short "New skill" note; everyone else earns them quietly.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and
