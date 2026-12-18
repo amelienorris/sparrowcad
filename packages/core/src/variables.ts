@@ -349,3 +349,46 @@ export function settle(doc: SparrowDocument, solver?: SketchSolver): Command[] {
   }
   return out;
 }
+
+/** The variables with a variant's values swapped in. */
+export function withVariant(
+  variables: readonly Variable[],
+  values: Readonly<Record<string, string>>,
+): Variable[] {
+  return variables.map((v) => {
+    const expr = values[v.name];
+    return expr === undefined ? v : { name: v.name, expr: expr.trim() };
+  });
+}
+
+/** Every variable's expression, by name: the values for a new variant. */
+export function currentValues(part: Part): Record<string, string> {
+  return Object.fromEntries((part.variables ?? []).map((v) => [v.name, v.expr]));
+}
+
+/** Whether the variables still hold the variant's values. */
+export function variantHolds(part: Part, name: string): boolean {
+  const v = part.variants?.find((x) => x.name === name);
+  if (!v) return false;
+  const vars = part.variables ?? [];
+  return Object.entries(v.values).every(([n, e]) => {
+    const now = vars.find((x) => x.name === n);
+    return !now || now.expr === e.trim();
+  });
+}
+
+/**
+ * The commands that switch the part to a variant: its values into the
+ * variables, then the mark. Run settle() on the result in the same step.
+ */
+export function switchVariant(part: Part, name: string): Command[] {
+  const v = part.variants?.find((x) => x.name === name);
+  if (!v) throw new ExpressionError(`There is no variant called ${name}.`);
+  const vars = part.variables ?? [];
+  const sets: Command[] = [];
+  for (const [n, e] of Object.entries(v.values)) {
+    const now = vars.find((x) => x.name === n);
+    if (now && now.expr !== e.trim()) sets.push({ type: 'variable.set', name: n, expr: e.trim() });
+  }
+  return [...sets, { type: 'variant.use', name }];
+}

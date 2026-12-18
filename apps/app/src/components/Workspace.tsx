@@ -51,6 +51,7 @@ import {
   CHALLENGES,
   COURSES,
   courseProgress,
+  switchVariant,
   createDocument,
   challengeDone,
   checkChallenge,
@@ -1153,6 +1154,15 @@ export function Workspace({
         keywords: ['learn', 'course', 'project', 'lesson', 'tutorial', 'guided', c.name],
         run: () => startCourse(c),
       })),
+      ...(part.variants ?? [])
+        .filter((v) => v.name !== part.variant)
+        .map((v) => ({
+          id: `variant.use:${v.name}`,
+          title: `Variant: ${v.name}`,
+          group: 'View' as const,
+          keywords: ['variant', 'size', 'configuration', 'version', 'switch'],
+          run: () => run(switchVariant(part, v.name), `Switch to ${v.name}`),
+        })),
       {
         id: 'learn.challenges',
         title: 'Challenges',
@@ -1685,6 +1695,7 @@ export function Workspace({
               onMove={(id, to) => run({ type: 'feature.move', id, to })}
               onRename={(id, name) => run({ type: 'feature.rename', id, name })}
               onSetVariable={(name, expr) => run({ type: 'variable.set', name, expr })}
+              onRunVariables={(commands, label) => run(commands, label)}
               onEdit={(id) => {
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);

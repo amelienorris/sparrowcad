@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react';
-import { evaluateVariables, type Variable } from '@sparrowcad/core';
+import {
+  currentValues,
+  evaluateVariables,
+  switchVariant,
+  variantHolds,
+  type Command,
+  type Part,
+} from '@sparrowcad/core';
 import { Icon } from './Icon';
 
 interface Props {
-  variables: readonly Variable[];
+  part: Part;
   /** Adds, changes or (with null) deletes a variable. Returns false when refused. */
   onSet: (name: string, expr: string | null) => boolean;
+  /** Runs commands as one undo step, variables settled. Returns false when refused. */
+  onRun: (commands: Command[], label: string) => boolean;
 }
 
 const fmt = (n: number) => String(Math.round(n * 1000) / 1000);
@@ -14,7 +23,8 @@ const fmt = (n: number) => String(Math.round(n * 1000) / 1000);
  * Named values for the part, under the feature tree. Settings and sketch
  * dimensions can then be typed as expressions such as "width / 2".
  */
-export function Variables({ variables, onSet }: Props) {
+export function Variables({ part, onSet, onRun }: Props) {
+  const variables = part.variables ?? [];
   const [open, setOpen] = useState(variables.length > 0);
   const [adding, setAdding] = useState(false);
   const values = evaluateVariables(variables).values;
@@ -68,6 +78,7 @@ export function Variables({ variables, onSet }: Props) {
           <Icon name="plus" size={16} />
         </button>
       </div>
+      {open && variables.length > 0 && <Variants part={part} onRun={onRun} />}
       {open &&
         variables.map((v) => (
           <VariableRow
@@ -225,6 +236,147 @@ function NewVariable({
         onKeyDown={keys}
         style={{ ...field, flex: 1 }}
       />
+    </div>
+  );
+}
+
+/**
+ * Named sets of values, such as Small and Large: pick one to switch the
+ * whole part over, or save the values as they stand.
+ */
+function Variants({
+  part,
+  onRun,
+}: {
+  part: Part;
+  onRun: (commands: Command[], label: string) => boolean;
+}) {
+  const list = part.variants ?? [];
+  const active = part.variant ?? '';
+  const [naming, setNaming] = useState<string | null>(null);
+  const changed = !!active && !variantHolds(part, active);
+  const save = (name: string) => {
+    const n = name.trim();
+    if (!n) return setNaming(null);
+    const label = list.some((v) => v.name === n) ? `Update ${n}` : `Save variant ${n}`;
+    if (
+      onRun(
+        [
+          { type: 'variant.set', name: n, values: currentValues(part) },
+          { type: 'variant.use', name: n },
+        ],
+        label,
+      )
+    )
+      setNaming(null);
+  };
+  return (
+    <div data-ui-id="variants" style={{ display: 'grid', gap: 4, padding: '2px 4px 6px 10px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, width: 72 }}>Variant</span>
+        {naming !== null ? (
+          <input
+            autoFocus
+            aria-label="Variant name"
+            data-ui-id="variants.name"
+            value={naming}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setNaming(e.target.value)}
+            onBlur={() => save(naming)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') save(naming);
+              if (e.key === 'Escape') setNaming(null);
+            }}
+            style={{ ...field, flex: 1 }}
+          />
+        ) : list.length ? (
+          <select
+            aria-label="Variant"
+            data-ui-id="variants.pick"
+            value={active}
+            onChange={(e) => {
+              const name = e.target.value;
+              if (name) onRun(switchVariant(part, name), `Switch to ${name}`);
+            }}
+            style={{ ...field, flex: 1 }}
+          >
+            {!active && <option value="">Pick one</option>}
+            {list.map((v) => (
+              <option key={v.name} value={v.name}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span style={{ flex: 1, fontSize: 'var(--text-sm)', color: 'var(--muted)' }}>
+            None yet
+          </span>
+        )}
+        {naming === null && (
+          <button
+            type="button"
+            className="btn ghost icon"
+            data-ui-id="variants.add"
+            aria-label="Save these values as a variant"
+            title="Save these values as a variant"
+            onClick={() => {
+              let n = list.length + 1;
+              while (list.some((v) => v.name === `Variant ${n}`)) n++;
+              setNaming(list.length ? `Variant ${n}` : 'Standard');
+            }}
+            style={{ width: 26, height: 26 }}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        )}
+        {naming === null && active && (
+          <button
+            type="button"
+            className="btn ghost icon"
+            data-ui-id="variants.delete"
+            aria-label={`Delete variant ${active}`}
+            title={`Delete variant ${active}`}
+            onClick={() =>
+              onRun(
+                [{ type: 'variant.set', name: active, values: null }],
+                `Delete variant ${active}`,
+              )
+            }
+            style={{ width: 26, height: 26 }}
+          >
+            <Icon name="trash" size={14} />
+          </button>
+        )}
+      </div>
+      {changed && naming === null && (
+        <div
+          data-ui-id="variants.changed"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            paddingLeft: 78,
+            fontSize: 'var(--text-xs)',
+            color: 'var(--muted)',
+          }}
+        >
+          Changed
+          <button
+            type="button"
+            className="btn ghost"
+            data-ui-id="variants.update"
+            onClick={() => save(active)}
+            style={{
+              height: 22,
+              padding: '0 6px',
+              fontSize: 'var(--text-xs)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Update {active}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

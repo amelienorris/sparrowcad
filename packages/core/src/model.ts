@@ -39,6 +39,20 @@ export interface Part {
   rollback: number | null;
   /** Named values that settings and dimensions can use. Left out when there are none. */
   variables?: Variable[];
+  /**
+   * Named sets of variable values, such as Small and Large. Left out when
+   * there are none.
+   */
+  variants?: Variant[];
+  /** The variant the variables were last set from, if any. */
+  variant?: string;
+}
+
+/** A named set of variable values: one size or version of the part. */
+export interface Variant {
+  name: string;
+  /** Expressions by variable name. Variables left out keep their value. */
+  values: Record<string, string>;
 }
 
 /** A named value: a number, or an expression over other variables. */
