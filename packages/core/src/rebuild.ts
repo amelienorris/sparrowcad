@@ -129,6 +129,13 @@ export class Rebuilder {
         continue;
       }
       if (body) before.set(f.id, body);
+      // A face feature with nothing picked yet is waiting, not broken: it
+      // leaves the body as it is and the rest of the part still builds.
+      const waiting = facesToPick(f);
+      if (waiting && body) {
+        status.set(f.id, { state: 'skipped', message: waiting });
+        continue;
+      }
       try {
         body = await this.feature(doc, f, body, status);
         status.set(f.id, { state: 'ok' });
@@ -741,6 +748,16 @@ export class Rebuilder {
       hint: e instanceof Error ? e.message : String(e),
     };
   }
+}
+
+/** What a face-picking feature still needs, or null when it has its faces. */
+function facesToPick(f: Feature): string | null {
+  if (!usesFaces(f) || f.faces.length) return null;
+  return f.type === 'shell'
+    ? 'Pick the faces to leave open.'
+    : f.type === 'thread'
+      ? 'Pick the round faces to thread.'
+      : 'Pick the faces to tilt.';
 }
 
 class FriendlyError extends Error {

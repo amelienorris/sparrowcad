@@ -126,6 +126,22 @@ export function Properties({
               </span>
               <NameField key={feature.id} value={feature.name} onCommit={onRename} />
             </div>
+            {status?.state === 'skipped' && (
+              <div
+                role="status"
+                data-ui-id="properties.waiting"
+                style={{
+                  margin: 'var(--space-4)',
+                  marginBottom: 0,
+                  padding: 'var(--space-3)',
+                  borderRadius: 12,
+                  background: 'var(--soft)',
+                  fontSize: 'var(--text-md)',
+                }}
+              >
+                {status.message}
+              </div>
+            )}
             {status?.state === 'error' && (
               <div
                 role="alert"
