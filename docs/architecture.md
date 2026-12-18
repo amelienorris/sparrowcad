@@ -69,6 +69,17 @@
   edges" finds Fillet), stay listed when they can't run with the reason why,
   and each has a stable id used as `palette.item.<id>` for lessons.
 
+- **Assemblies.** A document with an `assembly` holds components (its own
+  copy of each part it uses, so the file opens the same anywhere), instances
+  (a component at a placement: position plus a unit quaternion) and mates.
+  Mates name a face on each of two instances by generated name. Like geometry,
+  solved positions are a cache: `solveMates` (`packages/core/src/assembly.ts`)
+  reads each face's plane or cylinder axis from its tessellation
+  (`faceFrame`), then moves instances to fixed ones, the instance further from
+  a fixed part moving each time, until every mate holds. Mates still out after
+  that are reported as conflicts. Planar, concentric and fasten mates exist
+  today. Exploded views are a 0 to 1 amount saved with the assembly.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.

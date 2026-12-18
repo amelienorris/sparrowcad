@@ -7,3 +7,4 @@ export * from './spcad.js';
 export * from './sketch/index.js';
 export * from './threemf.js';
 export * from './variables.js';
+export * from './assembly.js';
