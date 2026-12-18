@@ -13,3 +13,4 @@ export * from './doctor.js';
 export * from './skills.js';
 export * from './challenges.js';
 export * from './branches.js';
+export * from './classroom.js';

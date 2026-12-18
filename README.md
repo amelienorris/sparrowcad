@@ -95,6 +95,15 @@ threaded bolt. Start one and a card in the corner ticks off each goal as the
 part changes, checked against the real geometry (size in any orientation,
 volume, holes, features used).
 
+## Classroom
+
+Palette → "Classroom" has no accounts and no server. A teacher names a class,
+picks challenges and copies a class link (or saves a `.spclass` file).
+Students who open it see those challenges first. Students hand in `.spcad`
+files however the school already does; Mark work rebuilds each one on the
+teacher's computer, checks it against a challenge and downloads the marks
+as a spreadsheet.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and

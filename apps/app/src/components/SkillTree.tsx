@@ -5,6 +5,7 @@ import {
   isOpen,
   skill,
   type Challenge,
+  type ClassPack,
   type Skill,
   type SkillProgress,
 } from '@sparrowcad/core';
@@ -26,6 +27,8 @@ export function SkillTree({
   onStart,
   active,
   initialTab = 'skills',
+  classPack = null,
+  onLeaveClass,
 }: {
   progress: SkillProgress;
   onClose: () => void;
@@ -35,6 +38,9 @@ export function SkillTree({
   /** The challenge under way, if any. */
   active: string | null;
   initialTab?: LearnTab;
+  /** The class joined, whose challenges come first and are always open. */
+  classPack?: ClassPack | null;
+  onLeaveClass?: () => void;
 }) {
   const [tab, setTab] = useState<LearnTab>(initialTab);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -120,7 +126,50 @@ export function SkillTree({
             alignContent: 'start',
           }}
         >
-          {CHALLENGES.map((c) => (
+          {classPack && (
+            <div
+              data-ui-id="challenges.class"
+              style={{
+                gridColumn: '1 / -1',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 'var(--text-md)',
+              }}
+            >
+              <strong>{classPack.name}</strong>
+              <span style={{ color: 'var(--muted)' }}>Set by your teacher</span>
+              <button
+                className="btn ghost"
+                data-ui-id="challenges.leave"
+                style={{ marginLeft: 'auto' }}
+                onClick={onLeaveClass}
+              >
+                Leave class
+              </button>
+            </div>
+          )}
+          {(classPack ? classPack.challenges : []).map((id) => {
+            const c = CHALLENGES.find((x) => x.id === id)!;
+            return (
+              <ChallengeCard
+                key={c.id}
+                c={c}
+                progress={progress}
+                active={active === c.id}
+                onStart={onStart}
+                forceOpen
+              />
+            );
+          })}
+          {classPack && (
+            <div
+              style={{ gridColumn: '1 / -1', marginTop: 8, color: 'var(--muted)', fontWeight: 600 }}
+            >
+              More challenges
+            </div>
+          )}
+          {CHALLENGES.filter((c) => !classPack?.challenges.includes(c.id)).map((c) => (
             <ChallengeCard
               key={c.id}
               c={c}
@@ -161,14 +210,16 @@ function ChallengeCard({
   progress,
   active,
   onStart,
+  forceOpen = false,
 }: {
   c: Challenge;
   progress: SkillProgress;
   active: boolean;
   onStart: (c: Challenge) => void;
+  forceOpen?: boolean;
 }) {
   const done = !!progress.challenges?.[c.id];
-  const open = challengeOpen(progress, c);
+  const open = forceOpen || challengeOpen(progress, c);
   return (
     <div
       data-ui-id={`challenges.challenge:${c.id}`}
