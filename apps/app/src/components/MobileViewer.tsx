@@ -118,7 +118,7 @@ export function MobileViewer({
               top: 12,
               zIndex: 2,
               padding: '8px 12px',
-              borderRadius: 10,
+              borderRadius: 'var(--radius)',
               background: 'var(--surface)',
               border: '1px solid var(--line)',
               color: message.bad ? 'var(--redtext)' : undefined,
@@ -152,7 +152,7 @@ export function MobileViewer({
           overflow: 'auto',
           background: 'var(--surface)',
           borderTop: '1px solid var(--line)',
-          borderRadius: '16px 16px 0 0',
+          borderRadius: 'var(--radius-lg) var(--radius-lg) 0 0',
           boxShadow: '0 -8px 24px rgba(22,33,58,.10)',
           padding: '6px 16px calc(12px + env(safe-area-inset-bottom))',
           display: 'grid',
@@ -202,7 +202,7 @@ export function MobileViewer({
                   }
                   style={{
                     height: 40,
-                    borderRadius: 8,
+                    borderRadius: 'var(--radius)',
                     border: '1px solid var(--line)',
                     background: 'var(--surface)',
                     padding: '0 10px',

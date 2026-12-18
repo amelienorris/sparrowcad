@@ -1,15 +1,18 @@
-/* Brand palette: 05668D 028090 00A896 02C39A F0F3BD. Tokens match the UI mockups. */
+/* Brand accent: FF6B2C (orange) on warm graphite. Tokens match UI mockup A2 (Studio, warm). */
 /* Fonts are bundled from @fontsource (OFL-1.1) in main.tsx, so nothing loads from a third party. */
 
 :root {
-  --brand: #02c39a;
-  --brand-hover: #00a896;
-  --on-brand: #06302a;
-  --font: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-display: 'Space Grotesk', var(--font);
-  --mono: ui-monospace, Menlo, Consolas, monospace;
-  /* Type scale for UI text. Display headings keep their own sizes. */
-  --text-xs: 11px;
+  --brand: #ff6b2c;
+  --brand-hover: #f25a1a;
+  --on-brand: #1c0d04;
+  --font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font);
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  /* Corners: square-ish chrome. Pills and dots keep their own radius. */
+  --radius: 4px;
+  --radius-lg: 6px;
+  /* Type scale for UI text. 12px is the floor. Display headings keep their own sizes. */
+  --text-xs: 12px;
   --text-sm: 12px;
   --text-md: 13px;
   --text-lg: 16px;
@@ -24,73 +27,73 @@
 
 .lt {
   --surface: #ffffff;
-  --ground: #f2f5f4;
-  --line: #dde3e1;
-  --muted: #56605e;
-  --ink: #16213a;
-  --hover: #e8eeec;
-  --soft: #eef2f1;
-  --soft3: #f8faf9;
-  --vp1: #fafbfb;
-  --vp2: #e6ecea;
-  --chip: #ccd5d2;
-  --grid: #d6ddda;
-  --minttint: #ddf7ef;
-  --bluetint: #e1eef4;
-  --accenttext: #028090;
-  --sel: #05668d;
+  --ground: #f4f2ef;
+  --line: #e2ddd6;
+  --muted: #5f5850;
+  --ink: #1f1c19;
+  --hover: #ece8e2;
+  --soft: #f0ece7;
+  --soft3: #f9f7f5;
+  --vp1: #fbfaf8;
+  --vp2: #e9e5df;
+  --chip: #d6d0c8;
+  --grid: #dcd6ce;
+  --minttint: #ffeadf;
+  --bluetint: #e4ecf3;
+  --accenttext: #b8430f;
+  --sel: #c2410c;
   --yellow: #f0f3bd;
-  --m1: #e9edec;
-  --m2: #cdd5d3;
-  --m4: #7e8a88;
+  --m1: #ece8e3;
+  --m2: #d3cdc5;
+  --m4: #857d74;
   --redtint: #fdf0ee;
   --redtext: #8f1c14;
   --red: #c2261c;
-  /* Brand green for thin strokes and borders: #02c39a is only 2.3:1 on white. */
-  --brand-strong: #00856b;
-  --axis: #7e8a88;
+  /* Accent for thin strokes, borders and text: #ff6b2c is only 2.9:1 on white. */
+  --brand-strong: #c2410c;
+  --axis: #857d74;
   --ax: #d0453a;
   --ay: #1f9e6e;
   --az: #3a6fd8;
   /* Disabled text: about 3:1 on surface and soft, readable but clearly off. */
-  --disabled: #808b89;
-  --model: #c9d3d1;
-  --model-edge: #46524f;
+  --disabled: #8a8279;
+  --model: #d2ccc4;
+  --model-edge: #4d463f;
   color-scheme: light;
 }
 
 .dk {
-  --surface: #1a2633;
-  --ground: #111a24;
-  --line: #2c3a47;
-  --muted: #9db0b5;
-  --ink: #e7eef0;
-  --hover: #26343f;
-  --soft: #22303c;
-  --soft3: #1e2a36;
-  --vp1: #1f2c38;
-  --vp2: #0f1720;
-  --chip: #3a4a57;
-  --grid: #26333f;
-  --minttint: #0f3b35;
-  --bluetint: #12324a;
-  --accenttext: #3fd8b4;
-  --sel: #5fb4da;
-  --yellow: #2f3420;
-  --m1: #3e4b58;
-  --m2: #2f3b47;
-  --m4: #64737f;
+  --surface: #24221f;
+  --ground: #1e1c1a;
+  --line: #3a3733;
+  --muted: #ada69d;
+  --ink: #efebe6;
+  --hover: #2f2c29;
+  --soft: #2a2724;
+  --soft3: #211f1d;
+  --vp1: #2a2825;
+  --vp2: #171614;
+  --chip: #46423d;
+  --grid: #2e2b28;
+  --minttint: #3a2418;
+  --bluetint: #1f2a33;
+  --accenttext: #ff8a55;
+  --sel: #ff8a55;
+  --yellow: #33301f;
+  --m1: #44403b;
+  --m2: #35322e;
+  --m4: #7a736b;
   --redtint: #3a1f1d;
   --redtext: #f3a49c;
   --red: #f0645a;
-  --brand-strong: #02c39a;
-  --axis: #64737f;
+  --brand-strong: #ff6b2c;
+  --axis: #7a736b;
   --ax: #f0645a;
   --ay: #3cc391;
   --az: #6b9bff;
-  --disabled: #75868f;
-  --model: #5d6d7a;
-  --model-edge: #8fa3ae;
+  --disabled: #8a8279;
+  --model: #6b655e;
+  --model-edge: #a8a097;
   color-scheme: dark;
 }
 
@@ -175,7 +178,7 @@ button[aria-disabled='true'] {
 .btn {
   height: 36px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--surface);
   font-size: var(--text-md);
@@ -380,7 +383,7 @@ button[aria-disabled='true'] {
 }
 .coach-ring {
   z-index: 29;
-  border-radius: 12px;
+  border-radius: var(--radius);
   border: 2px solid var(--brand-strong);
   pointer-events: none;
   animation: coach-pulse 1.4s ease-out infinite;
@@ -490,7 +493,7 @@ button[aria-disabled='true'] {
   padding: 3px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   box-shadow: 0 6px 20px rgba(22, 33, 58, 0.12);
   animation: pop 0.15s ease-out;
 }
@@ -509,7 +512,7 @@ button[aria-disabled='true'] {
   padding: 10px 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
   box-shadow: 0 8px 24px rgba(22, 33, 58, 0.14);
   font-size: var(--text-sm);
   line-height: 1.4;

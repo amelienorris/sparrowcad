@@ -60,7 +60,7 @@ export function CoachMark({
           alignItems: 'center',
           gap: 'var(--space-2)',
           padding: 'var(--space-2) var(--space-2) var(--space-2) var(--space-3)',
-          borderRadius: 10,
+          borderRadius: 'var(--radius)',
           background: 'var(--ink)',
           color: 'var(--surface)',
           fontSize: 'var(--text-md)',

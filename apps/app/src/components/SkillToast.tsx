@@ -35,7 +35,7 @@ export function SkillToast({
         alignItems: 'center',
         gap: 12,
         padding: '10px 10px 10px 14px',
-        borderRadius: 12,
+        borderRadius: 'var(--radius)',
         background: 'var(--surface)',
         border: '1px solid var(--brand-strong)',
         boxShadow: '0 12px 32px rgba(22,33,58,.18)',

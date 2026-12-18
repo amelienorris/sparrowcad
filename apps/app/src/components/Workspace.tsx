@@ -1796,7 +1796,7 @@ export function Workspace({
             alignItems: 'center',
             gap: 'var(--space-3)',
             padding: '10px 14px',
-            borderRadius: 12,
+            borderRadius: 'var(--radius)',
             background: 'var(--surface)',
             border: '1px solid var(--line)',
             boxShadow: '0 12px 32px rgba(22,33,58,.18)',
@@ -1832,7 +1832,7 @@ export function Workspace({
             alignItems: 'center',
             gap: 10,
             padding: '10px 14px',
-            borderRadius: 12,
+            borderRadius: 'var(--radius)',
             background: 'var(--surface)',
             border: '1px solid var(--line)',
             boxShadow: '0 12px 32px rgba(22,33,58,.18)',
@@ -2023,7 +2023,7 @@ export function Workspace({
                   padding: 6,
                   background: 'var(--surface)',
                   border: '1px solid var(--line)',
-                  borderRadius: 12,
+                  borderRadius: 'var(--radius)',
                   boxShadow: '0 12px 32px rgba(22,33,58,.18)',
                 }}
               >
@@ -2145,8 +2145,8 @@ export function Workspace({
                   right: 2,
                   minWidth: 16,
                   height: 16,
-                  borderRadius: 8,
-                  fontSize: 10,
+                  borderRadius: 'var(--radius)',
+                  fontSize: 'var(--text-xs)',
                   lineHeight: '16px',
                   textAlign: 'center',
                   color: '#fff',
@@ -2331,7 +2331,7 @@ export function Workspace({
                 padding: 'var(--space-1)',
                 background: 'var(--surface)',
                 border: '1px solid var(--line)',
-                borderRadius: 12,
+                borderRadius: 'var(--radius)',
                 boxShadow: '0 6px 20px rgba(22,33,58,.08)',
               }}
             >

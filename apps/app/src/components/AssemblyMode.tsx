@@ -258,7 +258,7 @@ export function AssemblyMode({
             padding: 'var(--space-1)',
             background: 'var(--surface)',
             border: '1px solid var(--line)',
-            borderRadius: 12,
+            borderRadius: 'var(--radius)',
             boxShadow: '0 6px 20px rgba(22,33,58,.08)',
           }}
         >
@@ -323,7 +323,7 @@ export function AssemblyMode({
               alignItems: 'center',
               gap: 12,
               padding: '8px 8px 8px 14px',
-              borderRadius: 12,
+              borderRadius: 'var(--radius)',
               background: 'var(--ink)',
               color: 'var(--surface)',
               fontSize: 'var(--text-md)',
@@ -791,7 +791,7 @@ function Row({
       style={{
         display: 'flex',
         alignItems: 'center',
-        borderRadius: 8,
+        borderRadius: 'var(--radius)',
         background: on ? 'var(--bluetint)' : 'transparent',
         boxShadow: on ? 'inset 0 0 0 1px var(--sel)' : 'none',
       }}
