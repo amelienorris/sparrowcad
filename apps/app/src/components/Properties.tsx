@@ -11,6 +11,7 @@ import {
 } from '@sparrowcad/core';
 import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
+import { sliderRange } from '../sliderRange';
 
 interface Props {
   feature: Feature | null;
@@ -738,7 +739,10 @@ export function NumberField({
   // must not commit: the browser snaps the thumb to the step grid, which would
   // quietly change the value and add an undo step.
   const sliderMoved = useRef(false);
-  if (!sliderMoved.current) range.current = max;
+  // The value the slider last committed: it keeps its track instead of jumping back.
+  const setBySlider = useRef<number | null>(null);
+  if (!sliderMoved.current)
+    range.current = sliderRange(range.current, max, value, setBySlider.current);
   useEffect(() => setDraft(shown), [shown]);
   const commit = (raw: string) => {
     onPreview?.(null);
@@ -763,6 +767,7 @@ export function NumberField({
   const commitSlider = (raw: string) => {
     if (!sliderMoved.current) return;
     sliderMoved.current = false;
+    setBySlider.current = Number(raw);
     commit(raw);
   };
   const key = uiId ?? label.toLowerCase();
