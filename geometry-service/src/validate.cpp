@@ -208,6 +208,14 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "draft.name must be a name without |, # or &";
     return {};
   }
+  if (op == "bulge") {
+    if (!isStr(at(r, "shape"))) return "bulge.shape must be a shape id";
+    if (!isStr(at(r, "face"))) return "bulge.face must be a face name";
+    const json& h = at(r, "height");
+    if (!h.is_number() || h.get<double>() == 0) return "bulge.height must be a non-zero number";
+    if (!isOptName(r, "name")) return "bulge.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "thread") {
     if (!isStr(at(r, "shape"))) return "thread.shape must be a shape id";
     if (!isStr(at(r, "face"))) return "thread.face must be a face name";

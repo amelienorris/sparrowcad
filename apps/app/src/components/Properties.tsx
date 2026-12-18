@@ -128,6 +128,7 @@ export function Properties({
                     shell: 'Shell',
                     draft: 'Draft',
                     thread: 'Thread',
+                    bulge: 'Bulge',
                     hole: 'Hole',
                     pattern: 'Pattern',
                     mirror: 'Mirror',
@@ -517,6 +518,29 @@ export function Properties({
                   />
                   <FacePick
                     label="Open faces"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
+              {feature.type === 'bulge' && (
+                <>
+                  <NumberField
+                    label="Height"
+                    bind="height"
+                    unit="mm"
+                    value={feature.height}
+                    min={-50}
+                    max={50}
+                    step={0.5}
+                    slider
+                    onPreview={(height) => onPreview(height === null ? null : { height })}
+                    onCommit={(height) => onChange({ height })}
+                  />
+                  <FacePick
+                    label="Flat faces"
                     count={feature.faces.length}
                     picking={picking}
                     onPick={onPickEdges}

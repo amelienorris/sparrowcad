@@ -24,6 +24,7 @@ const ICON: Record<Feature['type'], IconName> = {
   shell: 'shell',
   draft: 'draft',
   thread: 'thread',
+  bulge: 'bulge',
   hole: 'hole',
   pattern: 'pattern',
   mirror: 'mirror',
@@ -55,6 +56,8 @@ export function describeFeature(f: Feature): string {
       return `Sheet · ${fmt(f.thickness)} mm · ${fmt(f.width)} wide`;
     case 'fillet':
       return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
+    case 'bulge':
+      return `Bulge · ${fmt(f.height)} mm · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
     case 'thread':
       return `Thread · ${fmt(f.pitch)} mm pitch · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
     case 'draft':

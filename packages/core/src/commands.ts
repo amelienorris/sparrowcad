@@ -521,6 +521,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   shell: ['thickness', 'faces'],
   draft: ['angle', 'plane', 'offset', 'faces'],
   thread: ['pitch', 'faces'],
+  bulge: ['height', 'faces'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
@@ -728,6 +729,12 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       return;
     case 'thread':
       if (!positive(f.pitch)) throw new CommandError('Pitch must be more than 0 mm.');
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
+    case 'bulge':
+      if (!(typeof f.height === 'number' && Number.isFinite(f.height) && f.height !== 0))
+        throw new CommandError('Height must be a number other than 0 mm.');
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
       return;

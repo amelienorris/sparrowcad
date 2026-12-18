@@ -240,6 +240,14 @@ describe('validateRequest', () => {
     expect(validateRequest({ ...ok, pitch: 0 })).toMatch(/pitch/);
   });
 
+  it('checks bulge requests', () => {
+    const ok = { op: 'bulge', shape: 's1', face: 'f', height: -2 };
+    expect(validateRequest(ok)).toBeNull();
+    expect(validateRequest({ ...ok, face: '' })).toMatch(/bulge.face/);
+    expect(validateRequest({ ...ok, height: 0 })).toMatch(/bulge.height/);
+    expect(validateRequest({ ...ok, name: 'a|b' })).toMatch(/bulge.name/);
+  });
+
   it('checks shell requests', () => {
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: ['f'] })).toBeNull();
     expect(validateRequest({ op: 'shell', shape: 's1', thickness: 2, faces: [] })).toMatch(

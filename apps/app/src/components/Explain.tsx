@@ -167,6 +167,18 @@ const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
       </>
     ),
   },
+  bulge: {
+    needs: 'Needs a solid with a flat face.',
+    text: 'Curve a flat face out into a dome, or in into a dish.',
+    art: (
+      <>
+        <path d="M18 52V30h60v22z" {...SOLID} opacity={0.35} />
+        <g className="ex-pop">
+          <path d="M18 30Q48 6 78 30" {...NEW} />
+        </g>
+      </>
+    ),
+  },
   thread: {
     needs: 'Needs a solid with a round face.',
     text: 'Cut a metric screw thread into a shaft or hole.',

@@ -163,6 +163,19 @@ export interface ThreadFeature extends FeatureBase {
   faces: string[];
 }
 
+/**
+ * Swaps picked flat faces for smooth curved ones through the same edges: a
+ * pillow top, a domed lid, a dished seat. The middle of each face moves
+ * `height` mm out of the part; negative dips in.
+ */
+export interface BulgeFeature extends FeatureBase {
+  type: 'bulge';
+  /** mm at the middle of the face, out of the part; negative dips in. */
+  height: number;
+  /** Flat faces to bulge, by generated name (never by index). Empty until picked. */
+  faces: string[];
+}
+
 export type HoleKind = 'simple' | 'counterbore' | 'countersink';
 
 /**
@@ -264,6 +277,7 @@ export type Feature =
   | ShellFeature
   | DraftFeature
   | ThreadFeature
+  | BulgeFeature
   | HoleFeature
   | PatternFeature
   | MirrorFeature;
@@ -284,31 +298,33 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
             ? { thickness?: number; faces?: string[] }
             : T extends 'thread'
               ? Partial<Pick<ThreadFeature, 'pitch' | 'faces'>>
-              : T extends 'draft'
-                ? Partial<Pick<DraftFeature, 'angle' | 'plane' | 'offset' | 'faces'>>
-                : T extends 'hole'
-                  ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
-                  : T extends 'pattern'
-                    ? Partial<
-                        Pick<
-                          PatternFeature,
-                          'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+              : T extends 'bulge'
+                ? Partial<Pick<BulgeFeature, 'height' | 'faces'>>
+                : T extends 'draft'
+                  ? Partial<Pick<DraftFeature, 'angle' | 'plane' | 'offset' | 'faces'>>
+                  : T extends 'hole'
+                    ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
+                    : T extends 'pattern'
+                      ? Partial<
+                          Pick<
+                            PatternFeature,
+                            'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+                          >
                         >
-                      >
-                    : T extends 'mirror'
-                      ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
-                      : T extends 'loft'
-                        ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
-                        : T extends 'sweep'
-                          ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
-                          : T extends 'sheet'
-                            ? Partial<
-                                Pick<
-                                  SheetFeature,
-                                  'sketch' | 'thickness' | 'radius' | 'width' | 'kFactor' | 'flip'
+                      : T extends 'mirror'
+                        ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
+                        : T extends 'loft'
+                          ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
+                          : T extends 'sweep'
+                            ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
+                            : T extends 'sheet'
+                              ? Partial<
+                                  Pick<
+                                    SheetFeature,
+                                    'sketch' | 'thickness' | 'radius' | 'width' | 'kFactor' | 'flip'
+                                  >
                                 >
-                              >
-                            : never;
+                              : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -345,8 +361,10 @@ export function sketchesOf(f: Feature): Id[] {
 }
 
 /** Features that work on picked faces of the body. */
-export function usesFaces(f: Feature): f is ShellFeature | DraftFeature | ThreadFeature {
-  return f.type === 'shell' || f.type === 'draft' || f.type === 'thread';
+export function usesFaces(
+  f: Feature,
+): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature {
+  return f.type === 'shell' || f.type === 'draft' || f.type === 'thread' || f.type === 'bulge';
 }
 
 /** Features that work on picked edges of the body. */
@@ -372,6 +390,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',
+    bulge: 'Bulge',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

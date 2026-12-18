@@ -103,6 +103,12 @@ export function validateRequest(req: unknown): string | null {
       if (r.offset !== undefined && !isNum(r.offset)) return 'draft.offset must be a number';
       if (!isOptName(r.name)) return 'draft.name must be a name without |, # or &';
       return null;
+    case 'bulge':
+      if (!isStr(r.shape)) return 'bulge.shape must be a shape id';
+      if (!isStr(r.face)) return 'bulge.face must be a face name';
+      if (!isNum(r.height) || r.height === 0) return 'bulge.height must be a non-zero number';
+      if (!isOptName(r.name)) return 'bulge.name must be a name without |, # or &';
+      return null;
     case 'thread':
       if (!isStr(r.shape)) return 'thread.shape must be a shape id';
       if (!isStr(r.face)) return 'thread.face must be a face name';

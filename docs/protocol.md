@@ -19,6 +19,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `shell`      | `shape`, `thickness`, `faces` to open          | `shape`                                       |
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset` | `shape`                                       |
 | `thread`     | `shape`, `face` (round), `pitch`               | `shape`                                       |
+| `bulge`      | `shape`, `face` (flat, no holes), `height`     | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
 | `compose`    | `parts`: `shape`, `position`, `rotation`       | `shape` (a compound)                          |
@@ -68,6 +69,13 @@ face along its whole length: outside on a shaft (the face is the major
 diameter), inside in a bore (the face is the minor diameter). Whatever crest
 is left keeps the face's name; new faces are `<name>/root`,
 `<name>/flank:lower` and `<name>/flank:upper`.
+
+## Bulges
+
+`bulge` swaps a flat face with no holes for a smooth surface through the same
+edges, passing `height` mm out along the face's outward normal at its middle
+(negative dips in). Edges stay put, so neighbouring faces keep their shape and
+names; the new face is `<name>/top`.
 
 ## Drawings
 

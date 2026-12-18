@@ -118,6 +118,13 @@ safety factor against the material's yield, then colours the model by stress.
 It is an estimate: walls thinner than about two cubes are missed, and printed
 parts are weaker across layers than the numbers say.
 
+## Bulge
+
+Bulge curves a flat face into a smooth dome, or into a dish with a negative
+height, for lids, pillow tops and seats. Pick the faces, set the height at the
+middle; the face's edges stay where they are. Faces with holes can't bulge yet,
+so bulge first and add holes after.
+
 ## CNC toolpaths
 
 Export, then CNC toolpaths, turns the part into G-code for a router or mill

@@ -743,6 +743,61 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         ).rejects.toMatchObject({ code: 'NOT_FOUND' });
       });
 
+      it('bulges a flat face out and in, keeping the edges where they are', async () => {
+        const { shape } = await box(20, 20);
+        const out = await client.request({
+          op: 'bulge',
+          shape,
+          face: 'e1/end:b',
+          height: 4,
+          name: 'b1',
+        });
+        const up = await client.request({ op: 'measure', shape: out.shape });
+        expect(up.volume).toBeGreaterThan(4000 + 0.25 * 400 * 4);
+        expect(up.volume).toBeLessThan(4000 + 0.6 * 400 * 4);
+        expect(up.bbox.max[2]).toBeGreaterThan(13.9);
+        expect(up.bbox.max[2]).toBeLessThan(14.5);
+        expect(up.bbox.max[0]).toBeCloseTo(20, 3);
+        const m = await mesh(out.shape);
+        expect([...m.faceNames].sort()).toEqual([
+          'b1/top',
+          'e1/side:b',
+          'e1/side:l',
+          'e1/side:r',
+          'e1/side:t',
+          'e1/start:b',
+        ]);
+        const dip = await client.request({ op: 'bulge', shape, face: 'e1/end:b', height: -3 });
+        const down = await client.request({ op: 'measure', shape: dip.shape });
+        expect(down.volume).toBeLessThan(4000 - 0.25 * 400 * 3);
+        expect(down.volume).toBeGreaterThan(4000 - 0.6 * 400 * 3);
+        expect(down.bbox.max[2]).toBeCloseTo(10, 3);
+        expect([...(await mesh(dip.shape)).faceNames]).toContain('bulge/top');
+
+        const tool = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'polygon',
+            plane: 'XY',
+            points: [
+              [5, 5],
+              [15, 5],
+              [15, 15],
+              [5, 15],
+            ],
+          },
+          depth: 30,
+          direction: 'symmetric',
+        });
+        const holed = await client.request({ op: 'cut', shape, tools: [tool.shape] });
+        await expect(
+          client.request({ op: 'bulge', shape: holed.shape, face: 'e1/end:b', height: 2 }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+        await expect(
+          client.request({ op: 'bulge', shape, face: 'e1/end:x', height: 2 }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
+      });
+
       it('threads a shaft and a bore, where the service can', async () => {
         if (!(await client.hello()).ops.includes('thread')) {
           await expect(

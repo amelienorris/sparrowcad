@@ -171,6 +171,13 @@ export type GeometryRequest =
    */
   | { op: 'thread'; shape: ShapeId; face: string; pitch: number; name?: string }
   /**
+   * Swaps a flat face with no holes for a smooth one through the same edges
+   * that passes `height` mm out along the face's outward normal at its
+   * middle; a negative height dips into the part. The edges stay where they
+   * are. The new face is named `<name>/top`.
+   */
+  | { op: 'bulge'; shape: ShapeId; face: string; height: number; name?: string }
+  /**
    * Copies shapes into one compound, each moved by a placement: a position in
    * mm and a unit quaternion, x y z w. Face names carry over, each behind its
    * part's `prefix`. Used to draw and export assemblies.
@@ -265,6 +272,7 @@ export interface RequestResultMap {
   shell: ShapeResult;
   draft: ShapeResult;
   thread: ShapeResult;
+  bulge: ShapeResult;
   hole: ShapeResult;
   compose: ShapeResult;
   project: ProjectResult;

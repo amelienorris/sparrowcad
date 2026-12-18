@@ -47,6 +47,7 @@ const OPS: GeometryOp[] = [
   'shell',
   'draft',
   'thread',
+  'bulge',
   'hole',
   'compose',
   'project',
@@ -152,6 +153,8 @@ export class OcctGeometryService {
         return { shape: this.draft(req) };
       case 'thread':
         return { shape: this.thread(req) };
+      case 'bulge':
+        return { shape: this.bulge(req) };
       case 'hole':
         return { shape: this.hole(req) };
       case 'compose':
@@ -752,6 +755,92 @@ export class OcctGeometryService {
       return this.keep(ev.result, names);
     } finally {
       for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /**
+   * Swaps a flat face for a smooth one through its edges: fills the edges
+   * with a surface through a point `height` off the face's middle, closes it
+   * with a copy of the face, and adds or takes away that cap.
+   */
+  private bulge(req: RequestOf<'bulge'>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const name = req.name ?? 'bulge';
+    const { positions, missing } = resolveEdges(srcNames, [req.face]);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    const made: ShapeHandle[] = [];
+    try {
+      const face = faces[positions[0]!]!;
+      if (this.k.surfaceType(face) !== 'plane')
+        throw new ServiceError('BAD_REQUEST', `${req.face} is not flat`);
+      const wires = this.k.getSubShapes(face, 'wire');
+      made.push(...wires);
+      if (wires.length !== 1) throw new ServiceError('BAD_REQUEST', `${req.face} has holes`);
+      const uv = this.k.uvBounds(face);
+      const n = this.k.surfaceNormal(face, (uv.uMin + uv.uMax) / 2, (uv.vMin + uv.vMax) / 2);
+      const c = this.k.getSurfaceCenterOfMass(face);
+      const h = req.height;
+      const flat = this.k.copy(face);
+      made.push(flat);
+      const edges = this.k.getSubShapes(flat, 'edge');
+      made.push(...edges);
+      let cap: ShapeHandle;
+      try {
+        const top = this.k.fillSurface(edges, {
+          points: [{ x: c.x + n.x * h, y: c.y + n.y * h, z: c.z + n.z * h }],
+        });
+        made.push(top);
+        cap = this.k.sewAndSolidify([flat, top], 1e-4);
+        made.push(cap);
+        if (this.k.getVolume(cap) < 0) {
+          cap = this.k.reverseShape(cap);
+          made.push(cap);
+        }
+      } catch (e) {
+        if (e instanceof ServiceError) throw e;
+        throw new ServiceError('CONSTRUCTION_FAILED', `bulge failed: ${(e as Error).message}`);
+      }
+      // The cap's faces in order: find which one is the copy of the flat face.
+      const capFaces = this.k.getSubShapes(cap, 'face');
+      made.push(...capFaces);
+      const capNames = capFaces.map((f) =>
+        this.k.surfaceType(f) === 'plane' ? req.face : `${name}/top`,
+      );
+      const body = { shape: src, names: srcNames };
+      const tool = { shape: cap, names: capNames };
+      const hashes = [body, tool].flatMap((x) =>
+        this.k.subShapeHashes(x.shape, 'face', HASH_BOUND),
+      );
+      let ev: EvolutionData;
+      try {
+        ev = this.k.booleanOp(h > 0 ? BooleanOp.Fuse : BooleanOp.Cut, [src], [cap], {
+          fuzzyValue: 1e-4,
+          simplifyAngularTolerance: 1e-6,
+          inputFaceHashes: hashes,
+          hashUpperBound: HASH_BOUND,
+        });
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `bulge failed: ${(e as Error).message}`);
+      }
+      const names = carryNames(this.k, ev, [body, tool], () => {}, `${name}/top`);
+      const solids = (x: ShapeHandle) => this.k.subShapeCount(x, 'solid');
+      if (
+        !names.includes(`${name}/top`) ||
+        !this.k.isValid(ev.result) ||
+        solids(ev.result) !== solids(src)
+      ) {
+        this.k.release(ev.result);
+        throw new ServiceError(
+          'CONSTRUCTION_FAILED',
+          'bulge failed: the new face runs into the part',
+        );
+      }
+      return this.keep(ev.result, names);
+    } finally {
+      for (const f of faces) this.k.release(f);
+      for (const m of made) this.k.release(m);
     }
   }
 

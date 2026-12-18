@@ -18,6 +18,7 @@ import {
   sweep,
   draft,
   thread,
+  bulge,
   loft,
   shell,
   hole,
@@ -389,6 +390,45 @@ describe('rebuild', () => {
     expect(() => bus.execute({ type: 'feature.update', id: t.id, params: { pitch: 0 } })).toThrow(
       /Pitch/,
     );
+  });
+
+  it('bulges the top of a box, refuses a round face and undoes it', async () => {
+    const { bus, ex } = startPart();
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    const top = r.body!.mesh.faceNames.find((n) => n.startsWith(`${ex.id}/end:`))!;
+    expect(top).toBeTruthy();
+    const b = bulge(bus.doc, 4);
+    bus.execute({ type: 'feature.add', feature: b });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(b.id)).toMatchObject({ state: 'skipped', message: /flat faces to bulge/ });
+    bus.execute({ type: 'feature.update', id: b.id, params: { faces: [top] } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(b.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeGreaterThan(8000 + 0.25 * 800 * 4);
+    expect(r.body!.measure.bbox.max[2]).toBeGreaterThan(13.9);
+    expect(r.body!.mesh.faceNames).toContain(`${b.id}/top`);
+    expect(r.body!.mesh.faceNames).not.toContain(top);
+    bus.execute({ type: 'feature.update', id: b.id, params: { height: -3 } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.body!.measure.volume).toBeLessThan(8000 - 0.25 * 800 * 3);
+    expect(() => bus.execute({ type: 'feature.update', id: b.id, params: { height: 0 } })).toThrow(
+      /other than 0/,
+    );
+    bus.undo();
+    bus.undo();
+    expect(bus.doc.part.features[2]).toMatchObject({ faces: [] });
+
+    const round = new CommandBus(createDocument());
+    const c = circleSketch(round, 0, 0, 5);
+    round.execute({ type: 'feature.add', feature: c });
+    round.execute({ type: 'feature.add', feature: extrude(round.doc, c, 10) });
+    r = await rb.rebuild(round.doc);
+    const side = r.body!.mesh.faceNames.find((n) => n.includes('/side:'))!;
+    const rb2 = { ...bulge(round.doc, 2), faces: [side] };
+    round.execute({ type: 'feature.add', feature: rb2 });
+    r = await rb.rebuild(round.doc);
+    expect(r.status.get(rb2.id)).toMatchObject({ state: 'error', message: /Only flat faces/ });
   });
 
   it('exports a closed 3MF mesh in millimetres from the service STL', async () => {

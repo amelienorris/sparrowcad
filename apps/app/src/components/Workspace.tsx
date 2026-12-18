@@ -16,6 +16,7 @@ import {
   shell as makeShell,
   draft as makeDraft,
   thread as makeThread,
+  bulge as makeBulge,
   usesFaces,
   cut as makeCut,
   hole as makeHole,
@@ -160,6 +161,7 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   shell: { words: ['hollow', 'wall', 'thickness', 'box'] },
   draft: { words: ['taper', 'mould', 'mold', 'tilt', 'angle', 'cast'] },
   thread: { words: ['screw', 'bolt', 'tap', 'metric', 'helix', 'nut'] },
+  bulge: { words: ['dome', 'curve', 'surface', 'pillow', 'dish', 'organic', 'fill'] },
   chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
 };
 
@@ -579,6 +581,18 @@ export function Workspace({
         },
       },
       {
+        id: 'bulge',
+        icon: 'bulge',
+        label: 'Bulge',
+        enabled: hasBody,
+        act: () => {
+          const f = makeBulge(doc);
+          add(f);
+          // A bulge needs flat faces, so start picking them straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -655,6 +669,7 @@ export function Workspace({
               byId('shell'),
               byId('draft'),
               byId('thread'),
+              byId('bulge'),
             ].filter((t) => t.enabled)
           : [];
   const anchor = useMemo(() => {
@@ -2109,7 +2124,8 @@ export function Workspace({
                       t.id === 'sheet' ||
                       t.id === 'mirror' ||
                       t.id === 'draft' ||
-                      t.id === 'thread'
+                      t.id === 'thread' ||
+                      t.id === 'bulge'
                         ? 'btn ghost toolbar-tool minor'
                         : 'btn ghost toolbar-tool'
                     }

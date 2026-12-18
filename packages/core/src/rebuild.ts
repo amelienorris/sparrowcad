@@ -420,6 +420,28 @@ export class Rebuilder {
         }
         return out;
       }
+      case 'bulge': {
+        if (!body)
+          throw new FriendlyError('There is no solid to bulge yet.', 'Add an extrude above it.');
+        if (!f.faces.length)
+          throw new FriendlyError('Pick the flat faces to bulge.', 'Use Pick faces.');
+        let out: Body = body;
+        for (const face of f.faces) {
+          const prev: Body = out;
+          const key = `bulge:${prev.key}|${JSON.stringify([f.id, f.height, face])}`;
+          const shape = await this.cached(key, () =>
+            this.geometry.request({
+              op: 'bulge',
+              shape: prev.shape,
+              face,
+              height: f.height,
+              name: f.id,
+            }),
+          );
+          out = { shape, key };
+        }
+        return out;
+      }
       case 'draft': {
         if (!body)
           throw new FriendlyError('There is no solid to draft yet.', 'Add an extrude above it.');
@@ -666,7 +688,23 @@ export class Rebuilder {
           : 'The pitch is too coarse for this face.',
         hint: e.message.endsWith('is not round') ? 'Pick the faces again.' : 'Try a finer pitch.',
       };
+    if (e instanceof GeometryServiceError && e.code === 'BAD_REQUEST' && f.type === 'bulge')
+      return {
+        state: 'error',
+        message: e.message.endsWith('has holes')
+          ? 'Faces with holes can\u2019t bulge yet.'
+          : 'Only flat faces can bulge.',
+        hint: e.message.endsWith('has holes')
+          ? 'Bulge first, then add the holes.'
+          : 'Pick the faces again.',
+      };
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'bulge')
+        return {
+          state: 'error',
+          message: 'This bulge runs into the rest of the part.',
+          hint: 'Try a smaller height.',
+        };
       if (f.type === 'thread')
         return {
           state: 'error',
@@ -803,7 +841,9 @@ function facesToPick(f: Feature): string | null {
     ? 'Pick the faces to leave open.'
     : f.type === 'thread'
       ? 'Pick the round faces to thread.'
-      : 'Pick the faces to tilt.';
+      : f.type === 'bulge'
+        ? 'Pick the flat faces to bulge.'
+        : 'Pick the faces to tilt.';
 }
 
 class FriendlyError extends Error {
