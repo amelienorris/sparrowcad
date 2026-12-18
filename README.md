@@ -91,6 +91,14 @@ sketch: a block, plate or soft-edged block (peg or disc for a circle), or on
 an existing solid a cut through, a pocket or a raised pad. Hover to preview,
 click to add it as one undo step.
 
+## Variants
+
+One part can come in several sizes. Under Variables, press + beside
+Variant to save the values as they stand (Small, say), change them and save
+again (Large). Picking a variant sets every variable it holds and rebuilds;
+it's one undo step. When a variable drifts from the variant picked, Update
+saves the change into it. Variants are also in the palette.
+
 ## Branches
 
 The branch button next to the part name keeps other versions of its history.

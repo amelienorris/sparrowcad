@@ -197,6 +197,10 @@ function describe(list: Command[]): string {
       return 'Move rollback bar';
     case 'document.rename':
       return `Rename to ${first.name}`;
+    case 'variant.set':
+      return first.values === null ? `Delete variant ${first.name}` : `Save variant ${first.name}`;
+    case 'variant.use':
+      return first.name === null ? 'Leave variant' : `Switch to ${first.name}`;
     case 'variable.set':
       return first.expr === null ? `Delete ${first.name}` : `Set ${first.name}`;
     case 'feature.bind':

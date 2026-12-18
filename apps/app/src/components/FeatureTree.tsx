@@ -6,6 +6,7 @@ import {
   type FeatureStatus,
   type Id,
   type Part,
+  type Command,
 } from '@sparrowcad/core';
 import { Icon, type IconName } from './Icon';
 import { Variables } from './Variables';
@@ -88,6 +89,7 @@ interface Props {
   onRename: (id: Id, name: string) => void;
   /** Adds, changes or (with null) deletes a variable. */
   onSetVariable: (name: string, expr: string | null) => boolean;
+  onRunVariables: (commands: Command[], label: string) => boolean;
 }
 
 export function FeatureTree({
@@ -102,6 +104,7 @@ export function FeatureTree({
   onEdit,
   onRename,
   onSetVariable,
+  onRunVariables,
 }: Props) {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
@@ -423,7 +426,7 @@ export function FeatureTree({
             />
           );
         })()}
-      <Variables variables={part.variables ?? []} onSet={onSetVariable} />
+      <Variables part={part} onSet={onSetVariable} onRun={onRunVariables} />
     </aside>
   );
 }

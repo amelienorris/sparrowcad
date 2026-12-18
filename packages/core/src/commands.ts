@@ -7,6 +7,7 @@ import {
   evaluateExpression,
   evaluateVariables,
   expressionNames,
+  withVariant,
   isBindable,
   variableUsers,
 } from './variables.js';
@@ -48,6 +49,22 @@ export type Command =
    * result and execute its commands in the same step.
    */
   | { type: 'variable.set'; name: string; expr: string | null; index?: number }
+  /**
+   * Adds or replaces a variant; values null removes it. Pass `active` to
+   * mark it as the one in use (undo uses this).
+   */
+  | {
+      type: 'variant.set';
+      name: string;
+      values: Record<string, string> | null;
+      index?: number;
+      active?: boolean;
+    }
+  /**
+   * Marks the variant in use. Only the mark: use switchVariant() to set the
+   * variables too, then settle().
+   */
+  | { type: 'variant.use'; name: string | null }
   /** Binds a feature setting or sketch dimension to an expression; null unbinds. */
   | { type: 'feature.bind'; id: Id; key: string; expr: string | null }
   | { type: 'document.rename'; name: string }
@@ -216,6 +233,11 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
         if (!old) throw new CommandError(`There is no variable called ${cmd.name}.`);
         const users = variableUsers(part, cmd.name);
         const others = vars.filter((v) => v.name !== cmd.name && safeUses(v.expr, cmd.name));
+        const variants = (part.variants ?? []).filter((v) => cmd.name in v.values);
+        if (variants.length)
+          throw new CommandError(
+            `Variant ${variants.map((v) => v.name).join(', ')} sets ${cmd.name}. Remove it from ${variants.length > 1 ? 'those' : 'that variant'} first.`,
+          );
         if (users.length || others.length)
           throw new CommandError(
             `${[...new Set([...users.map((u) => u.feature.name), ...others.map((v) => v.name)])].join(', ')} uses ${cmd.name}. Change ${users.length + others.length > 1 ? 'those' : 'it'} first.`,
@@ -232,6 +254,39 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       }
       if (!vars.length) delete part.variables;
       return { doc: next, inverse };
+    }
+    case 'variant.set': {
+      const list = (part.variants ??= []);
+      const at = list.findIndex((v) => v.name === cmd.name);
+      const old = at >= 0 ? list[at]! : null;
+      const wasActive = part.variant === cmd.name;
+      const inverse: Command = old
+        ? { type: 'variant.set', name: cmd.name, values: old.values, index: at, active: wasActive }
+        : { type: 'variant.set', name: cmd.name, values: null };
+      if (cmd.values === null) {
+        if (!old) throw new CommandError(`There is no variant called ${cmd.name}.`);
+        list.splice(at, 1);
+        if (wasActive) delete part.variant;
+      } else {
+        const name = cmd.name.trim();
+        if (!name || name !== cmd.name || name.length > 40)
+          throw new CommandError('Give the variant a name of up to 40 characters.');
+        checkVariant(part, cmd.values);
+        const v = { name, values: { ...cmd.values } };
+        if (old) list[at] = v;
+        else list.splice(Math.min(cmd.index ?? list.length, list.length), 0, v);
+        if (cmd.active) part.variant = name;
+      }
+      if (!list.length) delete part.variants;
+      return { doc: next, inverse };
+    }
+    case 'variant.use': {
+      if (cmd.name !== null && !part.variants?.some((v) => v.name === cmd.name))
+        throw new CommandError(`There is no variant called ${cmd.name}.`);
+      const old = part.variant ?? null;
+      if (cmd.name === null) delete part.variant;
+      else part.variant = cmd.name;
+      return { doc: next, inverse: { type: 'variant.use', name: old } };
     }
     case 'feature.bind': {
       const f = findFeature(next, cmd.id);
@@ -393,6 +448,17 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       return { doc: next, inverse: { type: 'assembly.explode', amount: old } };
     }
   }
+}
+
+function checkVariant(part: Part, values: Record<string, string>) {
+  const vars = part.variables ?? [];
+  const names = Object.keys(values);
+  if (!names.length) throw new CommandError('A variant needs at least one variable.');
+  for (const n of names)
+    if (!vars.some((v) => v.name === n))
+      throw new CommandError(`There is no variable called ${n}.`);
+  const r = evaluateVariables(withVariant(vars, values));
+  if (r.error !== null) throw new CommandError(r.error);
 }
 
 function checkBranches(doc: SparrowDocument, b: Branches) {
