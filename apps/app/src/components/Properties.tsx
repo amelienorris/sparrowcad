@@ -7,6 +7,7 @@ import {
   type FeatureStatus,
   type HoleFeature,
   type PatternFeature,
+  type Repair,
 } from '@sparrowcad/core';
 import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
@@ -35,6 +36,10 @@ interface Props {
   sketchNames: { id: string; name: string }[];
   /** Ties a setting to an expression over the part's variables; null unties it. */
   onBind: (key: string, expr: string | null) => boolean;
+  /** Checked repairs for this feature's error: 'loading' while they are tried. */
+  repairs?: Repair[] | 'loading';
+  onFindRepairs?: () => void;
+  onRepair?: (r: Repair) => void;
 }
 
 /** Lets number fields take expressions such as "width / 2". */
@@ -59,6 +64,9 @@ export function Properties({
   patternSeeds,
   sketchNames,
   onBind,
+  repairs,
+  onFindRepairs,
+  onRepair,
 }: Props) {
   return (
     <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
@@ -140,16 +148,47 @@ export function Properties({
                   {status.message}
                 </span>
                 {status.hint && <span>{status.hint}</span>}
-                {status.fix && (
-                  <button
-                    type="button"
-                    className="btn"
-                    data-ui-id="properties.fix"
-                    style={{ alignSelf: 'flex-start', height: 32 }}
-                    onClick={() => onChange(status.fix!.params)}
+                {repairs === undefined ? (
+                  onFindRepairs && (
+                    <button
+                      type="button"
+                      className="btn"
+                      data-ui-id="properties.fixit"
+                      style={{ alignSelf: 'flex-start', height: 32 }}
+                      onClick={onFindRepairs}
+                    >
+                      Fix it for me
+                    </button>
+                  )
+                ) : repairs === 'loading' ? (
+                  <span role="status" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="spinner" aria-hidden /> Trying fixes…
+                  </span>
+                ) : repairs.length ? (
+                  <div
+                    data-ui-id="properties.repairs"
+                    style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}
                   >
-                    {status.fix.label}
-                  </button>
+                    {repairs.map((r, i) => (
+                      <button
+                        key={r.label}
+                        type="button"
+                        className={i === 0 ? 'btn cta' : 'btn'}
+                        data-ui-id={`properties.repair:${i}`}
+                        title={
+                          r.clean
+                            ? 'The whole part builds after this'
+                            : 'A later feature still needs fixing'
+                        }
+                        style={{ height: 32 }}
+                        onClick={() => onRepair?.(r)}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span>No quick fix found. Try the hint above.</span>
                 )}
               </div>
             )}
