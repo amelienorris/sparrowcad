@@ -15,6 +15,10 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepOffsetAPI_MakeFilling.hxx>
+#include <TopExp_Explorer.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -730,6 +734,87 @@ json Kernel::draft(const json& req) {
           }
       },
       req.value("name", "draft") + "/face");
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+/// Swaps a flat face for a smooth one through its edges: fills the edges with
+/// a surface through a point `height` off the face's middle, closes it with a
+/// copy of the face, and adds or takes away that cap.
+json Kernel::bulge(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const std::string faceName = req["face"];
+  const std::string name = req.value("name", "bulge");
+  const double h = req["height"].get<double>();
+  const auto r = resolveEdges(src.faces, {faceName});
+  if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing faces: " + faceName);
+  const TopoDS_Face face = TopoDS::Face(subShapes(src.shape, TopAbs_FACE)(r.positions[0] + 1));
+  BRepAdaptor_Surface surf(face);
+  if (surf.GetType() != GeomAbs_Plane) throw ServiceError("BAD_REQUEST", faceName + " is not flat");
+  if (subShapes(face, TopAbs_WIRE).Extent() != 1)
+    throw ServiceError("BAD_REQUEST", faceName + " has holes");
+  double u0, u1, v0, v1;
+  BRepTools::UVBounds(face, u0, u1, v0, v1);
+  BRepLProp_SLProps props(surf, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-7);
+  gp_Dir n = props.Normal();
+  if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+  GProp_GProps area;
+  BRepGProp::SurfaceProperties(face, area);
+  const gp_Pnt top = area.CentreOfMass().Translated(gp_Vec(n) * h);
+
+  const TopoDS_Face flat = TopoDS::Face(BRepBuilderAPI_Copy(face).Shape());
+  TopoDS_Shape cap;
+  try {
+    BRepOffsetAPI_MakeFilling fill;
+    for (TopExp_Explorer e(flat, TopAbs_EDGE); e.More(); e.Next())
+      fill.Add(TopoDS::Edge(e.Current()), GeomAbs_C0);
+    fill.Add(top);
+    fill.Build();
+    if (!fill.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "bulge failed");
+    BRepBuilderAPI_Sewing sew(1e-4);
+    sew.Add(flat);
+    sew.Add(fill.Shape());
+    sew.Perform();
+    TopExp_Explorer shell(sew.SewedShape(), TopAbs_SHELL);
+    if (!shell.More()) throw ServiceError("CONSTRUCTION_FAILED", "bulge failed");
+    BRepBuilderAPI_MakeSolid solid(TopoDS::Shell(shell.Current()));
+    cap = solid.Solid();
+    GProp_GProps vol;
+    BRepGProp::VolumeProperties(cap, vol);
+    if (vol.Mass() < 0) cap.Reverse();
+  } catch (const Standard_Failure& e) {
+    throw ServiceError("CONSTRUCTION_FAILED", std::string("bulge failed: ") + e.GetMessageString());
+  }
+  // Name the cap's faces: the flat copy after the face, the new one /top.
+  Names capNames;
+  const auto capFaces = subShapes(cap, TopAbs_FACE);
+  for (int i = 1; i <= capFaces.Extent(); ++i)
+    capNames.push_back(BRepAdaptor_Surface(TopoDS::Face(capFaces(i))).GetType() == GeomAbs_Plane
+                           ? faceName
+                           : name + "/top");
+
+  TopTools_ListOfShape args, tools;
+  args.Append(src.shape);
+  tools.Append(cap);
+  std::unique_ptr<BRepAlgoAPI_BooleanOperation> op;
+  if (h > 0)
+    op = std::make_unique<BRepAlgoAPI_Fuse>();
+  else
+    op = std::make_unique<BRepAlgoAPI_Cut>();
+  op->SetArguments(args);
+  op->SetTools(tools);
+  op->SetFuzzyValue(1e-4);
+  op->Build();
+  if (!op->IsDone() || op->HasErrors()) throw ServiceError("CONSTRUCTION_FAILED", "bulge failed");
+  op->SimplifyResult(Standard_True, Standard_True, 1e-6);
+  const TopoDS_Shape result = op->Shape();
+  Names names = carryNames(
+      *op, result, {{src.shape, src.faces}, {cap, capNames}}, [](const auto&, auto&) {},
+      name + "/top");
+  bool made = false;
+  for (const auto& nm : names) made = made || nm == name + "/top";
+  if (!made || !BRepCheck_Analyzer(result).IsValid() ||
+      subShapes(result, TopAbs_SOLID).Extent() != subShapes(src.shape, TopAbs_SOLID).Extent())
+    throw ServiceError("CONSTRUCTION_FAILED", "bulge failed: the new face runs into the part");
   return {{"shape", keep(result, std::move(names))}};
 }
 

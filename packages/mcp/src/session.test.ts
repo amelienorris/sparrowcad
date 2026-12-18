@@ -227,6 +227,26 @@ describe('AgentSession', () => {
     );
   });
 
+  it('bulges the top of the body into a dome', async () => {
+    const s = await open();
+    await box(s);
+    const tree = (await s.applyChanges()).tree;
+    const top = tree.body!.faces.find((f) => f.includes('/end:'))!;
+    await s.addFeature({ type: 'bulge', height: 3, faces: [top] });
+    const after = (await s.applyChanges()).tree;
+    expect(after.features[2]).toMatchObject({
+      name: 'Bulge 1',
+      params: { height: 3, faces: [top] },
+      status: { state: 'ok' },
+    });
+    expect(after.body!.volume).toBeGreaterThan(8000 + 0.25 * 800 * 3);
+    await s.setParameter('Bulge 1', 'height', -2);
+    expect((await s.applyChanges()).tree.body!.volume).toBeLessThan(8000);
+    await expect(s.addFeature({ type: 'bulge', height: 1, faces: [] })).rejects.toThrow(
+      /flat face/,
+    );
+  });
+
   it('threads a round shaft', async () => {
     const s = await open();
     await s.addFeature({ type: 'sketch', shapes: [{ kind: 'circle', radius: 4 }] });

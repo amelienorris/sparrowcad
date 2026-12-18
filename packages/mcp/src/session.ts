@@ -25,6 +25,7 @@ import {
   sheet,
   draft,
   thread,
+  bulge,
   pattern,
   mirror,
   newId,
@@ -97,6 +98,14 @@ export type FeatureSpec =
   | { type: 'fillet'; name?: string; radius: number; edges?: 'all' | string[] }
   | { type: 'chamfer'; name?: string; distance: number; edges?: 'all' | string[] }
   | { type: 'shell'; name?: string; thickness: number; faces: string[] }
+  | {
+      type: 'bulge';
+      name?: string;
+      /** mm out at the middle of each face; negative dips in. */
+      height: number;
+      /** Flat faces to bulge, by names from get_tree. */
+      faces: string[];
+    }
   | {
       type: 'thread';
       name?: string;
@@ -635,6 +644,10 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
         countersink: spec.countersink ?? base.countersink,
       };
     }
+    case 'bulge':
+      if (!spec.faces.length)
+        throw new CommandError('Pick at least one flat face to bulge, by a name from get_tree.');
+      return { ...bulge(doc, spec.height), name, faces: spec.faces };
     case 'thread':
       if (!spec.faces.length)
         throw new CommandError('Pick at least one round face to thread, by a name from get_tree.');
@@ -731,6 +744,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   shell: ['name', 'suppressed', 'thickness', 'faces'],
   draft: ['name', 'suppressed', 'angle', 'plane', 'offset', 'faces'],
   thread: ['name', 'suppressed', 'pitch', 'faces'],
+  bulge: ['name', 'suppressed', 'height', 'faces'],
   mirror: ['name', 'suppressed', 'features', 'across'],
   pattern: ['name', 'suppressed', 'features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: [
@@ -888,6 +902,8 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       return { ...common, thickness: f.thickness, faces: f.faces };
     case 'thread':
       return { ...common, pitch: f.pitch, faces: f.faces };
+    case 'bulge':
+      return { ...common, height: f.height, faces: f.faces };
     case 'draft':
       return {
         ...common,
