@@ -46,6 +46,11 @@ file of the build, so after the first visit the app opens and models offline.
 When a newer build is up, the app shows "New version ready" and reloads on
 click. The worker only serves the site's own files; it sends nothing.
 
+**Share links.** Export → Share link (or "Copy share link" in the palette)
+copies a link that holds the whole part in the URL fragment, after the `#`.
+Browsers never send the fragment to the server, so nothing is uploaded. Opening
+a link puts your last session aside; "Reopen my last session" brings it back.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and
