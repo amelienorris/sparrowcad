@@ -101,6 +101,7 @@ export const EXPORT_TYPES = {
   svg: [{ description: 'SVG drawing', accept: { 'image/svg+xml': ['.svg'] } }],
   spclass: [{ description: 'SparrowCAD class', accept: { 'application/json': ['.spclass'] } }],
   csv: [{ description: 'Spreadsheet', accept: { 'text/csv': ['.csv'] } }],
+  gcode: [{ description: 'G-code', accept: { 'text/x.gcode': ['.gcode', '.nc'] } }],
 } satisfies Record<string, PickerTypes>;
 
 /** Opens a part. Returns its handle too where the browser gives one, so Save writes back. */
