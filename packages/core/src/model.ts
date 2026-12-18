@@ -3,6 +3,7 @@ import type { Sketch, SketchId } from './sketch/model.js';
 import { createAssemblyData, type Assembly } from './assembly.js';
 import type { Branches } from './branches.js';
 import type { PartProperties } from './properties.js';
+import type { SheetSize } from './drawing.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -27,6 +28,17 @@ export interface SparrowDocument {
   assembly?: Assembly;
   /** Other versions of the part's history. Left out until a branch is made. */
   branches?: Branches;
+  /** How the document's drawing is set up. Left out until it is first drawn. */
+  drawing?: DrawingSettings;
+}
+
+/** Saved with the document, so its drawing opens the same way each time. */
+export interface DrawingSettings {
+  size: SheetSize;
+  /** The variant to draw; left out to draw the part as it is. */
+  variant?: string;
+  /** A section through the front or right view; `at` left out cuts through the middle. */
+  section?: { view: 'front' | 'right'; at?: number };
 }
 
 export interface Part {

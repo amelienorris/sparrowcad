@@ -12,6 +12,7 @@ import {
   variantDocument,
   variantNames,
   zipFiles,
+  type DrawingSettings,
   type Rebuilder,
   type SectionSpec,
   type SheetSize,
@@ -81,6 +82,7 @@ export function DrawingView({
   onClose,
   onError,
   onExported,
+  onSettings,
 }: {
   doc: SparrowDocument;
   rebuilder: Rebuilder;
@@ -88,10 +90,13 @@ export function DrawingView({
   onClose: () => void;
   onError: (message: string) => void;
   onExported?: () => void;
+  /** Saves the setup with the document. Called on a change, and on the first export. */
+  onSettings: (settings: DrawingSettings) => void;
 }) {
-  const [size, setSize] = useState<SheetSize>(defaultSize);
+  const saved0 = doc.drawing;
+  const [size, setSize] = useState<SheetSize>(() => saved0?.size ?? defaultSize());
   const [drawn, setDrawn] = useState<Drawn | null>(null);
-  const [section, setSection] = useState<SectionAsk>(null);
+  const [section, setSection] = useState<SectionAsk>(() => saved0?.section ?? null);
   // What is typed in the section position box, applied on Enter or leaving it.
   const [atDraft, setAtDraft] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
@@ -99,10 +104,22 @@ export function DrawingView({
   const [busy, setBusy] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const variants = doc.assembly ? [] : variantNames(doc);
-  // Starts on the variant the part is set to; null draws the part as it is.
-  const [variant, setVariant] = useState<string | null>(() =>
-    doc.part.variant && variants.includes(doc.part.variant) ? doc.part.variant : null,
-  );
+  // Starts on the saved variant, else the one the part is set to; null draws the part as it is.
+  const [variant, setVariant] = useState<string | null>(() => {
+    const v = saved0 ? saved0.variant : doc.part.variant;
+    return v && variants.includes(v) ? v : null;
+  });
+  const save = (next: { size?: SheetSize; variant?: string | null; section?: SectionAsk } = {}) => {
+    const v = next.variant === undefined ? variant : next.variant;
+    const sec = next.section === undefined ? section : next.section;
+    onSettings({
+      size: next.size ?? size,
+      ...(v ? { variant: v } : {}),
+      ...(sec ? { section: sec } : {}),
+    });
+  };
+  /** The first export keeps the setup, so the drawing opens in one click from then on. */
+  const keepFirst = () => !doc.drawing && save();
 
   // Project when opened and when the variant changes. The views do not depend on the sheet size.
   const docRef = useRef(doc);
@@ -179,6 +196,7 @@ export function DrawingView({
     const at = Math.min(hi - 0.01, Math.max(lo + 0.01, v));
     if (drawn.section && Math.abs(drawn.section.at - at) < 1e-9) return;
     setSection({ view: section.view, at });
+    save({ section: { view: section.view, at } });
   };
 
   const exportAs = async (format: Format) => {
@@ -194,6 +212,7 @@ export function DrawingView({
       setProblem(null);
       if (saved) {
         setSaved(`Exported ${saved.name}`);
+        keepFirst();
         onExported?.();
       }
     } catch (e) {
@@ -232,6 +251,7 @@ export function DrawingView({
       setProblem(null);
       if (done) {
         setSaved(`Exported ${done.name}`);
+        keepFirst();
         onExported?.();
       }
     } catch (e) {
@@ -282,7 +302,11 @@ export function DrawingView({
           <select
             data-ui-id="drawing.size"
             value={size}
-            onChange={(e) => setSize(e.target.value as SheetSize)}
+            onChange={(e) => {
+              const next = e.target.value as SheetSize;
+              setSize(next);
+              save({ size: next });
+            }}
             style={{ height: 32 }}
           >
             {SIZES.map((s) => (
@@ -300,7 +324,11 @@ export function DrawingView({
             <select
               data-ui-id="drawing.variant"
               value={variant ?? ''}
-              onChange={(e) => setVariant(e.target.value || null)}
+              onChange={(e) => {
+                const next = e.target.value || null;
+                setVariant(next);
+                save({ variant: next });
+              }}
               style={{ height: 32 }}
             >
               <option value="">As it is now</option>
@@ -322,6 +350,7 @@ export function DrawingView({
             onChange={(e) => {
               const view = e.target.value as SectionSpec['view'] | '';
               setSection(view ? { view } : null);
+              save({ section: view ? { view } : null });
             }}
             style={{ height: 32 }}
           >

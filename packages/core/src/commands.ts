@@ -18,6 +18,7 @@ import {
   sketchesOf,
   usesFaces,
   type Feature,
+  type DrawingSettings,
   type FeatureComment,
   type Id,
   type Part,
@@ -27,6 +28,7 @@ import type { Component, Instance, Mate, Placement } from './assembly.js';
 import { cleanProperties, type PartProperties } from './properties.js';
 import type { Branches } from './branches.js';
 import { findSize } from './sizes.js';
+import { SHEETS } from './drawing.js';
 
 /**
  * Every change to a document is a Command: a plain, serialisable object.
@@ -80,6 +82,8 @@ export type Command =
   /** Binds a feature setting or sketch dimension to an expression; null unbinds. */
   | { type: 'feature.bind'; id: Id; key: string; expr: string | null }
   | { type: 'document.rename'; name: string }
+  /** Saves how the drawing is set up; null forgets it. */
+  | { type: 'drawing.set'; drawing: DrawingSettings | null }
   /**
    * Sets a part's number, description and material: the document's own part,
    * or an assembly component's copy. Null clears them.
@@ -426,6 +430,17 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
           properties: old,
         },
       };
+    }
+    case 'drawing.set': {
+      const old = next.drawing ?? null;
+      if (cmd.drawing) {
+        if (!(cmd.drawing.size in SHEETS)) throw new CommandError('Pick a sheet size.');
+        const sec = cmd.drawing.section;
+        if (sec && sec.view !== 'front' && sec.view !== 'right')
+          throw new CommandError('Sections go through the front or right view.');
+        next.drawing = structuredClone(cmd.drawing);
+      } else delete next.drawing;
+      return { doc: next, inverse: { type: 'drawing.set', drawing: old } };
     }
     case 'assembly.insert': {
       const asm = assemblyOf(next);
