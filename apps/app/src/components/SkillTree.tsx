@@ -12,6 +12,7 @@ import {
   type SkillProgress,
 } from '@sparrowcad/core';
 import { useEffect, useRef, useState } from 'react';
+import { ToolArt } from './Explain';
 import { Icon } from './Icon';
 
 const TIERS = Math.max(...SKILLS.map((s) => s.tier)) + 1;
@@ -357,10 +358,15 @@ function SkillCard({
   const earned = !!progress.earned[s.id];
   const open = isOpen(progress, s);
   const state = earned ? 'earned' : open ? 'open' : 'locked';
+  const [playing, setPlaying] = useState(false);
   return (
     <div
       data-ui-id={`skills.skill:${s.id}`}
       data-state={state}
+      onPointerEnter={() => setPlaying(true)}
+      onPointerLeave={() => setPlaying(false)}
+      onFocus={() => setPlaying(true)}
+      onBlur={() => setPlaying(false)}
       style={{
         padding: 12,
         borderRadius: 12,
@@ -373,6 +379,11 @@ function SkillCard({
         fontSize: 'var(--text-sm)',
       }}
     >
+      {s.feature && (
+        <span style={{ alignSelf: 'center', opacity: state === 'locked' ? 0.7 : 1 }}>
+          <ToolArt id={s.feature} playing={playing} />
+        </span>
+      )}
       <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-md)' }}>
         <strong>{s.name}</strong>
         {earned && (

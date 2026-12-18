@@ -24,6 +24,8 @@ export interface CourseStep {
   title: string;
   /** What to do, in a sentence or two. */
   text: string;
+  /** The tool this step teaches, for its drawing in the course panel. */
+  tool?: string;
   /** The control to ring, by data-ui-id. */
   target: (s: CourseState) => string;
   done: (s: CourseState) => boolean;
@@ -75,6 +77,7 @@ export const PHONE_STAND: Course = {
   steps: [
     {
       id: 'side-sketch',
+      tool: 'sketch',
       title: 'Sketch on the Right plane',
       text: 'The stand starts as its side view. Start a sketch and pick the Right plane.',
       target: (s) => (s.editing ? 'sketch.done' : 'toolbar.sketch'),
@@ -82,6 +85,7 @@ export const PHONE_STAND: Course = {
     },
     {
       id: 'side-outline',
+      tool: 'sketch',
       title: 'Draw the side shape',
       text: 'Draw a wedge about 80 mm long and 60 mm tall with Line: click corner to corner, then back on the first point to close it.',
       target: (s) => (s.editing ? 'sketch.tool.line' : 'toolbar.sketch'),
@@ -99,6 +103,7 @@ export const PHONE_STAND: Course = {
     },
     {
       id: 'extrude',
+      tool: 'extrude',
       title: 'Give it width',
       text: 'Extrude the side 70 mm. Pick "Both ways" so it stays centred.',
       target: (s) =>
@@ -107,6 +112,7 @@ export const PHONE_STAND: Course = {
     },
     {
       id: 'slot',
+      tool: 'cut',
       title: 'Cut the phone slot',
       text: 'Sketch a small rectangle on the Right plane where the phone sits, then Cut it both ways, all the way through.',
       target: (s) => (s.editing ? 'sketch.tool.rect' : 'toolbar.sketch'),
@@ -114,6 +120,7 @@ export const PHONE_STAND: Course = {
     },
     {
       id: 'round',
+      tool: 'fillet',
       title: 'Round the edges',
       text: 'Fillet the edges about 2 mm so it is kind to hands and prints cleanly.',
       target: () => 'toolbar.fillet',

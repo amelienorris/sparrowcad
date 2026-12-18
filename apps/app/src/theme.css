@@ -517,8 +517,13 @@ button[aria-disabled='true'] {
   pointer-events: none;
   animation: pop 0.15s ease-out;
 }
-.explain svg * {
+.explain svg *,
+.tool-art * {
   transform-box: fill-box;
+}
+/* In the learning panels a drawing only moves while its card is pointed at. */
+.tool-art[data-playing='false'] * {
+  animation: none !important;
 }
 .ex-draw {
   stroke-dasharray: 170;

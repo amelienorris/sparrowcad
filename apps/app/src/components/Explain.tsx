@@ -198,6 +198,37 @@ export function hasExplain(id: string): boolean {
   return id in TIPS;
 }
 
+/**
+ * A tool's drawing on its own, for the learning panels. It loops while
+ * `playing` and otherwise rests on its finished state.
+ */
+export function ToolArt({
+  id,
+  playing,
+  size = 72,
+}: {
+  id: string;
+  playing: boolean;
+  size?: number;
+}) {
+  const tip = TIPS[id];
+  if (!tip) return null;
+  return (
+    <svg
+      viewBox="0 0 96 64"
+      width={size}
+      height={(size * 2) / 3}
+      aria-hidden="true"
+      className="tool-art"
+      data-ui-id={`toolart.${id}`}
+      data-playing={playing}
+      style={{ flex: 'none' }}
+    >
+      {tip.art}
+    </svg>
+  );
+}
+
 /** The explain card under a hovered tool. */
 export function ExplainCard({ id, at, blocked }: { id: string; at: DOMRect; blocked: boolean }) {
   const tip = TIPS[id];
