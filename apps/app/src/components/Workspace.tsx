@@ -113,6 +113,7 @@ import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
+import { RenderView } from './RenderView';
 import { ClassroomView } from './ClassroomView';
 import { PluginsView, type PluginRun } from './PluginsView';
 import { TutorPanel } from './TutorPanel';
@@ -255,6 +256,7 @@ export function Workspace({
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
+  const [renderOpen, setRenderOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState<LearnTab | false>(false);
   const closeSkills = useCallback(() => setSkillsOpen(false), []);
   const { progress, record, complete } = useSkills();
@@ -1566,6 +1568,14 @@ export function Workspace({
         run: () => openCnc(),
       },
       {
+        id: 'file.render',
+        title: 'Render a picture',
+        group: 'File',
+        keywords: ['render', 'image', 'png', 'photo', 'picture', 'share', 'screenshot', 'material'],
+        disabledReason: needsSolid,
+        run: () => setRenderOpen(true),
+      },
+      {
         id: 'file.drawing',
         title: 'Make a drawing',
         group: 'File',
@@ -2305,6 +2315,17 @@ export function Workspace({
                   label="Drawing"
                   sub="2D views as PDF or DXF"
                 />
+                {hasBody && !doc.assembly && (
+                  <MenuItem
+                    uiId="export.render"
+                    onClick={() => {
+                      setExportOpen(false);
+                      setRenderOpen(true);
+                    }}
+                    label="Render"
+                    sub="A clean picture to share"
+                  />
+                )}
                 {canShare() && (
                   <MenuItem
                     uiId="export.share"
@@ -2866,6 +2887,9 @@ export function Workspace({
           </span>
         )}
       </footer>
+      {renderOpen && result?.body && (
+        <RenderView mesh={result.body.mesh} name={doc.name} onClose={() => setRenderOpen(false)} />
+      )}
       {drawingOpen && (
         <DrawingView
           doc={doc}
