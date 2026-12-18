@@ -50,24 +50,32 @@ export function useSkills() {
 }
 
 const ACTIVE = 'sparrowcad.challenge.v1';
+const COURSE = 'sparrowcad.course.v1';
 
 /** The challenge under way, kept across reloads. */
-export function useActiveChallenge() {
+export const useActiveChallenge = () => useStoredId(ACTIVE);
+/** The course under way, kept across reloads. */
+export const useActiveCourse = () => useStoredId(COURSE);
+
+function useStoredId(key: string) {
   const [active, setActive] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(ACTIVE);
+      return localStorage.getItem(key);
     } catch {
       return null;
     }
   });
-  const set = useCallback((id: string | null) => {
-    try {
-      if (id) localStorage.setItem(ACTIVE, id);
-      else localStorage.removeItem(ACTIVE);
-    } catch {
-      // Lasts the session.
-    }
-    setActive(id);
-  }, []);
+  const set = useCallback(
+    (id: string | null) => {
+      try {
+        if (id) localStorage.setItem(key, id);
+        else localStorage.removeItem(key);
+      } catch {
+        // Lasts the session.
+      }
+      setActive(id);
+    },
+    [key],
+  );
   return [active, set] as const;
 }

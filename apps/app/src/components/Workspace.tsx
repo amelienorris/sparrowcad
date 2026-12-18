@@ -49,9 +49,14 @@ import {
   switchBranch,
   skillsShown,
   CHALLENGES,
+  COURSES,
+  courseProgress,
+  createDocument,
   challengeDone,
   checkChallenge,
   type Challenge,
+  type Course,
+  type CourseState,
   type Skill,
   type SkillId,
   type Repair,
@@ -96,7 +101,8 @@ import { BranchMenu } from './BranchMenu';
 import { SkillToast } from './SkillToast';
 import { SkillTree, type LearnTab } from './SkillTree';
 import { ChallengeTracker } from './ChallengeTracker';
-import { useActiveChallenge, useSkills } from '../skills';
+import { useActiveChallenge, useActiveCourse, useSkills } from '../skills';
+import { CoursePanel } from './CoursePanel';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -178,6 +184,8 @@ export function Workspace({
   const closeSkills = useCallback(() => setSkillsOpen(false), []);
   const { progress, record, complete } = useSkills();
   const [activeId, setActiveId] = useActiveChallenge();
+  const [courseId, setCourseId] = useActiveCourse();
+  const [exported, setExported] = useState(false);
   const [joinedClass, joinClass] = useJoinedClass();
   const [classroomOpen, setClassroomOpen] = useState(false);
   const closeClassroom = useCallback(() => setClassroomOpen(false), []);
@@ -305,6 +313,29 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+  // The course under way: its progress is read from the rebuilt part, and
+  // holds still while a rebuild is pending so steps don't flicker back.
+  const course = COURSES.find((c) => c.id === courseId) ?? null;
+  const courseState: CourseState | null =
+    course && result && result.doc === doc
+      ? {
+          doc,
+          status: result.status,
+          measure: result.body?.measure ?? null,
+          editing,
+          exported,
+        }
+      : null;
+  const lastCourseAt = useRef(0);
+  const [courseHintOff, setCourseHintOff] = useState<string | null>(null);
+  if (course && courseState) lastCourseAt.current = courseProgress(course, courseState);
+  const courseAt = course ? lastCourseAt.current : 0;
+  const courseStep =
+    course && courseState && courseAt < course.steps.length ? course.steps[courseAt] : null;
+  const courseDone = !!course && courseAt >= course.steps.length;
+  useEffect(() => {
+    if (course && courseDone) complete(course.id);
+  }, [course, courseDone, complete]);
   // Intent cards for a fresh sketch, until the learner hides them for it.
   const [hiddenIntents, setHiddenIntents] = useState<Set<Id>>(() => new Set());
   const intents = useMemo(() => {
@@ -787,8 +818,33 @@ export function Workspace({
   /** Starts a challenge, checked against the open part. */
   const startChallenge = (c: Challenge) => {
     setSkillsOpen(false);
+    setCourseId(null);
     setActiveId(c.id);
     setNotice(`Challenge: ${c.brief}`);
+  };
+
+  /** Starts a course on a fresh part, unless that would throw away work. */
+  const startCourse = (c: Course) => {
+    setSkillsOpen(false);
+    if (editingIn) {
+      setError('Finish editing the part first: press Done.');
+      return;
+    }
+    if (unsaved && (doc.assembly || doc.part.features.length)) {
+      setError(`Save or close this part first, then start ${c.name}.`);
+      return;
+    }
+    setActiveId(null);
+    setCourseId(c.id);
+    setExported(false);
+    const next = createDocument(c.name);
+    open(next);
+    setSavedDoc(next);
+    fileHandle.current = null;
+    setOnDisk(false);
+    setSelected(null);
+    setFitKey((k) => k + 1);
+    setNotice(`Started ${c.name}`);
   };
 
   /** Starts the tool for a skill, or says what it needs first. */
@@ -822,6 +878,7 @@ export function Workspace({
       if (saved) {
         setNotice(`Exported ${saved.name}`);
         learn(['export']);
+        setExported(true);
       }
     } catch (e) {
       setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
@@ -1089,6 +1146,13 @@ export function Workspace({
           run: () => setPluginsOpen({ plugin: p, action: a }),
         })),
       ),
+      ...COURSES.map((c) => ({
+        id: `learn.${c.id}`,
+        title: `Course: ${c.name}`,
+        group: 'View' as const,
+        keywords: ['learn', 'course', 'project', 'lesson', 'tutorial', 'guided', c.name],
+        run: () => startCourse(c),
+      })),
       {
         id: 'learn.challenges',
         title: 'Challenges',
@@ -1255,7 +1319,9 @@ export function Workspace({
     }
   }, []);
   let coach: { target: string; text: string } | null = null;
-  if (prefs.experience === 'new' && !coachDone) {
+  if (courseStep && courseHintOff !== courseStep.id) {
+    coach = { target: courseStep.target(courseState!), text: courseStep.title };
+  } else if (prefs.experience === 'new' && !coachDone) {
     if (editingSketch) {
       coach = editingSketch.sketch.geometry.length
         ? { target: 'sketch.done', text: 'Done? Finish the sketch' }
@@ -1813,7 +1879,13 @@ export function Workspace({
                 </p>
               </div>
             )}
-            {coach && <CoachMark key={coach.target} {...coach} onDismiss={endCoach} />}
+            {coach && (
+              <CoachMark
+                key={`${coach.target}:${coach.text}`}
+                {...coach}
+                onDismiss={courseStep ? () => setCourseHintOff(courseStep.id) : endCoach}
+              />
+            )}
             {editingSketch && solver && (
               <SketchEditor
                 key={editingSketch.id}
@@ -1842,7 +1914,18 @@ export function Workspace({
               />
             )}
             {overlays}
-            {challenge && checks && !editingSketch && (
+            {course && (
+              <CoursePanel
+                course={course}
+                at={courseAt}
+                onQuit={() => setCourseId(null)}
+                onNext={() => {
+                  setCourseId(null);
+                  setSkillsOpen('challenges');
+                }}
+              />
+            )}
+            {!course && challenge && checks && !editingSketch && (
               <ChallengeTracker
                 left={tutorOpen}
                 challenge={challenge}
@@ -2025,6 +2108,8 @@ export function Workspace({
           onClose={closeSkills}
           onTry={trySkill}
           onStart={startChallenge}
+          onStartCourse={startCourse}
+          activeCourse={course && courseAt < course.steps.length ? course.id : null}
           active={challenge && !challengeMet ? challenge.id : null}
           initialTab={skillsOpen}
           classPack={joinedClass}

@@ -112,6 +112,13 @@ threaded bolt. Start one and a card in the corner ticks off each goal as the
 part changes, checked against the real geometry (size in any orientation,
 volume, holes, features used).
 
+Courses build one real object step by step. The first, Phone stand, starts
+from a fresh part: sketch the side view, extrude it, cut the slot, round the
+edges and export it for printing. A panel lists the steps, a tip rings the
+control for the current one, and each step ticks off from the part itself,
+so any route there counts. Start it from the top of the Challenges tab or
+the palette (Course: Phone stand).
+
 ## Classroom
 
 Palette → "Classroom" has no accounts and no server. A teacher names a class,
