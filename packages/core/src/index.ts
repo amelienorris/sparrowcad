@@ -12,3 +12,4 @@ export * from './drawing.js';
 export * from './doctor.js';
 export * from './skills.js';
 export * from './challenges.js';
+export * from './branches.js';

@@ -66,6 +66,15 @@ Export → Drawing lays out front, top, right and isometric views on a sheet
 assemblies, a parts list. Save it as PDF to print, DXF for laser cutters and
 other CAD apps, or SVG.
 
+## Branches
+
+The branch button next to the part name keeps other versions of its history.
+"New branch" starts one from where you are, so you can try an idea and switch
+back. Merge brings another branch's changes in: a change made on one side
+only is taken, and where both sides changed the same feature this branch's
+version is kept and named in the note. Branches are saved in the `.spcad`
+file. Palette → "New branch" works too.
+
 ## Skills
 
 The star in the header opens the skill tree. Skills are earned by doing: a
