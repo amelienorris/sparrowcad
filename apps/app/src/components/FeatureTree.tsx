@@ -59,7 +59,7 @@ export function describeFeature(f: Feature): string {
     case 'bulge':
       return `Bulge · ${fmt(f.height)} mm · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
     case 'thread':
-      return `Thread · ${fmt(f.pitch)} mm pitch · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
+      return `Thread · ${f.size ?? `${fmt(f.pitch)} mm pitch`} · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
     case 'draft':
       return `Draft · ${fmt(f.angle)}° · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
     case 'shell':
@@ -69,7 +69,7 @@ export function describeFeature(f: Feature): string {
     case 'pattern':
       return `Pattern · ${f.count} ${f.kind === 'linear' ? 'in a row' : 'round'}`;
     case 'hole':
-      return `Hole · ⌀${fmt(f.diameter)} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
+      return `Hole · ${f.size ? `${f.size}${f.fit === 'tap' ? ' tap' : ''}` : `⌀${fmt(f.diameter)}`} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
     case 'chamfer':
       return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }

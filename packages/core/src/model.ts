@@ -166,6 +166,8 @@ export interface ThreadFeature extends FeatureBase {
   faces: string[];
   /** A 45° chamfer at each open end so the thread starts easily, as printed threads need. */
   leadIn?: boolean;
+  /** The standard size the pitch was set from, such as "M5" or "1/4-20 UNC". */
+  size?: string;
 }
 
 /**
@@ -200,6 +202,10 @@ export interface HoleFeature extends FeatureBase {
   flip: boolean;
   counterbore: { diameter: number; depth: number };
   countersink: { diameter: number; angle: number };
+  /** The standard screw size the hole was set from, such as "M5" or "1/4-20 UNC". */
+  size?: string;
+  /** Sized for the screw to pass through, or for tapping its thread. */
+  fit?: 'clearance' | 'tap';
 }
 
 /**
@@ -302,7 +308,7 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
           : T extends 'shell'
             ? { thickness?: number; faces?: string[] }
             : T extends 'thread'
-              ? Partial<Pick<ThreadFeature, 'pitch' | 'faces' | 'leadIn'>>
+              ? Partial<Pick<ThreadFeature, 'pitch' | 'faces' | 'leadIn' | 'size'>>
               : T extends 'bulge'
                 ? Partial<Pick<BulgeFeature, 'height' | 'faces'>>
                 : T extends 'draft'
