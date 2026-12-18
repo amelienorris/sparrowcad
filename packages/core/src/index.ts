@@ -14,3 +14,4 @@ export * from './skills.js';
 export * from './challenges.js';
 export * from './branches.js';
 export * from './classroom.js';
+export * from './intents.js';

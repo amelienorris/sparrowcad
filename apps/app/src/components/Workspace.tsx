@@ -58,6 +58,7 @@ import {
   type SparrowDocument,
   type BusSnapshot,
   type Part,
+  intentsFor,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -86,6 +87,7 @@ import { DrawingView } from './DrawingView';
 import { ClassroomView } from './ClassroomView';
 import { PluginsView, type PluginRun } from './PluginsView';
 import { TutorPanel } from './TutorPanel';
+import { IntentCards } from './IntentCards';
 import { describeScene } from '../tutor/context';
 import { SKILLS } from '@sparrowcad/core';
 import { runPlugin, usePlugins } from '../plugins/host';
@@ -303,6 +305,15 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+  // Intent cards for a fresh sketch, until the learner hides them for it.
+  const [hiddenIntents, setHiddenIntents] = useState<Set<Id>>(() => new Set());
+  const intents = useMemo(() => {
+    if (!feature || feature.type !== 'sketch' || editing || hiddenIntents.has(feature.id))
+      return [];
+    const m = result?.doc === doc ? result.body?.measure : undefined;
+    const size = m ? Math.max(...[0, 1, 2].map((i) => m.bbox.max[i]! - m.bbox.min[i]!)) : undefined;
+    return intentsFor(doc, feature.id, size);
+  }, [feature, editing, hiddenIntents, result, doc]);
   const canDraw = doc.assembly ? doc.assembly.instances.length > 0 : hasBody;
   const revolveSketch =
     feature?.type === 'revolve' ? part.features.find((f) => f.id === feature.sketch) : undefined;
@@ -1681,6 +1692,23 @@ export function Workspace({
                 setTreeOpen(false);
               }}
             />
+            {intents.length > 0 && !picking && (
+              <IntentCards
+                key={feature!.id}
+                intents={intents}
+                onPreview={(i) => setPreview(i ? i.commands : null)}
+                onPick={(i) => {
+                  setPreview(null);
+                  const last = [...i.commands].reverse().find((c) => c.type === 'feature.add');
+                  if (run(i.commands, `Make ${i.title}`) && last?.type === 'feature.add')
+                    setSelected(last.feature.id);
+                }}
+                onClose={() => {
+                  setPreview(null);
+                  setHiddenIntents((h) => new Set(h).add(feature!.id));
+                }}
+              />
+            )}
             <button
               className="btn icon narrow-only"
               data-ui-id="viewport.tree"
