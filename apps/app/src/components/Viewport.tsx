@@ -41,6 +41,10 @@ interface Props {
   anchor?: { faces: (name: string) => boolean } | { sketches: true } | null;
   /** The context bar: kept just above the anchor as the view moves. */
   contextBar?: ReactNode;
+  /** Outside picking, a click on the body reports the face under it. */
+  onFaceClick?: (name: string) => void;
+  /** Faces drawn as selected outside picking, for example one part of an assembly. */
+  selectedFaces?: ((name: string) => boolean) | null;
 }
 
 interface Scene {
@@ -59,6 +63,7 @@ interface Scene {
     picked: LineMaterial;
     faceHover: THREE.MeshBasicMaterial;
     facePicked: THREE.MeshBasicMaterial;
+    faceSelected: THREE.MeshBasicMaterial;
   };
   /** Thick overlays for picked and hovered edges. */
   highlights: THREE.Group;
@@ -87,6 +92,8 @@ export function Viewport({
   onEmptyClick,
   cover,
   keys = true,
+  onFaceClick,
+  selectedFaces,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -141,6 +148,7 @@ export function Viewport({
       picked: new LineMaterial({ linewidth: 4 }),
       faceHover: overlay(0.35),
       facePicked: overlay(0.6),
+      faceSelected: overlay(0.22),
     };
     const highlights = new THREE.Group();
     scene.add(highlights);
@@ -228,6 +236,7 @@ export function Viewport({
     v.materials.picked.color = c('--brand');
     v.materials.faceHover.color = c('--sel');
     v.materials.facePicked.color = c('--brand');
+    v.materials.faceSelected.color = c('--sel');
     const gridMat = v.grid.material;
     gridMat.uniforms.color!.value = c('--grid');
     gridMat.uniforms.opacity!.value = theme === 'dark' ? 0.9 : 0.8;
@@ -303,12 +312,16 @@ export function Viewport({
   pickRef.current = picking;
   const emptyRef = useRef(onEmptyClick);
   emptyRef.current = onEmptyClick;
+  const faceClickRef = useRef(onFaceClick);
+  faceClickRef.current = onFaceClick;
+  const selectedRef = useRef(selectedFaces);
+  selectedRef.current = selectedFaces;
   useEffect(() => {
     const v = s.current;
     if (!v) return;
-    highlight(v, picking ?? null, null);
+    highlight(v, picking ?? null, null, selectedFaces ?? null);
     host.current!.dataset.picking = picking ? 'on' : 'off';
-  }, [picking, mesh]);
+  }, [picking, mesh, selectedFaces]);
   useEffect(() => {
     const v = s.current;
     const el = host.current;
@@ -325,7 +338,7 @@ export function Viewport({
       const dist = v.camera.position.distanceTo(v.controls.target);
       const px = (2 * dist * Math.tan(THREE.MathUtils.degToRad(v.camera.fov / 2))) / r.height;
       ray.params.Line = { threshold: px * 6 };
-      if (pickRef.current?.kind === 'faces') {
+      if (pickRef.current?.kind === 'faces' || !pickRef.current) {
         const h = v.body ? ray.intersectObject(v.body, false)[0] : undefined;
         return h?.faceIndex != null ? (v.faceOfTriangle[h.faceIndex] ?? null) : null;
       }
@@ -348,7 +361,7 @@ export function Viewport({
     let down: { x: number; y: number } | null = null;
     const paint = () => {
       const p = pickRef.current;
-      highlight(v, p ?? null, p ? hovered : null);
+      highlight(v, p ?? null, p ? hovered : null, selectedRef.current ?? null);
       el.style.cursor = p && hovered ? 'pointer' : '';
       el.dataset.hoverEdge = p?.kind === 'edges' ? (hovered ?? '') : '';
       el.dataset.hoverFace = p?.kind === 'faces' ? (hovered ?? '') : '';
@@ -372,7 +385,9 @@ export function Viewport({
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       down = null;
       if (!p) {
-        if (!onBody(e)) emptyRef.current?.();
+        const face = faceClickRef.current && hit(e);
+        if (face) faceClickRef.current!(face);
+        else if (!onBody(e)) emptyRef.current?.();
         return;
       }
       const h = hit(e);
@@ -631,17 +646,19 @@ function highlight(
   v: Scene,
   picking: { kind: 'edges' | 'faces'; picked: ReadonlySet<string> } | null,
   hovered: string | null,
+  selected: ((name: string) => boolean) | null = null,
 ) {
   clear(v.highlights);
-  if (!picking) return;
-  const { picked } = picking;
-  if (picking.kind === 'faces') {
+  if (!picking && !selected) return;
+  const picked = picking?.picked ?? new Set<string>();
+  if (!picking || picking.kind === 'faces') {
     if (!v.body) return;
     const geo = v.body.geometry;
     const index = geo.getIndex()!;
     for (const [mat, want] of [
       [v.materials.facePicked, (n: string) => picked.has(n)],
       [v.materials.faceHover, (n: string) => n === hovered && !picked.has(n)],
+      [v.materials.faceSelected, (n: string) => !picking && !!selected?.(n)],
     ] as const) {
       // Own copy of the positions: disposing a shared attribute would drop the body's buffer.
       const pos = geo.getAttribute('position');
