@@ -2,17 +2,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  CommandBus,
   CommandError,
   ExpressionError,
   Rebuilder,
   SketchSolver,
   evaluateVariables,
   readSpcad,
-  settle,
   stlTo3mf,
-  switchVariant,
-  type Command,
+  variantDocument,
   type RebuildResult,
   type SparrowDocument,
 } from '@sparrowcad/core';
@@ -174,16 +171,10 @@ function configure(
   overrides: { name: string; expr: string }[],
   solver: SketchSolver,
 ): SparrowDocument {
-  const bus = new CommandBus(doc);
-  const list: Command[] = variant ? switchVariant(doc.part, variant) : [];
-  for (const o of overrides) {
+  for (const o of overrides)
     if (!doc.part.variables?.some((v) => v.name === o.name))
       throw new UsageError(`There is no variable called ${o.name}.`);
-    list.push({ type: 'variable.set', name: o.name, expr: o.expr });
-  }
-  if (!list.length) return doc;
-  const after = bus.preview(list);
-  return bus.preview([...list, ...settle(after, solver)]);
+  return variantDocument(doc, variant, solver, overrides);
 }
 
 function problems(b: Built) {
