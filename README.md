@@ -38,6 +38,14 @@ cmake --install geometry-service/build --prefix apps/desktop/src-tauri/native
 pnpm --filter @sparrowcad/desktop tauri build --config src-tauri/tauri.native.conf.json
 ```
 
+## Browser app
+
+`pnpm build` puts a static site in `apps/app/dist`. Serve it from any static
+host over HTTPS and browsers offer to install it. A service worker keeps every
+file of the build, so after the first visit the app opens and models offline.
+When a newer build is up, the app shows "New version ready" and reloads on
+click. The worker only serves the site's own files; it sends nothing.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and
