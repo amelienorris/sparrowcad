@@ -142,3 +142,24 @@ function pickWithInput(): Promise<ReturnType<typeof readSpcad> | null> {
     input.click();
   });
 }
+
+/** Asks for one file of the given type. Null if they cancelled. */
+export async function pickFile(types: PickerTypes): Promise<File | null> {
+  if (pickers.showOpenFilePicker) {
+    try {
+      const [h] = await pickers.showOpenFilePicker({ types });
+      return h ? await h.getFile() : null;
+    } catch (e) {
+      if (isAbort(e)) return null;
+      throw e;
+    }
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = types.flatMap((t) => Object.values(t.accept).flat()).join(',');
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}

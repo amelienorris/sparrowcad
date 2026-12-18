@@ -88,6 +88,7 @@ import {
   variantDocument,
   zipFiles,
   densityOf,
+  importDxf,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -98,6 +99,7 @@ import { useDocument } from '../useDocument';
 import {
   EXPORT_TYPES,
   pickDocument,
+  pickFile,
   safeName,
   saveDocument,
   saveFile,
@@ -987,6 +989,38 @@ export function Workspace({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  /** Reads a DXF into a new sketch on the top plane. */
+  const importDxfFile = async (given?: File) => {
+    if (editingIn) {
+      setError('Finish editing the part first: press Done.');
+      return;
+    }
+    try {
+      if (doc.assembly) throw new Error('DXF goes into a part. Open or make a part first.');
+      const file = given ?? (await pickFile(EXPORT_TYPES.dxf));
+      if (!file) return;
+      const r = importDxf(await file.text());
+      const name = file.name.replace(/\.dxf$/i, '') || 'DXF';
+      add({ ...makeSketch(doc, 'XY'), name, sketch: r.sketch });
+      const count = [
+        r.lines && `${r.lines} line${r.lines === 1 ? '' : 's'}`,
+        r.arcs && `${r.arcs} arc${r.arcs === 1 ? '' : 's'}`,
+        r.circles && `${r.circles} circle${r.circles === 1 ? '' : 's'}`,
+      ].filter(Boolean);
+      const left = Object.entries(r.skipped).map(([t, n]) => `${n} ${t.toLowerCase()}`);
+      setNotice(
+        [
+          `Imported ${count.join(', ')}.`,
+          r.merged > 0 && `Joined ${r.merged} short pieces.`,
+          left.length > 0 && `Left out ${left.join(', ')}.`,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   /** Selects the first broken feature and tries repairs for it. */
   const fixModel = async () => {
     if (!result?.failed || result.doc !== doc) return;
@@ -1188,6 +1222,14 @@ export function Workspace({
         keywords: ['draw', 'plane', plane, 'rectangle', 'circle', 'line'],
         run: () => add(makeSketch(doc, plane)),
       })),
+      {
+        id: 'create.sketch.dxf',
+        title: 'Import DXF into a sketch',
+        group: 'Create' as const,
+        keywords: ['dxf', 'import', 'laser', 'outline', 'drawing', 'autocad', '2d', 'file'],
+        disabledReason: doc.assembly ? 'Open a part first' : undefined,
+        run: () => void importDxfFile(),
+      },
       // Every toolbar tool, so the palette never falls behind the toolbar.
       ...tools
         .filter((t) => t.id !== 'sketch')
@@ -2477,6 +2519,15 @@ export function Workspace({
             />
           </div>
           <main
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              const file = [...e.dataTransfer.files].find((f) => /\.dxf$/i.test(f.name));
+              if (!file) return;
+              e.preventDefault();
+              void importDxfFile(file);
+            }}
             className={
               [feature && !editingSketch && 'props-open', returning && 'returning']
                 .filter(Boolean)

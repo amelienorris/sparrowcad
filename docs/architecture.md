@@ -162,6 +162,14 @@
   each run on a `CommandBus.preview` and solved; one is offered only if the
   mate then holds and no mate that held breaks. Delete is the fallback.
 
+- **DXF into a sketch.** `importDxf` (`packages/core/src/sketch/dxf.ts`)
+  reads ASCII DXF lines, arcs, circles, polylines with bulges, splines and
+  ellipses, scaled to mm by `$INSUNITS`. Straight pieces are chained end to
+  end (stopping at branches and arc ends) and each run is fitted back into
+  lines, arcs, or one circle within a tolerance of 0.02% of the drawing
+  size, so tessellated curves come in as curves that take dimensions. Points
+  that meet are shared. Import runs only on the device.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.
