@@ -220,6 +220,10 @@ function describe(list: Command[]): string {
       return 'Reorder feature';
     case 'part.rollback':
       return 'Move rollback bar';
+    case 'folder.set':
+      return first.name === null ? 'Remove folder' : 'Change folder';
+    case 'feature.folder':
+      return first.folder === null ? 'Take out of folder' : 'Move into folder';
     case 'document.rename':
       return `Rename to ${first.name}`;
     case 'properties.set':

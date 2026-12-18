@@ -49,6 +49,8 @@ export interface Part {
   variant?: string;
   /** Part number, description and material. Left out when none are set. */
   properties?: PartProperties;
+  /** Tree folders. Left out when there are none. */
+  folders?: Folder[];
 }
 
 /** A named set of variable values: one size or version of the part. */
@@ -74,6 +76,14 @@ interface FeatureBase {
    * kept in line by settle().
    */
   bindings?: Record<string, string>;
+  /** The tree folder it sits in, by id. Folders only group; they change no geometry. */
+  folder?: Id;
+}
+
+/** A named group of features in the tree. */
+export interface Folder {
+  id: Id;
+  name: string;
 }
 
 export interface SketchFeature extends FeatureBase {
