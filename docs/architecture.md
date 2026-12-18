@@ -148,6 +148,12 @@
   undo step. `partsList` fills the drawing's parts list and `bomCsv` the
   CSV; hardware describes itself. A known material sets the weight shown.
 
+- **Render.** `apps/app/src/render.ts` draws one still of the body with
+  three.js in its own short-lived WebGL context: physical materials, a
+  room environment for reflections and fill, one key light with a soft
+  shadow on a shadow-catcher floor, and a gradient or clear backdrop.
+  Settings are kept on the device, never in the file.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.
