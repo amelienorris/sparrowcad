@@ -154,6 +154,14 @@
   shadow on a shadow-catcher floor, and a gradient or clear backdrop.
   Settings are kept on the device, never in the file.
 
+- **Fix my assembly.** `fixAssembly` (`packages/core/src/fixassembly.ts`)
+  takes each mate that doesn't hold and says why: a face an edit removed
+  or renamed, faces that no longer suit the mate type, or mates that pull
+  against each other. Repairs (another face of the same feature and role,
+  a better-suited mate type, flip, parallel only, freeing a fixed part) are
+  each run on a `CommandBus.preview` and solved; one is offered only if the
+  mate then holds and no mate that held breaks. Delete is the fallback.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.

@@ -7,6 +7,8 @@ import {
   faceFrame,
   faceStarting,
   findHardware,
+  fixAssembly,
+  type MateProblem,
   hardwarePart,
   seatPrefixOf,
   hasLength,
@@ -69,6 +71,7 @@ type Selection =
   | { kind: 'mate'; id: Id }
   | { kind: 'hardware' }
   | { kind: 'bom' }
+  | { kind: 'fix' }
   | null;
 
 /** Placing hardware: the round face it goes on, once picked, then the face it sits on. */
@@ -93,6 +96,7 @@ export function AssemblyMode({
   insertKey,
   hardwareKey,
   bomKey,
+  fixKey,
   overlays,
   onError,
   onEditPart,
@@ -110,6 +114,8 @@ export function AssemblyMode({
   hardwareKey: number;
   /** Bumped by the palette to open the parts list. */
   bomKey: number;
+  /** Bumped by the palette to open Fix my assembly. */
+  fixKey: number;
   /** Error and notice banners, shown over the view. */
   overlays: ReactNode;
   onError: (message: string) => void;
@@ -181,6 +187,12 @@ export function AssemblyMode({
     lastBom.current = bomKey;
     setSelection({ kind: 'bom' });
   }, [bomKey]);
+  const lastFix = useRef(fixKey);
+  useEffect(() => {
+    if (fixKey === lastFix.current) return;
+    lastFix.current = fixKey;
+    setSelection({ kind: 'fix' });
+  }, [fixKey]);
 
   /**
    * Adds the hardware as one undo step. With a round face it is mated on
@@ -300,6 +312,24 @@ export function AssemblyMode({
     }
     return null;
   }, [instance, mate]);
+
+  const broken = [...world.status.values()].filter((st) => st !== 'ok').length;
+  const problems = useMemo(
+    () =>
+      (selection?.kind === 'fix' || selection?.kind === 'mate') && broken
+        ? fixAssembly(doc, meshOf)
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc, meshes, selection?.kind, broken],
+  );
+  const repair = (p: MateProblem, i: number) => {
+    const r = p.repairs[i]!;
+    if (
+      run(r.commands, `${r.label} (${p.name})`) &&
+      r.commands.some((c) => c.type === 'mate.remove')
+    )
+      setSelection({ kind: 'fix' });
+  };
 
   const explode = explodePreview ?? asm.explode ?? 0;
   const keyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -443,6 +473,28 @@ export function AssemblyMode({
             />
           </label>
         </div>
+        {broken > 0 && !mating && !placing && selection?.kind !== 'fix' && (
+          <button
+            className="btn pop"
+            data-ui-id="assembly.fix"
+            onClick={() => setSelection({ kind: 'fix' })}
+            style={{
+              position: 'absolute',
+              top: 72,
+              left: 0,
+              right: 0,
+              width: 'max-content',
+              margin: '0 auto',
+              color: 'var(--redtext)',
+              border: '1px solid var(--line)',
+              background: 'var(--surface)',
+              boxShadow: '0 6px 20px rgba(22,33,58,.08)',
+            }}
+          >
+            <Icon name="alert" /> {broken === 1 ? '1 mate is broken' : `${broken} mates are broken`}
+            . Fix my assembly
+          </button>
+        )}
         {placing && (
           <div
             role="status"
@@ -590,8 +642,17 @@ export function AssemblyMode({
             asm={asm}
             mate={mate}
             status={world.status.get(mate.id)}
+            problem={problems.find((p) => p.mate === mate.id)}
+            onRepair={repair}
             run={run}
             onDelete={() => run({ type: 'mate.remove', id: mate.id }) && setSelection(null)}
+          />
+        ) : selection?.kind === 'fix' ? (
+          <FixPanel
+            problems={problems}
+            building={building}
+            onRepair={repair}
+            onSelect={(id) => setSelection({ kind: 'mate', id })}
           />
         ) : selection?.kind === 'bom' ? (
           <BomPanel asm={asm} docName={doc.name} run={run} onError={onError} />
@@ -1234,16 +1295,90 @@ function HardwarePanel({
   );
 }
 
+function RepairButtons({
+  problem,
+  onRepair,
+}: {
+  problem: MateProblem;
+  onRepair: (p: MateProblem, i: number) => void;
+}) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      {problem.repairs.map((r, i) => (
+        <button
+          key={i}
+          className={i === 0 ? 'btn cta' : 'btn ghost'}
+          data-ui-id={`fix.repair:${problem.name}:${i}`}
+          style={i ? { border: '1px solid var(--line)' } : undefined}
+          onClick={() => onRepair(problem, i)}
+        >
+          {r.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Fix my assembly: each broken mate, why, and repairs that were tried first. */
+function FixPanel({
+  problems,
+  building,
+  onRepair,
+  onSelect,
+}: {
+  problems: MateProblem[];
+  building: boolean;
+  onRepair: (p: MateProblem, i: number) => void;
+  onSelect: (mate: Id) => void;
+}) {
+  return (
+    <>
+      <Title
+        eyebrow="Fix my assembly"
+        name={problems.length ? `${problems.length} broken` : 'All mates hold'}
+      />
+      {building && <span style={{ color: 'var(--muted)' }}>Waiting for parts to build…</span>}
+      {problems.map((p) => (
+        <div
+          key={p.mate}
+          data-ui-id={`fix.mate:${p.name}`}
+          style={{
+            display: 'grid',
+            gap: 8,
+            padding: 12,
+            border: '1px solid var(--line)',
+            borderRadius: 10,
+          }}
+        >
+          <button
+            className="btn ghost"
+            style={{ justifyContent: 'flex-start', padding: 0, height: 'auto', fontWeight: 600 }}
+            onClick={() => onSelect(p.mate)}
+          >
+            <Icon name="alert" /> {p.name}
+          </button>
+          <span style={{ fontSize: 'var(--text-sm)' }}>{p.why}</span>
+          <RepairButtons problem={p} onRepair={onRepair} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 function MateProps({
   asm,
   mate,
   status,
+  problem,
+  onRepair,
   run,
   onDelete,
 }: {
   asm: Assembly;
   mate: Mate;
   status: MateStatus | undefined;
+  problem: MateProblem | undefined;
+  onRepair: (p: MateProblem, i: number) => void;
   run: (c: Command, label?: string) => boolean;
   onDelete: () => void;
 }) {
@@ -1258,9 +1393,10 @@ function MateProps({
       </div>
       {status && status !== 'ok' && (
         <div role="alert" style={{ color: 'var(--redtext)', fontSize: 'var(--text-md)' }}>
-          {STATUS_TEXT[status]}
+          {problem?.why ?? STATUS_TEXT[status]}
         </div>
       )}
+      {problem && <RepairButtons problem={problem} onRepair={onRepair} />}
       <Select
         label="Type"
         value={mate.type}
