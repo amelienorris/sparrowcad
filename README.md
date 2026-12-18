@@ -59,6 +59,13 @@ the part that stays and a face on the part to move, joins them: two flat faces
 make a planar mate, two round faces a concentric one. Explode spreads the parts
 apart. The assembly file keeps its own copy of each part.
 
+## Drawings
+
+Export → Drawing lays out front, top, right and isometric views on a sheet
+(A4, A3, Letter or Tabloid) with overall sizes, a title block and, for
+assemblies, a parts list. Save it as PDF to print, DXF for laser cutters and
+other CAD apps, or SVG.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and
