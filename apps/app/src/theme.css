@@ -864,3 +864,24 @@ button[aria-disabled='true'] {
   text-align: center;
   text-decoration: none;
 }
+
+/* Pinned plugin actions: their own group at the end of the toolbar. */
+.toolbar-sep {
+  flex: none;
+  width: 1px;
+  margin: 4px 4px;
+  background: var(--line);
+}
+.plugin-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.plugin-action .btn.icon[aria-pressed='true'] {
+  color: var(--brand);
+}
+.plugin-tool span {
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
