@@ -82,6 +82,9 @@ import {
   type BusSnapshot,
   type Part,
   intentsFor,
+  checkMakeable,
+  DEFAULT_CNC,
+  DEFAULT_PRINT,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -126,6 +129,7 @@ import { DIRECTIONS, StrengthPanel, type StrengthSetup } from './StrengthPanel';
 import { cancelFea, runFea, stressColors } from '../fea';
 import { CncPanel } from './CncPanel';
 import { SplitPanel } from './SplitPanel';
+import { MakeablePanel, findingColors, type MakeRules } from './MakeablePanel';
 import { cancelSplit, runSplit, usePrinters } from '../split';
 import { CoeditPanel } from './CoeditPanel';
 import { useCoedit } from '../coedit';
@@ -287,6 +291,13 @@ export function Workspace({
   }>({ running: false, result: null, error: null });
   // Split for printing: the printers, the plans for this body, and which is picked.
   const [splitOpen, setSplitOpen] = useState(false);
+  const [makeOpen, setMakeOpen] = useState(false);
+  const [makeRules, setMakeRules] = useState<MakeRules>(() => ({
+    process: 'print',
+    print: DEFAULT_PRINT,
+    cnc: { ...DEFAULT_CNC, tool: loadCnc().tool },
+  }));
+  const [makeChosen, setMakeChosen] = useState<number | null>(null);
   const [printers, setPrinters] = usePrinters();
   const [pegsOn, setPegsOn] = useState(true);
   const [split, setSplit] = useState<{
@@ -1330,6 +1341,7 @@ export function Workspace({
           setTutorOpen(false),
           setCncOpen(false),
           setSplitOpen(false),
+          setMakeOpen(false),
           setCoeditOpen(false),
           setStrengthOpen(true)
         ),
@@ -1343,6 +1355,7 @@ export function Workspace({
           setStrengthOpen(false),
           setCncOpen(false),
           setSplitOpen(false),
+          setMakeOpen(false),
           setCoeditOpen(false),
           setTutorOpen(true)
         ),
@@ -1433,6 +1446,24 @@ export function Workspace({
         keywords: ['download', '3d print', 'printing', 'slicer'],
         disabledReason: needsSolid,
         run: () => void exportAs('3mf'),
+      },
+      {
+        id: 'analysis.make',
+        title: 'Can I make this?',
+        group: 'View',
+        keywords: [
+          'manufacture',
+          'dfm',
+          'printable',
+          '3d print',
+          'cnc',
+          'mill',
+          'thin wall',
+          'overhang',
+          'check',
+        ],
+        disabledReason: hasBody ? undefined : 'Make a solid first',
+        run: openMake,
       },
       {
         id: 'file.export.split',
@@ -1558,6 +1589,22 @@ export function Workspace({
     cancelFea();
     setFea({ running: false, result: null, error: null });
   }, [bodyMesh]);
+  // "Can I make this?" reads the built body; it reruns when the body or rules change.
+  const findings = useMemo(
+    () =>
+      makeOpen && bodyMesh
+        ? checkMakeable(bodyMesh, part, makeRules.process, {
+            print: makeRules.print,
+            cnc: makeRules.cnc,
+          })
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [makeOpen, bodyMesh, makeRules],
+  );
+  const makeTint = useMemo(
+    () => (findings && bodyMesh ? findingColors(bodyMesh, findings, makeChosen) : null),
+    [findings, bodyMesh, makeChosen],
+  );
   const pickStrength = (which: 'fixed' | 'loaded') => {
     if (!bodyMesh) {
       setError('There is no solid to check yet.');
@@ -1612,6 +1659,7 @@ export function Workspace({
     setTutorOpen(false);
     setStrengthOpen(false);
     setSplitOpen(false);
+    setMakeOpen(false);
     setCoeditOpen(false);
     setCncOpen(true);
   };
@@ -1620,6 +1668,7 @@ export function Workspace({
     setStrengthOpen(false);
     setCncOpen(false);
     setSplitOpen(false);
+    setMakeOpen(false);
     setCoeditOpen(on);
   };
   const openSplit = () => {
@@ -1627,7 +1676,17 @@ export function Workspace({
     setStrengthOpen(false);
     setCncOpen(false);
     setCoeditOpen(false);
+    setMakeOpen(false);
     setSplitOpen(true);
+  };
+  const openMake = () => {
+    setTutorOpen(false);
+    setStrengthOpen(false);
+    setCncOpen(false);
+    setCoeditOpen(false);
+    setSplitOpen(false);
+    setMakeChosen(null);
+    setMakeOpen(true);
   };
   const printer = printers.list.find((p) => p.id === printers.active) ?? printers.list[0]!;
   // Find plans again a moment after the body, printer, pegs or stress result change.
@@ -2110,6 +2169,15 @@ export function Workspace({
                       sub="For 3D printing, any slicer"
                     />
                     <MenuItem
+                      uiId="export.make"
+                      onClick={() => {
+                        setExportOpen(false);
+                        openMake();
+                      }}
+                      label="Can I make this?"
+                      sub="Checks for printing or CNC"
+                    />
+                    <MenuItem
                       uiId="export.split"
                       onClick={() => {
                         setExportOpen(false);
@@ -2164,6 +2232,7 @@ export function Workspace({
               setTutorOpen(false);
               setCncOpen(false);
               setSplitOpen(false);
+              setMakeOpen(false);
               setCoeditOpen(false);
               setStrengthOpen((o) => !o);
             }}
@@ -2180,6 +2249,7 @@ export function Workspace({
               setStrengthOpen(false);
               setCncOpen(false);
               setSplitOpen(false);
+              setMakeOpen(false);
               setCoeditOpen(false);
               setTutorOpen((o) => !o);
             }}
@@ -2337,7 +2407,9 @@ export function Workspace({
                 )
               }
               cover={propsDrawer}
-              colors={(strengthOpen || splitOpen) && !picking ? stressTint : null}
+              colors={
+                picking ? null : makeOpen ? makeTint : strengthOpen || splitOpen ? stressTint : null
+              }
               paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
               planes={splitOpen && !picking ? splitPlanes : null}
               keys={!editingSketch && !picking}
@@ -2741,6 +2813,21 @@ export function Workspace({
             setStrengthOpen(false);
             if (picking?.id.startsWith('strength:')) setPicking(null);
           }}
+        />
+      )}
+      {makeOpen && (
+        <MakeablePanel
+          rules={makeRules}
+          onRules={setMakeRules}
+          findings={findings}
+          featureName={(id) => part.features.find((f) => f.id === id)?.name ?? null}
+          chosen={makeChosen}
+          onChoose={(i) => {
+            setMakeChosen(i);
+            const f = i === null ? null : findings?.[i];
+            if (f?.feature) setSelected(f.feature);
+          }}
+          onClose={() => setMakeOpen(false)}
         />
       )}
       {splitOpen && (
