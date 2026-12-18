@@ -1,11 +1,13 @@
 import {
   CHALLENGES,
+  COURSES,
   SKILLS,
   challengeOpen,
   isOpen,
   skill,
   type Challenge,
   type ClassPack,
+  type Course,
   type Skill,
   type SkillProgress,
 } from '@sparrowcad/core';
@@ -29,6 +31,8 @@ export function SkillTree({
   initialTab = 'skills',
   classPack = null,
   onLeaveClass,
+  onStartCourse,
+  activeCourse = null,
 }: {
   progress: SkillProgress;
   onClose: () => void;
@@ -41,6 +45,9 @@ export function SkillTree({
   /** The class joined, whose challenges come first and are always open. */
   classPack?: ClassPack | null;
   onLeaveClass?: () => void;
+  onStartCourse?: (c: Course) => void;
+  /** The course under way, if any. */
+  activeCourse?: string | null;
 }) {
   const [tab, setTab] = useState<LearnTab>(initialTab);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -126,6 +133,16 @@ export function SkillTree({
             alignContent: 'start',
           }}
         >
+          {onStartCourse &&
+            COURSES.map((c) => (
+              <CourseCard
+                key={c.id}
+                c={c}
+                done={!!progress.challenges?.[c.id]}
+                active={activeCourse === c.id}
+                onStart={onStartCourse}
+              />
+            ))}
           {classPack && (
             <div
               data-ui-id="challenges.class"
@@ -201,6 +218,70 @@ export function SkillTree({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function CourseCard({
+  c,
+  done,
+  active,
+  onStart,
+}: {
+  c: Course;
+  done: boolean;
+  active: boolean;
+  onStart: (c: Course) => void;
+}) {
+  return (
+    <div
+      data-ui-id={`challenges.course:${c.id}`}
+      data-state={done ? 'done' : 'open'}
+      style={{
+        gridColumn: '1 / -1',
+        padding: 16,
+        borderRadius: 12,
+        background: 'var(--minttint)',
+        border: `1px solid ${active ? 'var(--brand-strong)' : 'var(--line)'}`,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 16,
+        fontSize: 'var(--text-sm)',
+      }}
+    >
+      <span style={{ display: 'grid', gap: 4 }}>
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+          <span
+            style={{
+              fontSize: 'var(--text-xs)',
+              letterSpacing: '.08em',
+              textTransform: 'uppercase',
+              color: 'var(--muted)',
+              fontWeight: 600,
+            }}
+          >
+            Course
+          </span>
+          <strong style={{ fontSize: 'var(--text-md)' }}>{c.name}</strong>
+          {done && (
+            <span aria-label="Done" style={{ color: 'var(--brand-strong)' }}>
+              ✓
+            </span>
+          )}
+        </span>
+        <span>
+          {c.brief} {c.steps.length} steps, about {c.minutes} min.
+        </span>
+      </span>
+      <button
+        className={done ? 'btn ghost' : 'btn cta'}
+        data-ui-id={`challenges.startcourse:${c.id}`}
+        disabled={active}
+        style={{ marginLeft: 'auto', flexShrink: 0 }}
+        onClick={() => onStart(c)}
+      >
+        {active ? 'Under way' : done ? 'Do it again' : 'Start'}
+      </button>
     </div>
   );
 }

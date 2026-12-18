@@ -15,3 +15,4 @@ export * from './challenges.js';
 export * from './branches.js';
 export * from './classroom.js';
 export * from './intents.js';
+export * from './courses.js';
