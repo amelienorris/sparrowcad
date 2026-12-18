@@ -85,6 +85,12 @@ rectangle, other closed strokes an outline, and open ones a line or a chain
 of lines. Lines near level or upright are made exactly so and held there,
 and ends near existing points join them.
 
+When a sketch with a closed outline is finished and nothing uses it yet,
+"Make it into" cards offer two or three ways to build it, sized from the
+sketch: a block, plate or soft-edged block (peg or disc for a circle), or on
+an existing solid a cut through, a pocket or a raised pad. Hover to preview,
+click to add it as one undo step.
+
 ## Branches
 
 The branch button next to the part name keeps other versions of its history.

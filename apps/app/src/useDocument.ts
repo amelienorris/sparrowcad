@@ -80,10 +80,12 @@ export function useDocument(geometry: GeometryClient) {
   }, [shown, rebuilder, service]);
 
   /** Shows what a command would do without running it; null clears the preview. */
-  const setPreview = (cmd: Command | null) => {
+  const setPreview = (cmd: Command | Command[] | null) => {
     if (!cmd) return setPreviewDoc(null);
     try {
-      setPreviewDoc(applyCommand(bus.doc, cmd).doc);
+      let next = bus.doc;
+      for (const c of Array.isArray(cmd) ? cmd : [cmd]) next = applyCommand(next, c).doc;
+      setPreviewDoc(next);
     } catch (e) {
       if (!(e instanceof CommandError)) throw e;
       setPreviewDoc(null);
