@@ -174,5 +174,21 @@ function describe(list: Command[]): string {
       return first.expr === null ? `Delete ${first.name}` : `Set ${first.name}`;
     case 'feature.bind':
       return first.expr === null ? 'Unlink value' : 'Link value';
+    case 'assembly.insert':
+      return `Insert ${first.instance.name}`;
+    case 'instance.remove':
+      return 'Remove part';
+    case 'instance.update':
+      return first.params.placement ? 'Move part' : 'Edit part';
+    case 'component.update':
+      return 'Update part';
+    case 'mate.add':
+      return `Add ${first.mate.name}`;
+    case 'mate.remove':
+      return 'Delete mate';
+    case 'mate.update':
+      return 'Edit mate';
+    case 'assembly.explode':
+      return first.amount ? 'Explode' : 'Collapse';
   }
 }

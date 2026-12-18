@@ -20,6 +20,7 @@ import {
   type Id,
   type SparrowDocument,
 } from './model.js';
+import type { Component, Instance, Mate, Placement } from './assembly.js';
 
 /**
  * Every change to a document is a Command: a plain, serialisable object.
@@ -47,7 +48,29 @@ export type Command =
   | { type: 'variable.set'; name: string; expr: string | null; index?: number }
   /** Binds a feature setting or sketch dimension to an expression; null unbinds. */
   | { type: 'feature.bind'; id: Id; key: string; expr: string | null }
-  | { type: 'document.rename'; name: string };
+  | { type: 'document.rename'; name: string }
+  /**
+   * Places a part in an assembly. Pass `component` to bring in a new part;
+   * leave it out to place another copy of one already there.
+   */
+  | { type: 'assembly.insert'; instance: Instance; component?: Component; index?: number }
+  /** Takes a part out; its component goes too once nothing else uses it. */
+  | { type: 'instance.remove'; id: Id }
+  | {
+      type: 'instance.update';
+      id: Id;
+      params: Partial<Pick<Instance, 'name' | 'placement' | 'fixed'>>;
+    }
+  /** Replaces a component's copy of its part, for example after the part file changed. */
+  | { type: 'component.update'; id: Id; part: Component['part'] }
+  | { type: 'mate.add'; mate: Mate; index?: number }
+  | { type: 'mate.remove'; id: Id }
+  | {
+      type: 'mate.update';
+      id: Id;
+      params: Partial<Pick<Mate, 'name' | 'type' | 'a' | 'b' | 'offset' | 'flip'>>;
+    }
+  | { type: 'assembly.explode'; amount: number };
 
 export type CommandType = Command['type'];
 
@@ -229,7 +252,157 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       next.name = name;
       return { doc: next, inverse: { type: 'document.rename', name: old } };
     }
+    case 'assembly.insert': {
+      const asm = assemblyOf(next);
+      if (asm.instances.some((i) => i.id === cmd.instance.id))
+        throw new CommandError(`A part with id ${cmd.instance.id} is already placed.`);
+      if (cmd.component) {
+        if (asm.components.some((c) => c.id === cmd.component!.id))
+          throw new CommandError('That part is already in this assembly.');
+        if (cmd.component.id !== cmd.instance.component)
+          throw new CommandError('The placed part must use the part brought in with it.');
+        asm.components.push(structuredClone(cmd.component));
+      } else if (!asm.components.some((c) => c.id === cmd.instance.component)) {
+        throw new CommandError('That part is not in this assembly.');
+      }
+      checkPlacement(cmd.instance.placement);
+      if (!cmd.instance.name.trim()) throw new CommandError('Names cannot be empty.');
+      const index = cmd.index ?? asm.instances.length;
+      if (index < 0 || index > asm.instances.length)
+        throw new CommandError('That position is outside the assembly.');
+      asm.instances.splice(index, 0, structuredClone(cmd.instance));
+      return { doc: next, inverse: { type: 'instance.remove', id: cmd.instance.id } };
+    }
+    case 'instance.remove': {
+      const asm = assemblyOf(next);
+      const index = asm.instances.findIndex((i) => i.id === cmd.id);
+      if (index < 0) throw new CommandError('That part is no longer in the assembly.');
+      const users = asm.mates.filter((m) => m.a.instance === cmd.id || m.b.instance === cmd.id);
+      if (users.length)
+        throw new CommandError(
+          `${users.map((m) => m.name).join(', ')} holds this part. Delete ${users.length > 1 ? 'those' : 'it'} first.`,
+        );
+      const [removed] = asm.instances.splice(index, 1);
+      let component: Component | undefined;
+      if (!asm.instances.some((i) => i.component === removed!.component)) {
+        const at = asm.components.findIndex((c) => c.id === removed!.component);
+        if (at >= 0) [component] = asm.components.splice(at, 1);
+      }
+      return {
+        doc: next,
+        inverse: {
+          type: 'assembly.insert',
+          instance: removed!,
+          index,
+          ...(component ? { component } : {}),
+        },
+      };
+    }
+    case 'instance.update': {
+      const inst = assemblyOf(next).instances.find((i) => i.id === cmd.id);
+      if (!inst) throw new CommandError('That part is no longer in the assembly.');
+      const old: typeof cmd.params = {};
+      if (cmd.params.name !== undefined) {
+        const name = cmd.params.name.trim();
+        if (!name) throw new CommandError('Names cannot be empty.');
+        old.name = inst.name;
+        inst.name = name;
+      }
+      if (cmd.params.placement !== undefined) {
+        checkPlacement(cmd.params.placement);
+        old.placement = inst.placement;
+        inst.placement = structuredClone(cmd.params.placement);
+      }
+      if (cmd.params.fixed !== undefined) {
+        old.fixed = !!inst.fixed;
+        if (cmd.params.fixed) inst.fixed = true;
+        else delete inst.fixed;
+      }
+      return { doc: next, inverse: { type: 'instance.update', id: cmd.id, params: old } };
+    }
+    case 'component.update': {
+      const comp = assemblyOf(next).components.find((c) => c.id === cmd.id);
+      if (!comp) throw new CommandError('That part is not in this assembly.');
+      const old = comp.part;
+      comp.part = structuredClone(cmd.part);
+      return { doc: next, inverse: { type: 'component.update', id: cmd.id, part: old } };
+    }
+    case 'mate.add': {
+      const asm = assemblyOf(next);
+      if (asm.mates.some((m) => m.id === cmd.mate.id))
+        throw new CommandError(`A mate with id ${cmd.mate.id} already exists.`);
+      checkMate(asm.instances, cmd.mate);
+      const index = cmd.index ?? asm.mates.length;
+      if (index < 0 || index > asm.mates.length)
+        throw new CommandError('That position is outside the mate list.');
+      asm.mates.splice(index, 0, structuredClone(cmd.mate));
+      return { doc: next, inverse: { type: 'mate.remove', id: cmd.mate.id } };
+    }
+    case 'mate.remove': {
+      const asm = assemblyOf(next);
+      const index = asm.mates.findIndex((m) => m.id === cmd.id);
+      if (index < 0) throw new CommandError('That mate no longer exists.');
+      const [removed] = asm.mates.splice(index, 1);
+      return { doc: next, inverse: { type: 'mate.add', mate: removed!, index } };
+    }
+    case 'mate.update': {
+      const asm = assemblyOf(next);
+      const mate = asm.mates.find((m) => m.id === cmd.id);
+      if (!mate) throw new CommandError('That mate no longer exists.');
+      const old: Record<string, unknown> = {};
+      const target = mate as unknown as Record<string, unknown>;
+      for (const [k, v] of Object.entries(cmd.params)) {
+        old[k] = target[k];
+        if (v === undefined) delete target[k];
+        else target[k] = structuredClone(v);
+      }
+      checkMate(asm.instances, mate);
+      return {
+        doc: next,
+        inverse: { type: 'mate.update', id: cmd.id, params: old as typeof cmd.params },
+      };
+    }
+    case 'assembly.explode': {
+      const asm = assemblyOf(next);
+      if (!Number.isFinite(cmd.amount) || cmd.amount < 0 || cmd.amount > 1)
+        throw new CommandError('Explode runs from 0 to 1.');
+      const old = asm.explode ?? 0;
+      if (cmd.amount) asm.explode = cmd.amount;
+      else delete asm.explode;
+      return { doc: next, inverse: { type: 'assembly.explode', amount: old } };
+    }
   }
+}
+
+function assemblyOf(doc: SparrowDocument) {
+  if (!doc.assembly) throw new CommandError('This document is a part, not an assembly.');
+  return doc.assembly;
+}
+
+function checkPlacement(p: Placement) {
+  if (
+    p.position.length !== 3 ||
+    p.rotation.length !== 4 ||
+    ![...p.position, ...p.rotation].every(Number.isFinite) ||
+    Math.abs(Math.hypot(...p.rotation) - 1) > 1e-6
+  )
+    throw new CommandError('That placement is not a position and a rotation.');
+}
+
+const MATE_TYPES = ['fasten', 'planar', 'concentric'];
+
+function checkMate(instances: Instance[], m: Mate) {
+  if (!MATE_TYPES.includes(m.type)) throw new CommandError(`There is no ${m.type} mate.`);
+  if (!m.name.trim()) throw new CommandError('Names cannot be empty.');
+  for (const r of [m.a, m.b]) {
+    if (!instances.some((i) => i.id === r.instance))
+      throw new CommandError('That part is no longer in the assembly.');
+    if (!r.face) throw new CommandError('Pick a face on each part.');
+  }
+  if (m.a.instance === m.b.instance)
+    throw new CommandError('A mate joins two different parts. Pick a face on another part.');
+  if (m.offset !== undefined && !Number.isFinite(m.offset))
+    throw new CommandError('The offset must be a number.');
 }
 
 const EDITABLE: Record<Feature['type'], string[]> = {
