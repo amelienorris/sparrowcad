@@ -245,6 +245,8 @@ export function skillsShown(
 export interface SkillProgress {
   /** When each skill was earned, as an ISO date. */
   earned: Partial<Record<SkillId, string>>;
+  /** When each challenge was finished, by challenge id. */
+  challenges?: Record<string, string>;
 }
 
 export const emptyProgress = (): SkillProgress => ({ earned: {} });
@@ -273,7 +275,12 @@ export function earn(
     if (s.after.length && !s.after.some((a) => earned[a])) add(s.after[0]!);
   };
   for (const id of ids) add(id);
-  return { progress: fresh.length ? { earned } : p, fresh };
+  return { progress: fresh.length ? { ...p, earned } : p, fresh };
+}
+
+/** Records a finished challenge. Unchanged when it was already done. */
+export function finish(p: SkillProgress, id: string, when: string): SkillProgress {
+  return p.challenges?.[id] ? p : { ...p, challenges: { ...p.challenges, [id]: when } };
 }
 
 /** Open skills not yet earned, lowest tier first: what to try next. */
