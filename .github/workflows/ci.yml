@@ -36,6 +36,8 @@ jobs:
           SPARROW_NATIVE_GEOMETRY: ${{ github.workspace }}/geometry-service/build/sparrow-geometry
           ASAN_OPTIONS: detect_leaks=0
       - run: pnpm build
+      - name: Python package against the built CLI
+        run: python3 -m unittest discover -s python/tests -v
 
   native:
     name: Native geometry service (${{ matrix.os }})

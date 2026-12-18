@@ -1,0 +1,30 @@
+{
+  "name": "@sparrowcad/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Headless SparrowCAD: inspect, check and export .spcad files from scripts and CI.",
+  "bin": {
+    "sparrowcad": "./dist/sparrowcad.mjs"
+  },
+  "exports": {
+    ".": "./src/cli.ts"
+  },
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --external:occt-wasm --external:@salusoft89/planegcs --outfile=dist/sparrowcad.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@salusoft89/planegcs": "1.3.0",
+    "@sparrowcad/core": "workspace:*",
+    "@sparrowcad/geometry-wasm": "workspace:*",
+    "@sparrowcad/protocol": "workspace:*",
+    "occt-wasm": "5.27.0"
+  },
+  "devDependencies": {
+    "@sparrowcad/mcp": "workspace:*",
+    "esbuild": "^0.28.2"
+  }
+}
