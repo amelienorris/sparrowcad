@@ -57,6 +57,13 @@ copies a link that holds the whole part in the URL fragment, after the `#`.
 Browsers never send the fragment to the server, so nothing is uploaded. Opening
 a link puts your last session aside; "Reopen my last session" brings it back.
 
+## On a phone
+
+Screens under 640 px wide get a viewer: the model fills the screen (drag to
+turn, pinch to zoom), and a sheet underneath shows its size, weight in PLA,
+variants, the feature list and 3MF/STL/STEP export. "Open the full editor"
+switches to the desktop layout.
+
 ## Assemblies
 
 Palette → "Make an assembly from this part" starts an assembly with the open

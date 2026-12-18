@@ -108,6 +108,7 @@ import { SkillTree, type LearnTab } from './SkillTree';
 import { ChallengeTracker } from './ChallengeTracker';
 import { useActiveChallenge, useActiveCourse, useSkills } from '../skills';
 import { CoursePanel } from './CoursePanel';
+import { MobileViewer } from './MobileViewer';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -115,6 +116,8 @@ import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
 
 const PLA_DENSITY = 1.24; // g/cm³
+/** Screens this small get the viewer instead of the editor. */
+const PHONE = '(max-width: 640px)';
 
 const COACH_KEY = 'sparrowcad.coach.done';
 
@@ -192,6 +195,15 @@ export function Workspace({
   const [activeId, setActiveId] = useActiveChallenge();
   const [courseId, setCourseId] = useActiveCourse();
   const [exported, setExported] = useState(false);
+  // Phones get a viewer; the full editor stays one tap away.
+  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+  useEffect(() => {
+    const q = matchMedia(PHONE);
+    const on = () => setPhone(q.matches);
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
+  const [fullEditor, setFullEditor] = useState(false);
   const [joinedClass, joinClass] = useJoinedClass();
   const [classroomOpen, setClassroomOpen] = useState(false);
   const closeClassroom = useCallback(() => setClassroomOpen(false), []);
@@ -1477,6 +1489,34 @@ export function Workspace({
       )}
     </>
   );
+
+  if (phone && !fullEditor && !doc.assembly)
+    return (
+      <MobileViewer
+        doc={doc}
+        logo={<Logo theme={prefs.theme} size={28} />}
+        viewport={
+          <Viewport
+            mesh={result?.body?.mesh ?? null}
+            profiles={[]}
+            theme={prefs.theme}
+            mouse={prefs.mouse}
+            fitKey={fitKey}
+            stale={building}
+          />
+        }
+        measure={result?.body?.measure ?? null}
+        status={result?.status ?? null}
+        building={building}
+        exporting={exporting}
+        onOpen={() => void openFile()}
+        onExport={(f) => void exportAs(f)}
+        onRun={(commands, label) => run(commands, label)}
+        onFit={() => setFitKey((k) => k + 1)}
+        onEditor={() => setFullEditor(true)}
+        message={error ? { text: error, bad: true } : notice ? { text: notice, bad: false } : null}
+      />
+    );
 
   return (
     <>
