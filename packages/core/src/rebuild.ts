@@ -12,14 +12,19 @@ import {
   type MeasureResult,
   type MeshData,
   type ShapeId,
+  type EdgeSelector,
+  type GeometryRequest,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
   activeFeatures,
+  type ChamferFeature,
   type CutFeature,
   type ExtrudeFeature,
+  type FilletFeature,
+  type ShellFeature,
   type Feature,
   type RevolveAxis,
   type RevolveFeature,
@@ -37,7 +42,14 @@ export type FeatureStatus =
   | { state: 'ok' }
   | { state: 'suppressed' }
   | { state: 'rolledBack' }
-  | { state: 'error'; message: string; hint?: string; fix?: FeatureFix }
+  | {
+      state: 'error';
+      message: string;
+      hint?: string;
+      fix?: FeatureFix;
+      /** Edges to blame, by generated name, for the view to mark. */
+      edges?: string[];
+    }
   | { state: 'skipped'; message: string };
 
 /** A one-click repair the UI can offer next to an error. */
@@ -76,6 +88,8 @@ export class Rebuilder {
   private shapeCache = new Map<string, ShapeId>();
   private meshCache = new Map<string, { mesh: MeshData; measure: MeasureResult }>();
   private queue: Promise<unknown> = Promise.resolve();
+  /** Trial results behind size explanations, which take several kernel calls each. */
+  private probes = new Map<string, unknown>();
 
   constructor(
     private readonly geometry: GeometryClient,
@@ -642,6 +656,160 @@ export class Rebuilder {
     await this.geometry.request({ op: 'release', shapes: drop });
   }
 
+  /** True when the request builds. The trial shape is released straight away. */
+  private async builds(req: GeometryRequest): Promise<boolean> {
+    try {
+      const r = (await this.geometry.request(req)) as { shape: ShapeId };
+      await this.geometry.request({ op: 'release', shapes: [r.shape] });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async probe<T>(key: string, run: () => Promise<T>): Promise<T> {
+    if (this.probes.has(key)) return this.probes.get(key) as T;
+    const v = await run();
+    if (this.probes.size >= 256) this.probes.delete(this.probes.keys().next().value!);
+    this.probes.set(key, v);
+    return v;
+  }
+
+  /**
+   * The largest size under `size` that builds, rounded down to a value
+   * people would type, or undefined when even a tiny one fails. Found by
+   * halving the range, then checked once more at the rounded value.
+   */
+  private async largestThatBuilds(
+    key: string,
+    size: number,
+    req: (v: number) => GeometryRequest,
+  ): Promise<number | undefined> {
+    // The answer holds for any size above it, so a slider dragged further
+    // out reuses it.
+    const known = this.probes.get(`max:${key}`) as { max?: number; from: number } | undefined;
+    if (known && (known.from === size || (known.max !== undefined && known.max < size)))
+      return known.max;
+    return this.probe(`max:${key}|${size}`, async () => {
+      let lo = 0;
+      let hi = size;
+      for (let i = 0; i < 8; i++) {
+        const mid = (lo + hi) / 2;
+        if (await this.builds(req(mid))) lo = mid;
+        else hi = mid;
+      }
+      let max: number | undefined;
+      for (let v = floorTidy(lo); v >= 0.01; v = floorTidy(v * 0.9))
+        if (await this.builds(req(v))) {
+          max = v;
+          break;
+        }
+      this.probes.set(`max:${key}`, { max, from: size });
+      return max;
+    });
+  }
+
+  /**
+   * Edges to leave out so the rest builds at the feature's size, by
+   * generated name. Edges are added one at a time and any that makes the
+   * set fail is blamed, so the edges left always build together. Empty when
+   * that would blame most of them: then the size is simply too big.
+   */
+  private culpritEdges(
+    f: FilletFeature | ChamferFeature,
+    body: Body,
+    req: (edges: EdgeSelector) => GeometryRequest,
+  ): Promise<string[]> {
+    const size = f.type === 'fillet' ? f.radius : f.distance;
+    return this.probe(
+      `edges:${body.key}|${f.type}|${size}|${JSON.stringify(f.edges)}`,
+      async () => {
+        const names = [
+          ...new Set(f.edges.kind === 'names' ? f.edges.names : (await this.mesh(body)).edgeNames),
+        ];
+        // Past this many, one trial per edge costs more than it tells.
+        if (names.length < 2 || names.length > MAX_EDGE_TRIALS) return [];
+        const kept: string[] = [];
+        const bad: string[] = [];
+        for (const n of names) {
+          if (bad.length * 2 > names.length) return [];
+          if (await this.builds(req({ kind: 'names', names: [...kept, n] }))) kept.push(n);
+          else bad.push(n);
+        }
+        return bad.length * 2 > names.length || !kept.length ? [] : bad;
+      },
+    );
+  }
+
+  /**
+   * A fillet, chamfer or shell that failed: which edges are to blame, and
+   * the largest size that does build, offered as the fix.
+   */
+  private async explainSize(
+    f: FilletFeature | ChamferFeature | ShellFeature,
+    body: Body,
+  ): Promise<FeatureStatus> {
+    if (f.type === 'shell') {
+      const safe = await this.largestThatBuilds(
+        `shell:${body.key}|${JSON.stringify(f.faces)}`,
+        f.thickness,
+        (thickness) => ({ op: 'shell', shape: body.shape, thickness, faces: f.faces, name: f.id }),
+      );
+      if (safe === undefined)
+        return {
+          state: 'error',
+          message: 'This body could not be hollowed.',
+          hint: 'Open different faces.',
+        };
+      return {
+        state: 'error',
+        message: `The walls are too thick for this body.`,
+        hint: `The thickest that builds is ${safe} mm.`,
+        fix: { label: `Use ${safe} mm`, params: { thickness: safe } },
+      };
+    }
+    const fillet = f.type === 'fillet';
+    const size = fillet ? f.radius : f.distance;
+    const make = (v: number, edges: EdgeSelector): GeometryRequest =>
+      fillet
+        ? { op: 'fillet', shape: body.shape, radius: v, edges, name: f.id }
+        : { op: 'chamfer', shape: body.shape, distance: v, edges, name: f.id };
+    const culprits = await this.culpritEdges(f, body, (edges) => make(size, edges));
+    const safe = await this.largestThatBuilds(
+      `${f.type}:${body.key}|${JSON.stringify(f.edges)}`,
+      size,
+      (v) => make(v, f.edges),
+    );
+    const what = fillet ? 'round' : 'bevel';
+    const fix =
+      safe === undefined
+        ? undefined
+        : { label: `Use ${safe} mm`, params: fillet ? { radius: safe } : { distance: safe } };
+    if (culprits.length)
+      return {
+        state: 'error',
+        message: `${culprits.length === 1 ? '1 edge' : `${culprits.length} edges`} can\u2019t take a ${size} mm ${what}.`,
+        hint:
+          safe === undefined
+            ? `Leave ${culprits.length === 1 ? 'it' : 'them'} out. Marked in red.`
+            : `Use ${safe} mm or less, or leave ${culprits.length === 1 ? 'it' : 'them'} out. Marked in red.`,
+        fix,
+        edges: culprits,
+      };
+    if (safe === undefined)
+      return {
+        state: 'error',
+        message: `These edges could not be ${fillet ? 'rounded' : 'beveled'}.`,
+        hint: 'Pick fewer edges.',
+      };
+    return {
+      state: 'error',
+      message: `The ${fillet ? 'radius' : 'distance'} is too large for these edges.`,
+      hint: `The largest that builds is ${safe} mm.`,
+      fix,
+    };
+  }
+
   /** Turns kernel failures into messages a beginner can act on. */
   private async explain(f: Feature, e: unknown, body: Body | null): Promise<FeatureStatus> {
     if (e instanceof FriendlyError) return { state: 'error', message: e.message, hint: e.hint };
@@ -717,60 +885,8 @@ export class Rebuilder {
           message: 'These faces could not be tilted.',
           hint: 'Pick flat or round side faces, or try a smaller angle.',
         };
-      if (f.type === 'shell' && body) {
-        const m = await this.geometry
-          .request({ op: 'measure', shape: body.shape })
-          .catch(() => null);
-        const safe = m ? suggestShell(m) : undefined;
-        if (safe === undefined || safe >= f.thickness)
-          return {
-            state: 'error',
-            message: 'This body could not be hollowed.',
-            hint: 'Try thinner walls, or open different faces.',
-          };
-        return {
-          state: 'error',
-          message: 'The walls are too thick for this body.',
-          hint: `Try ${safe} mm or less.`,
-          fix: { label: `Use ${safe} mm`, params: { thickness: safe } },
-        };
-      }
-      if (f.type === 'fillet' && body) {
-        const m = await this.geometry
-          .request({ op: 'measure', shape: body.shape })
-          .catch(() => null);
-        const safe = m ? suggestFillet(m) : undefined;
-        if (safe === undefined || safe >= f.radius)
-          return {
-            state: 'error',
-            message: 'These edges could not be rounded.',
-            hint: 'Try a smaller radius.',
-          };
-        return {
-          state: 'error',
-          message: 'The radius is too large for these edges.',
-          hint: `Try ${safe} mm or less.`,
-          fix: { label: `Use ${safe} mm`, params: { radius: safe } },
-        };
-      }
-      if (f.type === 'chamfer' && body) {
-        const m = await this.geometry
-          .request({ op: 'measure', shape: body.shape })
-          .catch(() => null);
-        const safe = m ? suggestFillet(m) : undefined;
-        if (safe === undefined || safe >= f.distance)
-          return {
-            state: 'error',
-            message: 'These edges could not be beveled.',
-            hint: 'Try a smaller distance.',
-          };
-        return {
-          state: 'error',
-          message: 'The distance is too large for these edges.',
-          hint: `Try ${safe} mm or less.`,
-          fix: { label: `Use ${safe} mm`, params: { distance: safe } },
-        };
-      }
+      if ((f.type === 'shell' || f.type === 'fillet' || f.type === 'chamfer') && body)
+        return this.explainSize(f, body);
       if (f.type === 'extrude')
         return {
           state: 'error',
@@ -931,6 +1047,16 @@ export function holeCenters(sketch: SketchFeature): HoleCenter[] {
   return sketch.sketch.geometry
     .filter((g): g is SketchPoint => g.kind === 'point' && !used.has(g.id))
     .map((p) => ({ at: [p.x, p.y], tag: p.id }));
+}
+
+/** Trials of one edge at a time stop past this many edges. */
+const MAX_EDGE_TRIALS = 40;
+
+/** Rounds down to 2 significant figures, so a size that built still builds. */
+export function floorTidy(v: number): number {
+  if (!(v > 0)) return 0;
+  const p = 10 ** (Math.floor(Math.log10(v)) - 1);
+  return Number((Math.floor(v / p + 1e-9) * p).toPrecision(2));
 }
 
 /** A safe wall thickness: a fifth of the thinnest dimension of the body. */

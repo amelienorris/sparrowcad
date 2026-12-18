@@ -390,6 +390,9 @@ export function Workspace({
   const feature = part.features.find((f) => f.id === selected) ?? null;
   const status = result?.doc === shown ? result.status : undefined;
   const building = service === 'ready' && result?.doc !== shown;
+  // Edges the failed feature blames, marked in red on the last good body.
+  const failedStatus = result?.failed ? status?.get(result.failed) : undefined;
+  const blamedEdges = failedStatus?.state === 'error' ? (failedStatus.edges ?? null) : null;
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
@@ -2277,6 +2280,7 @@ export function Workspace({
               colors={(strengthOpen || splitOpen) && !picking ? stressTint : null}
               paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
               planes={splitOpen && !picking ? splitPlanes : null}
+              blamed={blamedEdges}
               keys={!editingSketch && !picking}
               onEmptyClick={() => {
                 if (picking) return;

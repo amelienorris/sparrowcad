@@ -17,6 +17,7 @@ import {
   rectangleSketch,
   sketch,
   tidy,
+  floorTidy,
   type Sketch,
 } from './index.js';
 
@@ -51,6 +52,11 @@ describe('fix my model', () => {
     expect(tidy(0.123)).toBe(0.12);
     expect(tidy(23.7)).toBe(24);
     expect(tidy(0.01)).toBe(0.1);
+    expect(tidy(1.875)).toBe(1.9);
+    // Sizes that built are rounded down, never up.
+    expect(floorTidy(4.96)).toBe(4.9);
+    expect(floorTidy(0.237)).toBe(0.23);
+    expect(floorTidy(123)).toBe(120);
   });
 
   it('joins loose ends that nearly meet, and leaves far ones', () => {
@@ -85,12 +91,53 @@ describe('fix my model', () => {
     const r = await rebuilder.rebuild(bus.doc);
     const repairs = await findRepairs(bus.doc, rebuilder, r);
     expect(repairs.length).toBeGreaterThan(0);
-    expect(repairs[0]).toMatchObject({ feature: f.id, label: 'Use 4.5 mm', clean: true });
+    expect(repairs[0]).toMatchObject({ feature: f.id, label: 'Use 4.9 mm', clean: true });
     expect(repairs.some((x) => x.label.startsWith('Turn off'))).toBe(false);
     bus.execute(repairs[0]!.commands, { label: `Fix: ${repairs[0]!.label}` });
     expect((await rebuilder.rebuild(bus.doc)).failed).toBeNull();
     bus.undo();
     expect((await rebuilder.rebuild(bus.doc)).failed).toBe(f.id);
+  });
+
+  it('names the edges a fillet fails on and offers to leave them out', async () => {
+    const bus = new CommandBus(createDocument('Post'));
+    const s = rectangleSketch(bus.doc, 'XY', 40, 20);
+    bus.execute({ type: 'feature.add', feature: s });
+    const base = extrude(bus.doc, s, 10);
+    bus.execute({ type: 'feature.add', feature: base });
+    // A thin 2 × 2 post: a 3 mm round fits the base but not the post.
+    const post = rectangleSketch(bus.doc, 'XY', 2, 2);
+    bus.execute({ type: 'feature.add', feature: post });
+    const tall = extrude(bus.doc, post, 30);
+    bus.execute({ type: 'feature.add', feature: tall });
+    const rebuilder = new Rebuilder(geometry);
+    const plain = await rebuilder.rebuild(bus.doc);
+    const onPost = (n: string) => n.split('|').every((p) => p.startsWith(`${tall.id}/side:`));
+    const onBase = (n: string) => n.split('|').every((p) => p.startsWith(`${base.id}/`));
+    const names = plain.body!.mesh.edgeNames.filter((n) => onPost(n) || onBase(n));
+    const f = { ...fillet(bus.doc, 3), edges: { kind: 'names' as const, names } };
+    bus.execute({ type: 'feature.add', feature: f });
+    const r = await rebuilder.rebuild(bus.doc);
+    const st = r.status.get(f.id);
+    expect(st).toMatchObject({
+      state: 'error',
+      message: '4 edges can\u2019t take a 3 mm round.',
+      hint: expect.stringMatching(/^Use .* mm or less, or leave them out\. Marked in red\.$/),
+    });
+    // Only the post's upright edges are blamed.
+    const blamed = st?.state === 'error' ? st.edges! : [];
+    expect(blamed).toHaveLength(4);
+    expect(blamed.every(onPost)).toBe(true);
+
+    const repairs = await findRepairs(bus.doc, rebuilder, r);
+    const leave = repairs.find((x) => x.label === 'Leave out those 4 edges')!;
+    expect(leave).toMatchObject({ clean: true });
+    bus.execute(leave.commands);
+    expect((await rebuilder.rebuild(bus.doc)).failed).toBeNull();
+    expect(bus.doc.part.features.find((x) => x.id === f.id)).toMatchObject({
+      radius: 3,
+      edges: { names: names.filter((n) => !onPost(n)) },
+    });
   });
 
   it('closes a sketch gap so the extrude builds', async () => {

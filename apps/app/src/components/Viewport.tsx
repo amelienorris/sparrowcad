@@ -43,6 +43,8 @@ interface Props {
   contextBar?: ReactNode;
   /** Outside picking, a click on the body reports the face under it. */
   onFaceClick?: (name: string) => void;
+  /** Edges a failed feature blames, by generated name, drawn in red. */
+  blamed?: readonly string[] | null;
   /** Faces drawn as selected outside picking, for example one part of an assembly. */
   selectedFaces?: ((name: string) => boolean) | null;
   /** RGB per mesh vertex, 0..1, to colour the body (stress results); null for the plain look. */
@@ -74,12 +76,15 @@ interface Scene {
     sketch: THREE.LineBasicMaterial;
     hover: LineMaterial;
     picked: LineMaterial;
+    blamed: LineMaterial;
     faceHover: THREE.MeshBasicMaterial;
     facePicked: THREE.MeshBasicMaterial;
     faceSelected: THREE.MeshBasicMaterial;
   };
   /** Thick overlays for picked and hovered edges. */
   highlights: THREE.Group;
+  /** Edges a failed feature blames. */
+  blamedEdges: THREE.Group;
   /** A camera move in progress, eased in the render loop. */
   move: CameraMove | null;
   /** One object per named edge, for picking. */
@@ -107,6 +112,7 @@ export function Viewport({
   keys = true,
   onFaceClick,
   selectedFaces,
+  blamed = null,
   colors = null,
   paths = null,
   planes = null,
@@ -184,12 +190,15 @@ export function Viewport({
       sketch: new THREE.LineBasicMaterial(),
       hover: new LineMaterial({ linewidth: 3 }),
       picked: new LineMaterial({ linewidth: 4 }),
+      blamed: new LineMaterial({ linewidth: 4 }),
       faceHover: overlay(0.35),
       facePicked: overlay(0.6),
       faceSelected: overlay(0.22),
     };
     const highlights = new THREE.Group();
     scene.add(highlights);
+    const blamedEdges = new THREE.Group();
+    scene.add(blamedEdges);
     const model = new THREE.Group();
     const sketches = new THREE.Group();
     scene.add(model, sketches);
@@ -212,6 +221,7 @@ export function Viewport({
       camera.updateProjectionMatrix();
       materials.hover.resolution.set(w, h);
       materials.picked.resolution.set(w, h);
+      materials.blamed.resolution.set(w, h);
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
@@ -248,6 +258,7 @@ export function Viewport({
       body: null,
       faceOfTriangle: [],
       highlights,
+      blamedEdges,
       move: null,
       anchorBox: null,
     };
@@ -275,6 +286,7 @@ export function Viewport({
     v.materials.sketch.color = c('--sel');
     v.materials.hover.color = c('--sel');
     v.materials.picked.color = c('--brand');
+    v.materials.blamed.color = c('--red');
     v.materials.faceHover.color = c('--sel');
     v.materials.facePicked.color = c('--brand');
     v.materials.faceSelected.color = c('--sel');
@@ -418,6 +430,20 @@ export function Viewport({
     highlight(v, picking ?? null, null, selectedFaces ?? null);
     host.current!.dataset.picking = picking ? 'on' : 'off';
   }, [picking, mesh, selectedFaces]);
+  useEffect(() => {
+    const v = s.current;
+    if (!v) return;
+    clear(v.blamedEdges);
+    const want = new Set(blamed ?? []);
+    for (const e of v.edges) {
+      if (!want.has(e.userData.name as string)) continue;
+      const g = new LineSegmentsGeometry().setPositions(
+        e.geometry.getAttribute('position').array as Float32Array,
+      );
+      v.blamedEdges.add(new LineSegments2(g, v.materials.blamed));
+    }
+    host.current!.dataset.blamed = String(v.blamedEdges.children.length);
+  }, [blamed, mesh]);
   useEffect(() => {
     const v = s.current;
     const el = host.current;

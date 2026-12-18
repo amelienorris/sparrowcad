@@ -264,6 +264,35 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.volume).toBeGreaterThan(7800);
       });
 
+      it('reports a fillet that would leave an invalid solid as a construction failure', async () => {
+        const base = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const post = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'polygon',
+            plane: 'XY',
+            points: [
+              [18, 8],
+              [22, 8],
+              [22, 12],
+              [18, 12],
+            ],
+          },
+          depth: 40,
+          direction: 'one',
+        });
+        const { shape } = await client.request({ op: 'fuse', shapes: [base.shape, post.shape] });
+        for (const radius of [2.5, 5]) {
+          const p = client.request({ op: 'fillet', shape, radius, edges: { kind: 'all' } });
+          await expect(p).rejects.toMatchObject({ code: 'CONSTRUCTION_FAILED' });
+        }
+      });
+
       it('reports a too-large fillet as a construction failure', async () => {
         const { shape } = await client.request({
           op: 'extrude',

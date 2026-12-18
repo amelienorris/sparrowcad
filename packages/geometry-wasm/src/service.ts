@@ -569,10 +569,16 @@ export class OcctGeometryService {
       }
       const hashes = this.k.subShapeHashes(src, 'face', HASH_BOUND);
       const chosen = picked.map((i) => edges[i]!);
-      const ev =
-        req.op === 'fillet'
-          ? this.k.filletWithHistory(src, chosen, req.radius, hashes, HASH_BOUND)
-          : this.k.chamferWithHistory(src, chosen, req.distance, hashes, HASH_BOUND);
+      let ev: ReturnType<OcctKernel['filletWithHistory']>;
+      try {
+        ev =
+          req.op === 'fillet'
+            ? this.k.filletWithHistory(src, chosen, req.radius, hashes, HASH_BOUND)
+            : this.k.chamferWithHistory(src, chosen, req.distance, hashes, HASH_BOUND);
+      } catch (e) {
+        // A size the edges can't take can also come back as an invalid solid.
+        throw new ServiceError('CONSTRUCTION_FAILED', `${req.op} failed: ${(e as Error).message}`);
+      }
       const made = req.op === 'fillet' ? 'round' : 'bevel';
       const names = carryNames(
         this.k,
