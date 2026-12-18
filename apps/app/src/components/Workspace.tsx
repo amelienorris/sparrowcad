@@ -726,6 +726,8 @@ export function Workspace({
 
   // Bumped to make the assembly workspace insert a part.
   const [insertKey, setInsertKey] = useState(0);
+  // Bumped to open the hardware library in the assembly workspace.
+  const [hardwareKey, setHardwareKey] = useState(0);
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
   // Below 1000 px the side panels slide over the viewport instead of squeezing it.
@@ -1191,6 +1193,13 @@ export function Workspace({
               group: 'Create' as const,
               keywords: ['add', 'component', 'assembly', 'part', 'file'],
               run: () => setInsertKey((k) => k + 1),
+            },
+            {
+              id: 'assembly.hardware',
+              title: 'Insert hardware',
+              group: 'Create' as const,
+              keywords: ['bolt', 'screw', 'nut', 'washer', 'fastener', 'library', 'iso', 'metric'],
+              run: () => setHardwareKey((k) => k + 1),
             },
           ]
         : editingIn
@@ -2189,6 +2198,7 @@ export function Workspace({
           fitKey={fitKey}
           onFit={() => setFitKey((k) => k + 1)}
           insertKey={insertKey}
+          hardwareKey={hardwareKey}
           overlays={overlays}
           onError={setError}
           onEditPart={editPart}

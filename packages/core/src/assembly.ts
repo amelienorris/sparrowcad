@@ -1,5 +1,6 @@
 import type { MeshData } from '@sparrowcad/protocol';
 import type { Id, Part } from './model.js';
+import type { HardwareSpec } from './hardware.js';
 
 /**
  * Assemblies: parts placed together and held by mates. An assembly keeps its
@@ -24,6 +25,8 @@ export interface Component {
   id: Id;
   name: string;
   part: Part;
+  /** Set for standard hardware from the library: its kind and size, for parts lists. */
+  hardware?: HardwareSpec;
 }
 
 export interface Instance {
