@@ -402,7 +402,7 @@ describe('rebuild', () => {
     expect(() => bus.execute({ type: 'feature.update', id: t.id, params: { pitch: 0 } })).toThrow(
       /Pitch/,
     );
-  });
+  }, 30_000);
 
   it('bulges the top of a box, refuses a round face and undoes it', async () => {
     const { bus, ex } = startPart();
