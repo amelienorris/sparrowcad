@@ -25,3 +25,4 @@ export * from './hardware.js';
 export * from './makeable.js';
 export * from './configure.js';
 export * from './properties.js';
+export * from './fixassembly.js';

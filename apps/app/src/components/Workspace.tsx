@@ -762,6 +762,8 @@ export function Workspace({
   const [hardwareKey, setHardwareKey] = useState(0);
   // Bumped to open the parts list in the assembly workspace.
   const [bomKey, setBomKey] = useState(0);
+  // Bumped to open Fix my assembly.
+  const [fixKey, setFixKey] = useState(0);
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
   // Below 1000 px the side panels slide over the viewport instead of squeezing it.
@@ -1316,6 +1318,13 @@ export function Workspace({
                 'properties',
               ],
               run: () => setBomKey((k) => k + 1),
+            },
+            {
+              id: 'assembly.fix',
+              title: 'Fix my assembly',
+              group: 'Edit' as const,
+              keywords: ['repair', 'broken', 'mate', 'error', 'red', 'doctor', 'heal'],
+              run: () => setFixKey((k) => k + 1),
             },
           ]
         : editingIn
@@ -2441,6 +2450,7 @@ export function Workspace({
           insertKey={insertKey}
           hardwareKey={hardwareKey}
           bomKey={bomKey}
+          fixKey={fixKey}
           overlays={overlays}
           onError={setError}
           onEditPart={editPart}
