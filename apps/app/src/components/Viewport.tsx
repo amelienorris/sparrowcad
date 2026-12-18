@@ -47,6 +47,8 @@ interface Props {
   selectedFaces?: ((name: string) => boolean) | null;
   /** RGB per mesh vertex, 0..1, to colour the body (stress results); null for the plain look. */
   colors?: Float32Array | null;
+  /** Tool paths as line segments, pairs of xyz points; the body goes see-through under them. */
+  paths?: Float32Array | null;
 }
 
 interface Scene {
@@ -61,6 +63,9 @@ interface Scene {
     face: THREE.MeshStandardMaterial;
     /** The body coloured per vertex, for stress results. */
     tinted: THREE.MeshStandardMaterial;
+    /** The body faded so tool paths show through. */
+    ghost: THREE.MeshStandardMaterial;
+    path: THREE.LineBasicMaterial;
     edge: THREE.LineBasicMaterial;
     sketch: THREE.LineBasicMaterial;
     hover: LineMaterial;
@@ -99,6 +104,7 @@ export function Viewport({
   onFaceClick,
   selectedFaces,
   colors = null,
+  paths = null,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -155,6 +161,14 @@ export function Viewport({
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       }),
+      ghost: new THREE.MeshStandardMaterial({
+        roughness: 0.55,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      }),
+      path: new THREE.LineBasicMaterial(),
       edge: new THREE.LineBasicMaterial(),
       sketch: new THREE.LineBasicMaterial(),
       hover: new LineMaterial({ linewidth: 3 }),
@@ -243,6 +257,8 @@ export function Viewport({
     const css = getComputedStyle(host.current);
     const c = (name: string) => new THREE.Color(css.getPropertyValue(name).trim() || '#888');
     v.materials.face.color = c('--model');
+    v.materials.ghost.color = c('--model');
+    v.materials.path.color = c('--brand');
     v.materials.edge.color = c('--model-edge');
     v.materials.sketch.color = c('--sel');
     v.materials.hover.color = c('--sel');
@@ -311,9 +327,22 @@ export function Viewport({
       body.material = s.current!.materials.tinted;
     } else {
       g.deleteAttribute('color');
-      body.material = s.current!.materials.face;
+      body.material = paths ? s.current!.materials.ghost : s.current!.materials.face;
     }
-  }, [mesh, colors]);
+  }, [mesh, colors, paths]);
+
+  useEffect(() => {
+    const v = s.current;
+    if (!v || !paths) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(paths, 3));
+    const lines = new THREE.LineSegments(g, v.materials.path);
+    v.scene.add(lines);
+    return () => {
+      v.scene.remove(lines);
+      g.dispose();
+    };
+  }, [paths]);
 
   useEffect(() => {
     const v = s.current;

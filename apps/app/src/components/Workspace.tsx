@@ -63,6 +63,10 @@ import {
   type FeaResult,
   FeaError,
   MATERIALS,
+  CAM_DEFAULTS,
+  CamError,
+  type CamResult,
+  type CamSettings,
   type Course,
   type CourseState,
   type Skill,
@@ -114,6 +118,21 @@ import { CoursePanel } from './CoursePanel';
 import { MobileViewer } from './MobileViewer';
 import { DIRECTIONS, StrengthPanel, type StrengthSetup } from './StrengthPanel';
 import { cancelFea, runFea, stressColors } from '../fea';
+import { CncPanel } from './CncPanel';
+import { cancelCam, runCam } from '../cam';
+
+const CNC_KEY = 'sparrowcad.cnc.v1';
+/** Tool and feed settings belong to the machine, so they stay on this device. */
+function loadCnc(): CamSettings {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(CNC_KEY) ?? 'null',
+    ) as Partial<CamSettings> | null;
+    return { ...CAM_DEFAULTS, ...(saved ?? {}) };
+  } catch {
+    return CAM_DEFAULTS;
+  }
+}
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -224,6 +243,14 @@ export function Workspace({
     error: { message: string; hint: string } | null;
   }>({ running: false, result: null, error: null });
   const [stressShown, setStressShown] = useState(true);
+  // CNC toolpaths: settings, and paths remade as they change.
+  const [cncOpen, setCncOpen] = useState(false);
+  const [cnc, setCnc] = useState<CamSettings>(loadCnc);
+  const [cam, setCam] = useState<{
+    running: boolean;
+    result: CamResult | null;
+    error: { message: string; hint: string } | null;
+  }>({ running: false, result: null, error: null });
   const [joinedClass, joinClass] = useJoinedClass();
   const [classroomOpen, setClassroomOpen] = useState(false);
   const closeClassroom = useCallback(() => setClassroomOpen(false), []);
@@ -1200,14 +1227,14 @@ export function Workspace({
         title: 'Check strength',
         group: 'View',
         keywords: ['fea', 'stress', 'strength', 'load', 'break', 'simulation', 'force', 'bend'],
-        run: () => (setTutorOpen(false), setStrengthOpen(true)),
+        run: () => (setTutorOpen(false), setCncOpen(false), setStrengthOpen(true)),
       },
       {
         id: 'learn.tutor',
         title: 'Ask the tutor',
         group: 'View',
         keywords: ['help', 'hint', 'stuck', 'ai', 'claude', 'question', 'teacher', 'explain'],
-        run: () => setTutorOpen(true),
+        run: () => (setStrengthOpen(false), setCncOpen(false), setTutorOpen(true)),
       },
       {
         id: 'plugins.open',
@@ -1279,6 +1306,14 @@ export function Workspace({
         keywords: ['download', '3d print', 'printing', 'slicer'],
         disabledReason: needsSolid,
         run: () => void exportAs('3mf'),
+      },
+      {
+        id: 'file.export.gcode',
+        title: 'Make CNC toolpaths',
+        group: 'File',
+        keywords: ['cnc', 'gcode', 'g-code', 'router', 'mill', 'cam', 'toolpath', 'machining'],
+        disabledReason: needsSolid,
+        run: () => openCnc(),
       },
       {
         id: 'file.drawing',
@@ -1428,6 +1463,53 @@ export function Workspace({
         : null,
     [fea.result, stressShown],
   );
+  const openCnc = () => {
+    setTutorOpen(false);
+    setStrengthOpen(false);
+    setCncOpen(true);
+  };
+  useEffect(() => {
+    try {
+      localStorage.setItem(CNC_KEY, JSON.stringify(cnc));
+    } catch {
+      // Private mode: settings last for this visit.
+    }
+  }, [cnc]);
+  // Remake the paths a moment after the body or a setting changes.
+  useEffect(() => {
+    if (!cncOpen || !bodyMesh) return;
+    setCam((c) => ({ ...c, running: true }));
+    let live = true;
+    const t = setTimeout(() => {
+      runCam(bodyMesh, cnc).then(
+        (r) => live && setCam({ running: false, result: r, error: null }),
+        (e: unknown) =>
+          live &&
+          setCam({
+            running: false,
+            result: null,
+            error:
+              e instanceof CamError
+                ? { message: e.message, hint: e.hint }
+                : { message: 'Making toolpaths stopped.', hint: String(e) },
+          }),
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [cncOpen, bodyMesh, cnc]);
+  const saveGcode = async () => {
+    if (!cam.result) return;
+    const saved = await saveFile(
+      cam.result.gcode,
+      `${safeName(doc.name)}.gcode`,
+      'text/x.gcode',
+      EXPORT_TYPES.gcode,
+    );
+    if (saved) setNotice(`Exported ${saved.name}`);
+  };
   useEffect(() => {
     if (!picking) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1774,6 +1856,17 @@ export function Workspace({
                     />
                   </>
                 )}
+                {hasBody && (
+                  <MenuItem
+                    uiId="export.gcode"
+                    onClick={() => {
+                      setExportOpen(false);
+                      openCnc();
+                    }}
+                    label="CNC toolpaths"
+                    sub="G-code for a router or mill"
+                  />
+                )}
                 <MenuItem
                   uiId="export.drawing"
                   onClick={() => {
@@ -1805,6 +1898,7 @@ export function Workspace({
             aria-pressed={strengthOpen}
             onClick={() => {
               setTutorOpen(false);
+              setCncOpen(false);
               setStrengthOpen((o) => !o);
             }}
           >
@@ -1818,6 +1912,7 @@ export function Workspace({
             aria-pressed={tutorOpen}
             onClick={() => {
               setStrengthOpen(false);
+              setCncOpen(false);
               setTutorOpen((o) => !o);
             }}
           >
@@ -1941,6 +2036,7 @@ export function Workspace({
               }
               cover={propsDrawer}
               colors={strengthOpen && !picking ? stressTint : null}
+              paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
               keys={!editingSketch && !picking}
               onEmptyClick={() => {
                 if (picking) return;
@@ -2341,6 +2437,20 @@ export function Workspace({
             setStrengthOpen(false);
             if (picking?.id.startsWith('strength:')) setPicking(null);
             setFea((f) => ({ ...f, result: null }));
+          }}
+        />
+      )}
+      {cncOpen && (
+        <CncPanel
+          settings={cnc}
+          onChange={setCnc}
+          running={cam.running}
+          result={cam.result}
+          error={cam.error}
+          onSave={() => void saveGcode()}
+          onClose={() => {
+            setCncOpen(false);
+            cancelCam();
           }}
         />
       )}

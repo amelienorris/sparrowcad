@@ -118,6 +118,17 @@ safety factor against the material's yield, then colours the model by stress.
 It is an estimate: walls thinner than about two cubes are missed, and printed
 parts are weaker across layers than the numbers say.
 
+## CNC toolpaths
+
+Export, then CNC toolpaths, turns the part into G-code for a router or mill
+cutting from the top with a flat end mill. Set the tool, depth per pass,
+stepover and feeds; the paths redraw over the model as you change them.
+Pockets are cleared from the middle out and finished along the walls, flat
+floors are cut at their exact height, and "Cut it out of a sheet" adds a slot
+round the outside down 0.3 mm past the bottom. Zero X and Y on the front-left
+corner of the part and Z on its top. Undercuts and slopes are left as steps;
+there are no tabs yet, so hold the part down. Settings stay on this device.
+
 ## Variants
 
 One part can come in several sizes. Under Variables, press + beside
