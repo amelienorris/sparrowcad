@@ -17,6 +17,8 @@ Not built yet. This note keeps the open source app ready for it.
 - AI providers plug in through MCP or a user's own key; a marketplace would be one
   more provider, never a requirement.
 - Storage goes through file open and save today; a sync provider can sit beside it.
+- Co-editing talks to a relay by address (`packages/relay`, self-hosted, opt-in).
+  A hosted relay would be one more address, never a requirement.
 
 ## Before launch
 

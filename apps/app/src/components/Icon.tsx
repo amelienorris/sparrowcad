@@ -9,6 +9,8 @@ const PATHS = {
   shell: 'M4 7l8-4 8 4v10l-8 4-8-4zM8 9l4-2 4 2v6l-4 2-4-2z',
   chamfer: 'M5 19v-8l6-6h8',
   thread: 'M8 3h8v18H8zM8 7l8-2M8 11l8-2M8 15l8-2M8 19l8-2',
+  people:
+    'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a6 6 0 0 1 4 6',
   bulge: 'M3 20V13h18v7zM3 13q9-10 18 0',
   draft: 'M4 20h16M8 20l5-16M8 20V5M8 11a5 5 0 0 0 1.8-.3',
   mirror: 'M12 3v18M9 6L4 18h5zM15 6l5 12h-5z',

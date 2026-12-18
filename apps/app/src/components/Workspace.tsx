@@ -120,6 +120,8 @@ import { MobileViewer } from './MobileViewer';
 import { DIRECTIONS, StrengthPanel, type StrengthSetup } from './StrengthPanel';
 import { cancelFea, runFea, stressColors } from '../fea';
 import { CncPanel } from './CncPanel';
+import { CoeditPanel } from './CoeditPanel';
+import { useCoedit } from '../coedit';
 import { cancelCam, runCam } from '../cam';
 
 const CNC_KEY = 'sparrowcad.cnc.v1';
@@ -187,11 +189,22 @@ export function Workspace({
     error,
     setError,
     run,
-    open,
+    open: openDoc,
     restore: restoreBus,
     rebuilder,
     setPreview,
   } = useDocument(geometry);
+  // Co-editing: off until the person starts or joins a session.
+  const coedit = useCoedit(bus);
+  const [coeditOpen, setCoeditOpen] = useState(false);
+  /** Opens another document; a co-editing session can't follow, so it ends. */
+  const open = (next: Parameters<typeof openDoc>[0]) => {
+    if (coedit.status !== 'off') {
+      coedit.leave();
+      setNotice('Left the co-editing session.');
+    }
+    openDoc(next);
+  };
   // Editing one part of an assembly: the assembly waits here, undo and all.
   const [editingIn, setEditingIn] = useState<{
     outside: BusSnapshot;
@@ -1242,14 +1255,40 @@ export function Workspace({
         title: 'Check strength',
         group: 'View',
         keywords: ['fea', 'stress', 'strength', 'load', 'break', 'simulation', 'force', 'bend'],
-        run: () => (setTutorOpen(false), setCncOpen(false), setStrengthOpen(true)),
+        run: () => (
+          setTutorOpen(false),
+          setCncOpen(false),
+          setCoeditOpen(false),
+          setStrengthOpen(true)
+        ),
       },
       {
         id: 'learn.tutor',
         title: 'Ask the tutor',
         group: 'View',
         keywords: ['help', 'hint', 'stuck', 'ai', 'claude', 'question', 'teacher', 'explain'],
-        run: () => (setStrengthOpen(false), setCncOpen(false), setTutorOpen(true)),
+        run: () => (
+          setStrengthOpen(false),
+          setCncOpen(false),
+          setCoeditOpen(false),
+          setTutorOpen(true)
+        ),
+      },
+      {
+        id: 'file.coedit',
+        title: 'Co-edit with others',
+        group: 'File',
+        keywords: [
+          'collaborate',
+          'together',
+          'share',
+          'live',
+          'multiplayer',
+          'team',
+          'class',
+          'relay',
+        ],
+        run: () => openCoedit(),
       },
       {
         id: 'plugins.open',
@@ -1481,7 +1520,14 @@ export function Workspace({
   const openCnc = () => {
     setTutorOpen(false);
     setStrengthOpen(false);
+    setCoeditOpen(false);
     setCncOpen(true);
+  };
+  const openCoedit = (on = true) => {
+    setTutorOpen(false);
+    setStrengthOpen(false);
+    setCncOpen(false);
+    setCoeditOpen(on);
   };
   useEffect(() => {
     try {
@@ -1914,6 +1960,7 @@ export function Workspace({
             onClick={() => {
               setTutorOpen(false);
               setCncOpen(false);
+              setCoeditOpen(false);
               setStrengthOpen((o) => !o);
             }}
           >
@@ -1928,10 +1975,44 @@ export function Workspace({
             onClick={() => {
               setStrengthOpen(false);
               setCncOpen(false);
+              setCoeditOpen(false);
               setTutorOpen((o) => !o);
             }}
           >
             <Icon name="tutor" />
+          </button>
+          <button
+            className="btn ghost icon"
+            data-ui-id="header.coedit"
+            aria-label="Co-edit"
+            title={editingIn ? 'Finish editing the part first' : 'Co-edit'}
+            aria-pressed={coeditOpen}
+            disabled={!!editingIn && coedit.status === 'off'}
+            onClick={() => openCoedit(!coeditOpen)}
+            style={{ position: 'relative' }}
+          >
+            <Icon name="people" />
+            {coedit.status !== 'off' && (
+              <span
+                data-ui-id="header.coedit.count"
+                aria-label={`${coedit.peers.length} here`}
+                style={{
+                  position: 'absolute',
+                  top: 2,
+                  right: 2,
+                  minWidth: 16,
+                  height: 16,
+                  borderRadius: 8,
+                  fontSize: 10,
+                  lineHeight: '16px',
+                  textAlign: 'center',
+                  color: '#fff',
+                  background: coedit.status === 'live' ? 'var(--brand)' : 'var(--muted)',
+                }}
+              >
+                {coedit.peers.length}
+              </span>
+            )}
           </button>
           <button
             className="btn ghost icon"
@@ -2454,6 +2535,19 @@ export function Workspace({
             if (picking?.id.startsWith('strength:')) setPicking(null);
             setFea((f) => ({ ...f, result: null }));
           }}
+        />
+      )}
+      {coeditOpen && (
+        <CoeditPanel
+          coedit={coedit}
+          canJoin={
+            editingIn
+              ? 'Finish editing the part first.'
+              : unsaved && (doc.assembly || doc.part.features.length)
+                ? 'Save or close this part first: joining replaces it.'
+                : null
+          }
+          onClose={() => setCoeditOpen(false)}
         />
       )}
       {cncOpen && (
