@@ -60,6 +60,9 @@ import {
   challengeDone,
   checkChallenge,
   type Challenge,
+  type FeaResult,
+  FeaError,
+  MATERIALS,
   type Course,
   type CourseState,
   type Skill,
@@ -109,6 +112,8 @@ import { ChallengeTracker } from './ChallengeTracker';
 import { useActiveChallenge, useActiveCourse, useSkills } from '../skills';
 import { CoursePanel } from './CoursePanel';
 import { MobileViewer } from './MobileViewer';
+import { DIRECTIONS, StrengthPanel, type StrengthSetup } from './StrengthPanel';
+import { cancelFea, runFea, stressColors } from '../fea';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -204,6 +209,21 @@ export function Workspace({
     return () => q.removeEventListener('change', on);
   }, []);
   const [fullEditor, setFullEditor] = useState(false);
+  // Strength check: the setup, the run and its result.
+  const [strengthOpen, setStrengthOpen] = useState(false);
+  const [strength, setStrength] = useState<StrengthSetup>(() => ({
+    material: MATERIALS[0]!,
+    fixed: [],
+    loaded: [],
+    force: 10,
+    direction: 'down',
+  }));
+  const [fea, setFea] = useState<{
+    running: boolean;
+    result: FeaResult | null;
+    error: { message: string; hint: string } | null;
+  }>({ running: false, result: null, error: null });
+  const [stressShown, setStressShown] = useState(true);
   const [joinedClass, joinClass] = useJoinedClass();
   const [classroomOpen, setClassroomOpen] = useState(false);
   const closeClassroom = useCallback(() => setClassroomOpen(false), []);
@@ -1176,6 +1196,13 @@ export function Workspace({
         run: () => setClassroomOpen(true),
       },
       {
+        id: 'analysis.strength',
+        title: 'Check strength',
+        group: 'View',
+        keywords: ['fea', 'stress', 'strength', 'load', 'break', 'simulation', 'force', 'bend'],
+        run: () => (setTutorOpen(false), setStrengthOpen(true)),
+      },
+      {
         id: 'learn.tutor',
         title: 'Ask the tutor',
         group: 'View',
@@ -1343,8 +1370,64 @@ export function Workspace({
     setPicking(null);
   };
   useEffect(() => {
-    if (picking && picking.id !== selected) setPicking(null);
+    if (picking && picking.id !== selected && !picking.id.startsWith('strength:')) setPicking(null);
   }, [picking, selected]);
+  // A new body makes the last strength result stale.
+  const bodyMesh = result?.body?.mesh ?? null;
+  useEffect(() => {
+    cancelFea();
+    setFea({ running: false, result: null, error: null });
+  }, [bodyMesh]);
+  const pickStrength = (which: 'fixed' | 'loaded') => {
+    if (!bodyMesh) {
+      setError('There is no solid to check yet.');
+      return;
+    }
+    setSelected(null);
+    setPicking({
+      id: `strength:${which}`,
+      kind: 'faces',
+      picked: new Set(strength[which]),
+      mesh: bodyMesh,
+    });
+  };
+  const doneStrengthPick = () => {
+    if (!picking?.id.startsWith('strength:')) return;
+    const which = picking.id.slice('strength:'.length) as 'fixed' | 'loaded';
+    setStrength((s) => ({ ...s, [which]: [...picking.picked] }));
+    setPicking(null);
+  };
+  const checkStrength = async () => {
+    if (!bodyMesh) return;
+    setFea({ running: true, result: null, error: null });
+    const d = DIRECTIONS[strength.direction].v;
+    try {
+      const r = await runFea({
+        mesh: bodyMesh,
+        fixed: strength.fixed,
+        loaded: strength.loaded,
+        force: [d[0] * strength.force, d[1] * strength.force, d[2] * strength.force],
+        material: strength.material,
+      });
+      setFea({ running: false, result: r, error: null });
+    } catch (e) {
+      setFea({
+        running: false,
+        result: null,
+        error:
+          e instanceof FeaError
+            ? { message: e.message, hint: e.hint }
+            : { message: 'The strength check stopped.', hint: String(e) },
+      });
+    }
+  };
+  const stressTint = useMemo(
+    () =>
+      fea.result && stressShown
+        ? stressColors(fea.result.vertexStress, Math.max(fea.result.maxStress, 1e-9))
+        : null,
+    [fea.result, stressShown],
+  );
   useEffect(() => {
     if (!picking) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1716,11 +1799,27 @@ export function Workspace({
           </div>
           <button
             className="btn ghost icon"
+            data-ui-id="header.strength"
+            aria-label="Check strength"
+            title="Check strength"
+            aria-pressed={strengthOpen}
+            onClick={() => {
+              setTutorOpen(false);
+              setStrengthOpen((o) => !o);
+            }}
+          >
+            <Icon name="strength" />
+          </button>
+          <button
+            className="btn ghost icon"
             data-ui-id="header.tutor"
             aria-label="Tutor"
             title="Tutor"
             aria-pressed={tutorOpen}
-            onClick={() => setTutorOpen((o) => !o)}
+            onClick={() => {
+              setStrengthOpen(false);
+              setTutorOpen((o) => !o);
+            }}
           >
             <Icon name="tutor" />
           </button>
@@ -1841,6 +1940,7 @@ export function Workspace({
                 )
               }
               cover={propsDrawer}
+              colors={strengthOpen && !picking ? stressTint : null}
               keys={!editingSketch && !picking}
               onEmptyClick={() => {
                 if (picking) return;
@@ -2215,6 +2315,33 @@ export function Workspace({
           joined={joinedClass}
           onJoin={joinClass}
           onClose={closeClassroom}
+        />
+      )}
+      {strengthOpen && (
+        <StrengthPanel
+          setup={strength}
+          onChange={setStrength}
+          picking={
+            picking?.id === 'strength:fixed'
+              ? 'fixed'
+              : picking?.id === 'strength:loaded'
+                ? 'loaded'
+                : null
+          }
+          onPick={pickStrength}
+          onDonePicking={doneStrengthPick}
+          pickedCount={picking?.id.startsWith('strength:') ? picking.picked.size : 0}
+          running={fea.running}
+          result={fea.result}
+          error={fea.error}
+          showColors={stressShown}
+          onShowColors={setStressShown}
+          onRun={() => void checkStrength()}
+          onClose={() => {
+            setStrengthOpen(false);
+            if (picking?.id.startsWith('strength:')) setPicking(null);
+            setFea((f) => ({ ...f, result: null }));
+          }}
         />
       )}
       {tutorOpen && (
