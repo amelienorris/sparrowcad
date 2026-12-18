@@ -27,6 +27,10 @@ import {
   revolve as makeRevolve,
   loft as makeLoft,
   sweep as makeSweep,
+  sheet as makeSheet,
+  sheetProfile,
+  flatPatternDxf,
+  type FlatPattern,
   sketchesOf,
   sketchPath,
   sketchRegions,
@@ -120,6 +124,7 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   revolve: { words: ['spin', 'lathe', 'turn', 'rotate', 'axis'], needs: 'sketch' },
   loft: { words: ['blend', 'transition', 'between', 'profiles'], needs: 'sketch' },
   sweep: { words: ['path', 'pipe', 'tube', 'rail', 'follow'], needs: 'sketch' },
+  sheet: { words: ['sheet metal', 'bend', 'bracket', 'flange', 'fold', 'laser'], needs: 'sketch' },
   cut: { words: ['remove', 'pocket', 'subtract', 'carve'], needs: 'sketch' },
   hole: { words: ['drill', 'bore', 'screw'], needs: 'sketch' },
   pattern: { words: ['repeat', 'array', 'copy', 'grid'], needs: 'feature' },
@@ -310,6 +315,30 @@ export function Workspace({
     list.find((f) => f === (feature as unknown)) ?? list[list.length - 1];
   const sweepOutline = pick(outlines);
   const sweepPath = pick(paths.filter((f) => f !== sweepOutline));
+  const sheetSide = pick(paths);
+  // The selected sheet's flat pattern, for its properties and DXF export.
+  const sheetFlat = useMemo((): FlatPattern | null => {
+    if (feature?.type !== 'sheet') return null;
+    const side = part.features.find((f) => f.id === feature.sketch);
+    const path = side?.type === 'sketch' ? sketchPath(side.sketch) : null;
+    if (!path) return null;
+    try {
+      return sheetProfile(path, feature).flat;
+    } catch {
+      return null;
+    }
+  }, [feature, part]);
+  const exportFlat = async () => {
+    if (feature?.type !== 'sheet' || !sheetFlat) return;
+    const name = `${safeName(doc.name)}-${safeName(feature.name)}-flat.dxf`;
+    const saved = await saveFile(
+      flatPatternDxf(sheetFlat, feature.width),
+      name,
+      'image/vnd.dxf',
+      EXPORT_TYPES.dxf,
+    );
+    if (saved) setNotice(`Exported ${saved.name}`);
+  };
   const freeSketch =
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
@@ -411,6 +440,13 @@ export function Workspace({
         label: 'Sweep',
         enabled: !!sweepOutline && !!sweepPath,
         act: () => sweepOutline && sweepPath && add(makeSweep(doc, sweepOutline, sweepPath)),
+      },
+      {
+        id: 'sheet',
+        icon: 'sheet',
+        label: 'Sheet metal',
+        enabled: !!sheetSide,
+        act: () => sheetSide && add(makeSheet(doc, sheetSide)),
       },
       {
         id: 'cut',
@@ -536,6 +572,9 @@ export function Workspace({
             ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
             ...(sweepOutline && sweepPath && (feature === sweepOutline || feature === sweepPath)
               ? [byId('sweep')]
+              : []),
+            ...(paths.includes(feature)
+              ? [{ ...byId('sheet'), enabled: true, act: () => add(makeSheet(doc, feature)) }]
               : []),
             ...(hasBody
               ? [
@@ -1831,6 +1870,7 @@ export function Workspace({
                     className={
                       t.id === 'loft' ||
                       t.id === 'sweep' ||
+                      t.id === 'sheet' ||
                       t.id === 'mirror' ||
                       t.id === 'draft' ||
                       t.id === 'thread'
@@ -1995,6 +2035,8 @@ export function Workspace({
               picking={picking && picking.id === feature?.id ? picking.picked.size : null}
               onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
               onCancelPick={() => setPicking(null)}
+              flat={sheetFlat}
+              onExportFlat={() => void exportFlat()}
               axisLines={axisLines}
               sketchNames={part.features
                 .slice(

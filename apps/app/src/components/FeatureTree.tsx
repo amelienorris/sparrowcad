@@ -17,6 +17,7 @@ const ICON: Record<Feature['type'], IconName> = {
   revolve: 'revolve',
   loft: 'loft',
   sweep: 'sweep',
+  sheet: 'sheet',
   cut: 'cut',
   fillet: 'fillet',
   chamfer: 'chamfer',
@@ -50,6 +51,8 @@ export function describeFeature(f: Feature): string {
       return `Loft · ${f.sketches.length} sketches${f.ruled ? ' · ruled' : ''}`;
     case 'sweep':
       return 'Sweep · along a path';
+    case 'sheet':
+      return `Sheet · ${fmt(f.thickness)} mm · ${fmt(f.width)} wide`;
     case 'fillet':
       return `Fillet · R${fmt(f.radius)} · ${edgeCount(f.edges)}`;
     case 'thread':

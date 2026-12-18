@@ -515,6 +515,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   revolve: ['axis', 'angle'],
   loft: ['sketches', 'ruled'],
   sweep: ['sketch', 'path'],
+  sheet: ['sketch', 'thickness', 'radius', 'width', 'kFactor', 'flip'],
   fillet: ['radius', 'edges'],
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
@@ -659,6 +660,18 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       if (!path || path.type !== 'sketch') throw new CommandError('Pick a sketch with the path.');
       if (f.sketch === f.path)
         throw new CommandError('The outline and path need their own sketches.');
+      return;
+    }
+    case 'sheet': {
+      const side = findFeature(doc, f.sketch);
+      if (!side || side.type !== 'sketch') throw new CommandError('Pick the side-view sketch.');
+      if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');
+      if (!positive(f.width)) throw new CommandError('Width must be more than 0 mm.');
+      if (!(Number.isFinite(f.radius) && f.radius >= 0))
+        throw new CommandError("Bend radius can't be negative.");
+      if (!(Number.isFinite(f.kFactor) && f.kFactor >= 0 && f.kFactor <= 1))
+        throw new CommandError('K-factor runs from 0 to 1.');
+      if (typeof f.flip !== 'boolean') throw new CommandError('Flip is on or off.');
       return;
     }
     case 'hole': {

@@ -382,6 +382,35 @@ describe('AgentSession', () => {
     );
   });
 
+  it('bends a side view into sheet metal', async () => {
+    const s = await open();
+    await s.addFeature({
+      type: 'sketch',
+      plane: 'right',
+      shapes: [
+        {
+          kind: 'path',
+          points: [
+            [0, 30],
+            [0, 0],
+            [40, 0],
+          ],
+        },
+      ],
+    });
+    await s.addFeature({ type: 'sheet', sketch: 'Sketch 1', thickness: 2, radius: 2, width: 25 });
+    const tree = (await s.applyChanges()).tree;
+    expect(tree.features[1]).toMatchObject({
+      name: 'Sheet 1',
+      params: { sketch: 'Sketch 1', thickness: 2, radius: 2, width: 25, flip: false },
+      status: { state: 'ok' },
+    });
+    // The lines are the outside; volume follows the true mid-thickness length.
+    expect(tree.body!.volume).toBeCloseTo(2 * 25 * (62 + (Math.PI / 2) * 3), 0);
+    await s.setParameter('Sheet 1', 'flip', true);
+    expect((await s.applyChanges()).tree.features[1]!.status).toEqual({ state: 'ok' });
+  });
+
   it('repeats a hole round the origin and edits the pattern', async () => {
     const s = await open();
     await box(s);

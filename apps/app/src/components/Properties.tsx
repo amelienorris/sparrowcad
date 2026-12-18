@@ -5,6 +5,7 @@ import {
   suggestShell,
   type Feature,
   type FeatureStatus,
+  type FlatPattern,
   type HoleFeature,
   type PatternFeature,
   type Repair,
@@ -12,6 +13,8 @@ import {
 import type { MeasureResult } from '@sparrowcad/protocol';
 import { Icon } from './Icon';
 import { sliderRange } from '../sliderRange';
+
+const fmtMm = (n: number) => String(Math.round(n * 100) / 100);
 
 interface Props {
   feature: Feature | null;
@@ -41,6 +44,9 @@ interface Props {
   repairs?: Repair[] | 'loading';
   onFindRepairs?: () => void;
   onRepair?: (r: Repair) => void;
+  /** The selected sheet's flat pattern, when it builds. */
+  flat?: FlatPattern | null;
+  onExportFlat?: () => void;
 }
 
 /** Lets number fields take expressions such as "width / 2". */
@@ -68,6 +74,8 @@ export function Properties({
   repairs,
   onFindRepairs,
   onRepair,
+  flat,
+  onExportFlat,
 }: Props) {
   return (
     <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
@@ -113,6 +121,7 @@ export function Properties({
                     revolve: 'Revolve',
                     loft: 'Loft',
                     sweep: 'Sweep',
+                    sheet: 'Sheet metal',
                     cut: 'Cut',
                     fillet: 'Fillet',
                     chamfer: 'Chamfer',
@@ -380,6 +389,89 @@ export function Properties({
                     options={sketchNames.map((s) => [s.id, s.name])}
                     onChange={(path) => onChange({ path })}
                   />
+                </>
+              )}
+              {feature.type === 'sheet' && (
+                <>
+                  <Select
+                    label="Side view"
+                    uiId="sketch"
+                    value={feature.sketch}
+                    options={sketchNames.map((s) => [s.id, s.name])}
+                    onChange={(sketch) => onChange({ sketch })}
+                  />
+                  <NumberField
+                    label="Thickness"
+                    bind="thickness"
+                    unit="mm"
+                    value={feature.thickness}
+                    min={0.2}
+                    max={Math.max(feature.thickness, 6)}
+                    step={0.1}
+                    slider
+                    onPreview={(thickness) => onPreview(thickness === null ? null : { thickness })}
+                    onCommit={(thickness) => onChange({ thickness })}
+                  />
+                  <NumberField
+                    label="Bend radius"
+                    uiId="radius"
+                    bind="radius"
+                    unit="mm"
+                    value={feature.radius}
+                    min={0}
+                    max={Math.max(feature.radius, 10)}
+                    step={0.1}
+                    onPreview={(radius) => onPreview(radius === null ? null : { radius })}
+                    onCommit={(radius) => onChange({ radius })}
+                  />
+                  <NumberField
+                    label="Width"
+                    bind="width"
+                    unit="mm"
+                    value={feature.width}
+                    min={1}
+                    max={Math.max(feature.width * 2, 100)}
+                    step={1}
+                    slider
+                    onPreview={(width) => onPreview(width === null ? null : { width })}
+                    onCommit={(width) => onChange({ width })}
+                  />
+                  <NumberField
+                    label="K-factor"
+                    uiId="kfactor"
+                    unit=""
+                    value={feature.kFactor}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onPreview={(kFactor) => onPreview(kFactor === null ? null : { kFactor })}
+                    onCommit={(kFactor) => onChange({ kFactor })}
+                  />
+                  <Check
+                    label="Thickness on the other side"
+                    uiId="flip"
+                    checked={feature.flip}
+                    onChange={(flip) => onChange({ flip })}
+                  />
+                  {flat && (
+                    <div
+                      data-ui-id="properties.flat"
+                      style={{ display: 'grid', gap: 6, fontSize: 'var(--text-md)' }}
+                    >
+                      <span>
+                        Flat: {fmtMm(flat.length)} × {fmtMm(feature.width)} mm, {flat.bends.length}{' '}
+                        {flat.bends.length === 1 ? 'bend' : 'bends'}
+                      </span>
+                      <button
+                        className="btn"
+                        data-ui-id="properties.exportflat"
+                        style={{ justifySelf: 'start' }}
+                        onClick={onExportFlat}
+                      >
+                        Export flat pattern (DXF)
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
               {feature.type === 'mirror' && (

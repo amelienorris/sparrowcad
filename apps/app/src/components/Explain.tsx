@@ -85,6 +85,18 @@ const TIPS: Record<string, { text: string; needs?: string; art: ReactNode }> = {
       </>
     ),
   },
+  sheet: {
+    needs: 'Needs an unused sketch of joined lines that does not close, like an L.',
+    text: 'Turn a side view of lines into bent sheet metal.',
+    art: (
+      <>
+        <path className="ex-draw" d="M22 14v32h44" {...S} style={{ color: 'var(--sel)' }} />
+        <g className="ex-rise">
+          <path d="M22 14h6v26a2 2 0 0 0 2 2h36v6H30a8 8 0 0 1-8-8z" {...NEW} />
+        </g>
+      </>
+    ),
+  },
   cut: {
     needs: 'Needs a solid and an unused sketch.',
     text: 'Remove an outline’s shape from the part.',
