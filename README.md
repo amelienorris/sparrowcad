@@ -62,7 +62,9 @@ a link puts your last session aside; "Reopen my last session" brings it back.
 Palette → "Make an assembly from this part" starts an assembly with the open
 part fixed in place. Insert part adds more `.spcad` parts. Mate, then a face on
 the part that stays and a face on the part to move, joins them: two flat faces
-make a planar mate, two round faces a concentric one. Explode spreads the parts
+make a planar mate, two round faces a concentric one. A mate's type can change to
+Parallel, Perpendicular or Angle, which only turn the part and leave it where
+it is. Explode spreads the parts
 apart. The assembly file keeps its own copy of each part. To change a part, select it
 and press Edit part: its features open in the part workspace, and Done brings
 the change back as one undo step (Cancel drops it). Every copy of that part

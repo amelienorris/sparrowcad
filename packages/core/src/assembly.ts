@@ -42,7 +42,16 @@ export interface MateRef {
   face: string;
 }
 
-export type MateType = 'fasten' | 'planar' | 'concentric';
+/**
+ * fasten: flat faces together, centres lined up. planar: flat faces together
+ * (or `offset` apart), free to slide. concentric: round faces share an axis.
+ * parallel, perpendicular and angle only turn: flat faces' normals at 0, 90
+ * or `angle` degrees, with no pull together.
+ */
+export type MateType = 'fasten' | 'planar' | 'concentric' | 'parallel' | 'perpendicular' | 'angle';
+
+/** Mates that only set how faces turn, not where they sit. */
+export const TURN_ONLY: readonly MateType[] = ['parallel', 'perpendicular', 'angle'];
 
 export interface Mate {
   id: Id;
@@ -54,6 +63,8 @@ export interface Mate {
   offset?: number;
   /** Faces point the same way instead of facing each other. */
   flip?: boolean;
+  /** Degrees between the faces, for an angle mate. */
+  angle?: number;
 }
 
 export interface Assembly {
@@ -284,6 +295,22 @@ export function solveMates(
     let P = placements.get(moving)!;
     let M = placeFrame(P, fm);
     const offset = m.offset ?? 0;
+    if (S.kind === 'plane' && M.kind === 'plane' && TURN_ONLY.includes(m.type)) {
+      // Only the turn: the moving normal goes to `deg` from the still one,
+      // keeping the way it already leans, by the smallest turn.
+      const deg = m.type === 'parallel' ? 0 : m.type === 'perpendicular' ? 90 : (m.angle ?? 0);
+      const base = m.flip ? S.normal : scale(S.normal, -1);
+      let side = sub(M.normal, scale(base, dot(M.normal, base)));
+      if (length(side) < 1e-9) {
+        const pick: V3 = Math.abs(base[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+        side = cross(base, pick);
+      }
+      const rad = (deg * Math.PI) / 180;
+      const target = add(scale(base, Math.cos(rad)), scale(unit(side), Math.sin(rad)));
+      const turn = rotationBetween(M.normal, unit(target));
+      if (apply) placements.set(moving, rotateAbout(P, turn, M.origin));
+      return turned(turn);
+    }
     if (S.kind === 'plane' && M.kind === 'plane') {
       // Normals face each other unless flipped; the offset runs along the still face's normal.
       const target = m.flip ? S.normal : scale(S.normal, -1);

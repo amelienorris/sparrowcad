@@ -285,6 +285,47 @@ describe('mates', () => {
     expect(solved.status.get('m2')).toBe('ok');
   });
 
+  it('turns faces parallel, square or to an angle without moving them', () => {
+    const c: Component = { id: 'c', name: 'C', part: createDocument().part };
+    const a = instance(c, 'A', { fixed: true });
+    const start: V3 = [30, 5, 7];
+    const b = instance(c, 'B', {
+      placement: { position: start, rotation: axisAngle([0, 1, 0], 25) },
+    });
+    // A's top faces up; B's face points along its own +X.
+    const frames: Record<string, FaceFrame> = {
+      top: { kind: 'plane', origin: [0, 0, 0], normal: [0, 0, 1] },
+      side: { kind: 'plane', origin: [0, 0, 0], normal: [1, 0, 0] },
+    };
+    const solve = (type: Mate['type'], extra: Partial<Mate> = {}) => {
+      const asm = {
+        components: [c],
+        instances: [a, b],
+        mates: [
+          {
+            id: 'm',
+            name: 'M',
+            type,
+            a: { instance: a.id, face: 'top' },
+            b: { instance: b.id, face: 'side' },
+            ...extra,
+          },
+        ],
+      };
+      const r = solveMates(asm, (ref) => frames[ref.face]!);
+      expect(r.status.get('m')).toBe('ok');
+      const p = r.placements.get(b.id)!;
+      // Turned about its own face, so the face's point stays put.
+      near(applyPlacement(p, [0, 0, 0]), start);
+      const n = rotate(p.rotation, [1, 0, 0]);
+      return (Math.acos(Math.max(-1, Math.min(1, -n[2]))) * 180) / Math.PI;
+    };
+    expect(solve('parallel')).toBeCloseTo(0, 4);
+    expect(solve('perpendicular')).toBeCloseTo(90, 4);
+    expect(solve('angle', { angle: 30 })).toBeCloseTo(30, 4);
+    expect(180 - solve('parallel', { flip: true })).toBeCloseTo(0, 4);
+  });
+
   it('pushes parts apart for an exploded view', () => {
     const c: Component = { id: 'c', name: 'C', part: createDocument().part };
     const a = instance(c, 'A', { fixed: true });

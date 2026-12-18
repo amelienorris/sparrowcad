@@ -40,12 +40,15 @@ const TYPE_LABEL: Record<MateType, string> = {
   planar: 'Planar',
   concentric: 'Concentric',
   fasten: 'Fasten',
+  parallel: 'Parallel',
+  perpendicular: 'Perpendicular',
+  angle: 'Angle',
 };
 
 const STATUS_TEXT: Record<Exclude<MateStatus, 'ok'>, string> = {
   conflict: "Can't hold with the other mates",
   'missing-face': 'A face it used is gone',
-  'wrong-face': 'Needs flat faces for planar or fasten, round faces for concentric',
+  'wrong-face': 'Needs round faces for concentric, flat faces for the rest',
 };
 
 type Selection = { kind: 'instance'; id: Id } | { kind: 'mate'; id: Id } | null;
@@ -997,7 +1000,17 @@ function MateProps({
         options={(Object.keys(TYPE_LABEL) as MateType[]).map((t) => [t, TYPE_LABEL[t]])}
         onChange={(type) => update({ type })}
       />
-      {mate.type !== 'concentric' && (
+      {mate.type === 'angle' && (
+        <NumberField
+          label="Angle"
+          unit="°"
+          value={mate.angle ?? 0}
+          min={0}
+          max={180}
+          onCommit={(v) => update({ angle: v })}
+        />
+      )}
+      {(mate.type === 'planar' || mate.type === 'fasten') && (
         <NumberField
           label="Offset"
           unit="mm"
