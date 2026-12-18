@@ -682,7 +682,9 @@ describe('rebuild', () => {
     bus.execute({ type: 'feature.add', feature: fillet(bus.doc, 2) });
     const rb = new Rebuilder(geometry);
     const rounded = await rb.rebuild(bus.doc);
-    const top = rounded.body!.mesh.faceNames.find((n) => n === `${ex.id}/end:${n.split(':').pop()}`)!;
+    const top = rounded.body!.mesh.faceNames.find(
+      (n) => n === `${ex.id}/end:${n.split(':').pop()}`,
+    )!;
     expect(top).toBeTruthy();
     const h = { ...shell(bus.doc, 1), faces: [top] };
     bus.execute({ type: 'feature.add', feature: h });
@@ -693,6 +695,20 @@ describe('rebuild', () => {
     expect(v).toBeLessThan(rounded.body!.measure.volume * 0.4);
     expect(v).toBeGreaterThan(1000);
     expect(r.body!.measure.bbox.max[2]).toBeCloseTo(10, 3);
+  });
+
+  it('rounds a hollowed body with a default that fits its walls', async () => {
+    const { bus, ex } = startPart();
+    const rb = new Rebuilder(geometry);
+    const plain = await rb.rebuild(bus.doc);
+    const top = plain.body!.mesh.faceNames.find((n) => n.startsWith(`${ex.id}/end:`))!;
+    bus.execute({ type: 'feature.add', feature: { ...shell(bus.doc, 1), faces: [top] } });
+    const f = fillet(bus.doc);
+    expect(f.radius).toBe(0.4);
+    expect(chamfer(bus.doc).distance).toBe(0.4);
+    bus.execute({ type: 'feature.add', feature: f });
+    const r = await rb.rebuild(bus.doc);
+    expect(r.status.get(f.id)).toEqual({ state: 'ok' });
   });
 
   it('hollows the body with the picked face open, and undoes it', async () => {

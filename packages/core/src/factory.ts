@@ -70,7 +70,20 @@ export function cut(doc: SparrowDocument, sketch: SketchFeature, depth = 10): Cu
   };
 }
 
-export function fillet(doc: SparrowDocument, radius = 2): FilletFeature {
+/**
+ * A size that suits every edge: after a shell, edges on its thin walls only
+ * take a radius well under the wall, so the default shrinks to fit them.
+ */
+function edgeSize(doc: SparrowDocument, usual: number): number {
+  const walls = doc.part.features
+    .filter((f): f is ShellFeature => f.type === 'shell' && !f.suppressed)
+    .map((f) => f.thickness);
+  if (!walls.length) return usual;
+  const fit = Math.min(...walls) * 0.4;
+  return fit >= usual ? usual : Math.max(0.1, Math.floor(fit * 10) / 10);
+}
+
+export function fillet(doc: SparrowDocument, radius = edgeSize(doc, 2)): FilletFeature {
   return {
     id: newId(),
     type: 'fillet',
@@ -80,7 +93,7 @@ export function fillet(doc: SparrowDocument, radius = 2): FilletFeature {
   };
 }
 
-export function chamfer(doc: SparrowDocument, distance = 1): ChamferFeature {
+export function chamfer(doc: SparrowDocument, distance = edgeSize(doc, 1)): ChamferFeature {
   return {
     id: newId(),
     type: 'chamfer',
