@@ -69,6 +69,11 @@
   edges" finds Fillet), stay listed when they can't run with the reason why,
   and each has a stable id used as `palette.item.<id>` for lessons.
 
+- **Plugins.** Plugin code (`apps/app/src/plugins/`) runs in a worker that
+  is created per call, loses network, storage and messaging globals before
+  the plugin loads, and is ended after the call or five seconds. A plugin
+  builds on a copy of the document and returns commands; the app runs them
+  through the bus as one undo step with source `script`.
 - **Branches.** `doc.branches` lists other versions of the part's history.
   The active one is `doc.part` as always; the others keep theirs, and each
   remembers the history it started from. One command, `branches.set`, swaps
