@@ -72,7 +72,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
     {
       title: 'Add feature',
       description:
-        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles, slots, points and paths (lines through points) on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. A sweep moves one sketch's closed outline (sketch) along another sketch's path (path), such as a circle on the front plane along a path on the top plane that starts at the origin. Fillets and chamfers take \"all\" edges or edge names from get_tree. A draft tilts the listed faces (names from get_tree) by angle degrees so the part pulls out of a mould along the plane's normal (default top, so upward); positive narrows the part that way, and each face keeps its size where it crosses the plane at offset. A thread cuts an ISO metric thread of pitch mm (default 1.25) into each listed round face: outside on a shaft, inside in a bore. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical).",
+        "Stages a new feature at the end of the tree. Sketches hold rectangles, circles, slots, points and paths (lines through points) on the top, front or right plane. Extrudes and cuts need a sketch (name or id); a cut removes that outline from the body. A revolve turns a sketch round the sketch's horizontal or vertical axis (default vertical, 360°); keep the outline on one side of it. A loft joins two or more sketches (each one closed outline, usually on the same plane at different offsets) into one solid, smooth unless ruled. A sweep moves one sketch's closed outline (sketch) along another sketch's path (path), such as a circle on the front plane along a path on the top plane that starts at the origin. Fillets and chamfers take \"all\" edges or edge names from get_tree. A draft tilts the listed faces (names from get_tree) by angle degrees so the part pulls out of a mould along the plane's normal (default top, so upward); positive narrows the part that way, and each face keeps its size where it crosses the plane at offset. A thread cuts an ISO metric thread of pitch mm (default 1.25) into each listed round face: outside on a shaft, inside in a bore. A shell hollows the body with walls of the given thickness and leaves the listed faces (names from get_tree) open. A hole drills one round hole at each point of a sketch, from the sketch's side of the body (the other side with flip), through unless a depth is given, with an optional counterbore or countersink. A pattern repeats extrudes, cuts or holes (features, by name) count times in all: linear moves each copy spacing mm along direction (degrees in the sketch), circular turns copies round the sketch origin over angle degrees (360 spaces them evenly). A mirror copies extrudes, cuts or holes reflected across the sketch's vertical or horizontal axis (across, default vertical). Sheet metal turns a sketch's open path of straight lines (the side view, like an L or U) into a sheet of thickness mm (default 1.5) with bends of inside radius mm (default 1.5), width mm wide (default 40) centred on the sketch; flip puts the thickness on the other side of the lines.",
       inputSchema: {
         type: z.enum([
           'sketch',
@@ -80,6 +80,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
           'revolve',
           'loft',
           'sweep',
+          'sheet',
           'cut',
           'fillet',
           'chamfer',
@@ -121,7 +122,10 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
         kind: z.enum(['linear', 'circular']).optional().describe('pattern only, default linear'),
         count: z.number().optional().describe('pattern only: how many in all, 2 to 100'),
         spacing: z.number().optional().describe('linear pattern, mm, default 20'),
-        flip: z.boolean().optional().describe('hole only: drill from the back of the sketch'),
+        flip: z
+          .boolean()
+          .optional()
+          .describe('hole: drill from the back of the sketch; sheet: thickness on the other side'),
         counterbore: z
           .object({ diameter: z.number(), depth: z.number() })
           .optional()
@@ -145,9 +149,10 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
           .describe(
             'extrude or cut: one, symmetric or reverse (default one); linear pattern: degrees from the sketch horizontal (default 0)',
           ),
-        radius: z.number().optional().describe('fillet only, mm'),
+        radius: z.number().optional().describe('fillet, or sheet bend radius, mm'),
         distance: z.number().optional().describe('chamfer only, mm'),
-        thickness: z.number().optional().describe('shell only, mm'),
+        thickness: z.number().optional().describe('shell or sheet, mm'),
+        width: z.number().optional().describe('sheet only, mm'),
         faces: z
           .array(z.string())
           .optional()
@@ -210,6 +215,16 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             name: args.name,
             sketch: need(args.sketch, 'a sketch with the outline'),
             path: need(args.path, 'a sketch with the path'),
+          };
+        else if (args.type === 'sheet')
+          spec = {
+            type: 'sheet',
+            name: args.name,
+            sketch: need(args.sketch, 'a sketch with the side view'),
+            thickness: args.thickness,
+            radius: args.radius,
+            width: args.width,
+            flip: args.flip,
           };
         else if (args.type === 'mirror')
           spec = {

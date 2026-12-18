@@ -14,6 +14,7 @@ import {
   type ShapeId,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
+import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
   activeFeatures,
@@ -241,6 +242,45 @@ export class Rebuilder {
         const key = `sweep:${JSON.stringify([f.id, profile, path])}`;
         const solid = await this.cached(key, () =>
           this.geometry.request({ op: 'sweep', profile, path, name: f.id }),
+        );
+        if (!body) return { shape: solid, key };
+        const fusedKey = `fuse:${body.key}|${key}`;
+        const fused = await this.cached(fusedKey, () =>
+          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
+        );
+        return { shape: fused, key: fusedKey };
+      }
+      case 'sheet': {
+        const side = sketchOf(doc, { type: 'sheet', sketch: f.sketch }, status);
+        const path = sketchPath(side.sketch);
+        if (!path)
+          throw new FriendlyError(
+            `${side.name} needs one line path, joined end to end.`,
+            'Draw the side view as connected lines, like an L or a U.',
+          );
+        let outline;
+        try {
+          outline = sheetProfile(path, f).outline;
+        } catch (e) {
+          if (e instanceof SheetError) throw new FriendlyError(e.message, e.hint);
+          throw e;
+        }
+        const profile = {
+          kind: 'region' as const,
+          plane: side.plane,
+          ...(side.offset ? { offset: side.offset } : {}),
+          outer: { kind: 'segments' as const, segments: outline },
+          holes: [],
+        };
+        const key = `sheet:${JSON.stringify([f.id, profile, f.width])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'extrude',
+            profile,
+            depth: f.width,
+            direction: 'symmetric',
+            name: f.id,
+          }),
         );
         if (!body) return { shape: solid, key };
         const fusedKey = `fuse:${body.key}|${key}`;
@@ -716,6 +756,12 @@ export class Rebuilder {
           state: 'error',
           message: 'This outline could not be swept along the path.',
           hint: 'Make the outline smaller than the tightest bend in the path.',
+        };
+      if (f.type === 'sheet')
+        return {
+          state: 'error',
+          message: 'This sheet could not be built.',
+          hint: 'Check that the flanges are longer than the bends need.',
         };
       if (f.type === 'mirror')
         return {

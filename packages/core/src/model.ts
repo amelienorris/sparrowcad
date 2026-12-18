@@ -230,6 +230,24 @@ export interface SweepFeature extends FeatureBase {
   path: Id;
 }
 
+/**
+ * Sheet metal: an open side-view sketch of straight lines becomes a sheet of
+ * even thickness with round bends, as wide as `width` (centred on the sketch).
+ */
+export interface SheetFeature extends FeatureBase {
+  type: 'sheet';
+  /** The sketch holding the side view: straight lines joined end to end, open. */
+  sketch: Id;
+  thickness: number;
+  /** Inside bend radius. */
+  radius: number;
+  width: number;
+  /** Neutral line position for the flat pattern, 0..1 of the thickness. */
+  kFactor: number;
+  /** Thickness on the other side of the lines. */
+  flip: boolean;
+}
+
 /** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
@@ -239,6 +257,7 @@ export type Feature =
   | RevolveFeature
   | LoftFeature
   | SweepFeature
+  | SheetFeature
   | CutFeature
   | FilletFeature
   | ChamferFeature
@@ -282,7 +301,14 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                         ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
                         : T extends 'sweep'
                           ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
-                          : never;
+                          : T extends 'sheet'
+                            ? Partial<
+                                Pick<
+                                  SheetFeature,
+                                  'sketch' | 'thickness' | 'radius' | 'width' | 'kFactor' | 'flip'
+                                >
+                              >
+                            : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -314,6 +340,7 @@ export function sketchesOf(f: Feature): Id[] {
   if (usesSketch(f)) return [f.sketch];
   if (f.type === 'loft') return f.sketches;
   if (f.type === 'sweep') return [f.sketch, f.path];
+  if (f.type === 'sheet') return [f.sketch];
   return [];
 }
 
@@ -344,6 +371,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     revolve: 'Revolve',
     loft: 'Loft',
     sweep: 'Sweep',
+    sheet: 'Sheet',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

@@ -91,6 +91,16 @@ sketch: a block, plate or soft-edged block (peg or disc for a circle), or on
 an existing solid a cut through, a pocket or a raised pad. Hover to preview,
 click to add it as one undo step.
 
+## Sheet metal
+
+Sketch the side view as connected lines that don't close (an L, a U, a Z),
+then pick Sheet metal. Every corner becomes a round bend of the bend radius,
+the sheet gets its thickness to one side of the lines (tick "other side" to
+flip it), and it is as wide as Width, centred on the sketch. Properties show
+the flat size, and Export flat pattern writes a DXF with the blank on layer
+CUT and the bend lines on layer BEND, unrolled with the K-factor. Holes cut
+into the sheet are not in the flat pattern yet.
+
 ## Variants
 
 One part can come in several sizes. Under Variables, press + beside

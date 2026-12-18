@@ -22,6 +22,7 @@ import {
   holeCenters,
   loft,
   sweep,
+  sheet,
   draft,
   thread,
   pattern,
@@ -128,6 +129,16 @@ export type FeatureSpec =
       sketch: string;
       /** The sketch with the path, by name or id. */
       path: string;
+    }
+  | {
+      type: 'sheet';
+      name?: string;
+      /** The open line path of the side view, by name or id. */
+      sketch: string;
+      thickness?: number;
+      radius?: number;
+      width?: number;
+      flip?: boolean;
     }
   | {
       type: 'mirror';
@@ -571,6 +582,19 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
       const base = sweep(doc, outline as SketchFeature, path as SketchFeature);
       return { ...base, name };
     }
+    case 'sheet': {
+      const side = resolveFeature(doc, spec.sketch);
+      if (side.type !== 'sketch') throw new CommandError(`${side.name} is not a sketch.`);
+      const base = sheet(doc, side);
+      return {
+        ...base,
+        name,
+        thickness: spec.thickness ?? base.thickness,
+        radius: spec.radius ?? base.radius,
+        width: spec.width ?? base.width,
+        flip: spec.flip ?? base.flip,
+      };
+    }
     case 'mirror': {
       const base = mirror(
         doc,
@@ -701,6 +725,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   revolve: ['name', 'suppressed', 'angle', 'axis'],
   loft: ['name', 'suppressed', 'sketches', 'ruled'],
   sweep: ['name', 'suppressed', 'sketch', 'path'],
+  sheet: ['name', 'suppressed', 'sketch', 'thickness', 'radius', 'width', 'kFactor', 'flip'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
   chamfer: ['name', 'suppressed', 'distance', 'edges'],
   shell: ['name', 'suppressed', 'thickness', 'faces'],
@@ -882,6 +907,16 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
         ...common,
         sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
         path: findFeature(doc, f.path)?.name ?? f.path,
+      };
+    case 'sheet':
+      return {
+        ...common,
+        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        thickness: f.thickness,
+        radius: f.radius,
+        width: f.width,
+        kFactor: f.kFactor,
+        flip: f.flip,
       };
     case 'mirror':
       return {

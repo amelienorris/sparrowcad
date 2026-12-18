@@ -16,3 +16,4 @@ export * from './branches.js';
 export * from './classroom.js';
 export * from './intents.js';
 export * from './courses.js';
+export * from './sheetmetal.js';

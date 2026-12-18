@@ -7,6 +7,7 @@ import {
   type RevolveFeature,
   type LoftFeature,
   type SweepFeature,
+  type SheetFeature,
   type ShellFeature,
   type DraftFeature,
   type ThreadFeature,
@@ -139,6 +140,21 @@ export function sweep(
     name: nextName(doc, 'sweep'),
     sketch: outline.id,
     path: path.id,
+  };
+}
+
+/** Sheet metal from a side-view sketch: 1.5 mm sheet, 40 mm wide. */
+export function sheet(doc: SparrowDocument, side: SketchFeature): SheetFeature {
+  return {
+    id: newId(),
+    type: 'sheet',
+    name: nextName(doc, 'sheet'),
+    sketch: side.id,
+    thickness: 1.5,
+    radius: 1.5,
+    width: 40,
+    kFactor: 0.44,
+    flip: false,
   };
 }
 
