@@ -7,6 +7,9 @@ import '@fontsource/inter/600.css';
 import '@fontsource/space-grotesk/500.css';
 import '@fontsource/space-grotesk/600.css';
 import './theme.css';
+import { registerApp } from './pwa/register';
+
+registerApp();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

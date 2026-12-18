@@ -4,6 +4,7 @@ import { usePrefs, type Prefs } from './prefs';
 import { startGeometry } from './geometry';
 import { Welcome } from './components/Welcome';
 import { Workspace } from './components/Workspace';
+import { UpdateBar } from './components/UpdateBar';
 let geometry: ReturnType<typeof startGeometry> | undefined;
 const getGeometry = () => (geometry ??= startGeometry((m) => console.error('[geometry]', m)));
 
@@ -30,6 +31,7 @@ export function App() {
           onReopenWelcome={() => setWelcome(true)}
         />
       )}
+      <UpdateBar />
       {welcome && (
         <div
           style={{

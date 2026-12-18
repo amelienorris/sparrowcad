@@ -63,6 +63,7 @@ import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import type { PaletteAction } from '../palette';
 import { readAutosave, writeAutosave } from '../autosave';
+import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
 
 const PLA_DENSITY = 1.24; // g/cm³
@@ -562,6 +563,7 @@ export function Workspace({
     return () => window.removeEventListener('keydown', onKey);
   }, [bus]);
 
+  const canInstall = useCanInstall();
   const paletteActions = (): PaletteAction[] => {
     const needsSolid = hasBody ? undefined : 'Make a solid first';
     const planes = [
@@ -702,6 +704,17 @@ export function Workspace({
         disabledReason: needsSolid,
         run: () => void exportAs('3mf'),
       },
+      ...(canInstall
+        ? [
+            {
+              id: 'file.install',
+              title: 'Install app',
+              group: 'File' as const,
+              keywords: ['offline', 'desktop', 'pwa', 'add to home screen'],
+              run: () => void install(),
+            },
+          ]
+        : []),
       {
         id: 'view.fit',
         title: 'Zoom to fit',
