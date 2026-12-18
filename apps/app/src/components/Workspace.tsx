@@ -66,6 +66,11 @@ import {
   MATERIALS,
   CAM_DEFAULTS,
   CamError,
+  PEG_DEFAULTS,
+  SplitError,
+  cutPieces,
+  write3mfObjects,
+  type SplitAdvice,
   type CamResult,
   type CamSettings,
   type Course,
@@ -120,6 +125,8 @@ import { MobileViewer } from './MobileViewer';
 import { DIRECTIONS, StrengthPanel, type StrengthSetup } from './StrengthPanel';
 import { cancelFea, runFea, stressColors } from '../fea';
 import { CncPanel } from './CncPanel';
+import { SplitPanel } from './SplitPanel';
+import { cancelSplit, runSplit, usePrinters } from '../split';
 import { CoeditPanel } from './CoeditPanel';
 import { useCoedit } from '../coedit';
 import { cancelCam, runCam } from '../cam';
@@ -266,6 +273,17 @@ export function Workspace({
     result: CamResult | null;
     error: { message: string; hint: string } | null;
   }>({ running: false, result: null, error: null });
+  // Split for printing: the printers, the plans for this body, and which is picked.
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [printers, setPrinters] = usePrinters();
+  const [pegsOn, setPegsOn] = useState(true);
+  const [split, setSplit] = useState<{
+    running: boolean;
+    advice: SplitAdvice | null;
+    error: { message: string; hint: string } | null;
+  }>({ running: false, advice: null, error: null });
+  const [splitPlan, setSplitPlan] = useState(0);
+  const [splitExporting, setSplitExporting] = useState(false);
   const [joinedClass, joinClass] = useJoinedClass();
   const [classroomOpen, setClassroomOpen] = useState(false);
   const closeClassroom = useCallback(() => setClassroomOpen(false), []);
@@ -1258,6 +1276,7 @@ export function Workspace({
         run: () => (
           setTutorOpen(false),
           setCncOpen(false),
+          setSplitOpen(false),
           setCoeditOpen(false),
           setStrengthOpen(true)
         ),
@@ -1270,6 +1289,7 @@ export function Workspace({
         run: () => (
           setStrengthOpen(false),
           setCncOpen(false),
+          setSplitOpen(false),
           setCoeditOpen(false),
           setTutorOpen(true)
         ),
@@ -1360,6 +1380,24 @@ export function Workspace({
         keywords: ['download', '3d print', 'printing', 'slicer'],
         disabledReason: needsSolid,
         run: () => void exportAs('3mf'),
+      },
+      {
+        id: 'file.export.split',
+        title: 'Split for printing',
+        group: 'File',
+        keywords: [
+          '3d print',
+          'too big',
+          'printer',
+          'bed',
+          'build volume',
+          'cut',
+          'pieces',
+          'pegs',
+          'connectors',
+        ],
+        disabledReason: needsSolid,
+        run: () => openSplit(),
       },
       {
         id: 'file.export.gcode',
@@ -1520,6 +1558,7 @@ export function Workspace({
   const openCnc = () => {
     setTutorOpen(false);
     setStrengthOpen(false);
+    setSplitOpen(false);
     setCoeditOpen(false);
     setCncOpen(true);
   };
@@ -1527,7 +1566,100 @@ export function Workspace({
     setTutorOpen(false);
     setStrengthOpen(false);
     setCncOpen(false);
+    setSplitOpen(false);
     setCoeditOpen(on);
+  };
+  const openSplit = () => {
+    setTutorOpen(false);
+    setStrengthOpen(false);
+    setCncOpen(false);
+    setCoeditOpen(false);
+    setSplitOpen(true);
+  };
+  const printer = printers.list.find((p) => p.id === printers.active) ?? printers.list[0]!;
+  // Find plans again a moment after the body, printer, pegs or stress result change.
+  const stressGrid = fea.result?.cellStress ?? null;
+  useEffect(() => {
+    if (!splitOpen || !bodyMesh) return;
+    setSplit((x) => ({ ...x, running: true }));
+    let live = true;
+    const t = setTimeout(() => {
+      runSplit({
+        mesh: bodyMesh,
+        bed: printer.bed,
+        stress: stressGrid,
+        pegs: pegsOn ? PEG_DEFAULTS : null,
+      }).then(
+        (advice) => {
+          if (!live) return;
+          setSplit({ running: false, advice, error: null });
+          setSplitPlan(0);
+        },
+        (e: unknown) =>
+          live &&
+          setSplit({
+            running: false,
+            advice: null,
+            error:
+              e instanceof SplitError
+                ? { message: e.message, hint: e.hint }
+                : { message: 'Finding splits stopped.', hint: String(e) },
+          }),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+      cancelSplit();
+    };
+  }, [splitOpen, bodyMesh, printer.bed, stressGrid, pegsOn]);
+  const chosenSplit = split.advice?.plans[splitPlan] ?? null;
+  // The chosen plan's cut planes, a little past the part on every side.
+  const bodyBox = result?.body?.measure?.bbox ?? null;
+  const splitPlanes = useMemo(() => {
+    if (!chosenSplit || !bodyBox) return null;
+    const pad = 4;
+    const lo = bodyBox.min.map((v) => v - pad);
+    const hi = bodyBox.max.map((v) => v + pad);
+    const out: number[] = [];
+    for (const c of chosenSplit.cuts) {
+      const [b, d] = [0, 1, 2].filter((x) => x !== c.axis) as [number, number];
+      for (const [u, v] of [
+        [lo[b]!, lo[d]!],
+        [hi[b]!, lo[d]!],
+        [hi[b]!, hi[d]!],
+        [lo[b]!, hi[d]!],
+      ]) {
+        const p = [0, 0, 0];
+        p[c.axis] = c.at;
+        p[b] = u!;
+        p[d] = v!;
+        out.push(...p);
+      }
+    }
+    return out.length ? new Float32Array(out) : null;
+  }, [chosenSplit, bodyBox]);
+  const exportPieces = async () => {
+    if (!chosenSplit || !result?.body) return;
+    setSplitExporting(true);
+    try {
+      const pieces = await cutPieces(geometry, result.body.shape, chosenSplit, doc.name);
+      const saved = await saveFile(
+        write3mfObjects(pieces, doc.name),
+        `${safeName(doc.name)}-pieces.3mf`,
+        THREEMF_MIME,
+        EXPORT_TYPES['3mf'],
+      );
+      if (saved) {
+        setNotice(`Exported ${pieces.length} pieces to ${saved.name}`);
+        learn(['export']);
+        setExported(true);
+      }
+    } catch (e) {
+      setError(`Could not cut the pieces: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSplitExporting(false);
+    }
   };
   useEffect(() => {
     try {
@@ -1915,6 +2047,15 @@ export function Workspace({
                       label="STL"
                       sub="For 3D printing, any slicer"
                     />
+                    <MenuItem
+                      uiId="export.split"
+                      onClick={() => {
+                        setExportOpen(false);
+                        openSplit();
+                      }}
+                      label="Split for printing"
+                      sub="Too big for your printer"
+                    />
                   </>
                 )}
                 {hasBody && (
@@ -1960,6 +2101,7 @@ export function Workspace({
             onClick={() => {
               setTutorOpen(false);
               setCncOpen(false);
+              setSplitOpen(false);
               setCoeditOpen(false);
               setStrengthOpen((o) => !o);
             }}
@@ -1975,6 +2117,7 @@ export function Workspace({
             onClick={() => {
               setStrengthOpen(false);
               setCncOpen(false);
+              setSplitOpen(false);
               setCoeditOpen(false);
               setTutorOpen((o) => !o);
             }}
@@ -2131,8 +2274,9 @@ export function Workspace({
                 )
               }
               cover={propsDrawer}
-              colors={strengthOpen && !picking ? stressTint : null}
+              colors={(strengthOpen || splitOpen) && !picking ? stressTint : null}
               paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
+              planes={splitOpen && !picking ? splitPlanes : null}
               keys={!editingSketch && !picking}
               onEmptyClick={() => {
                 if (picking) return;
@@ -2533,7 +2677,27 @@ export function Workspace({
           onClose={() => {
             setStrengthOpen(false);
             if (picking?.id.startsWith('strength:')) setPicking(null);
-            setFea((f) => ({ ...f, result: null }));
+          }}
+        />
+      )}
+      {splitOpen && (
+        <SplitPanel
+          printers={printers}
+          onPrinters={setPrinters}
+          advice={split.advice}
+          running={split.running}
+          error={split.error}
+          chosen={splitPlan}
+          onChoose={setSplitPlan}
+          pegs={pegsOn}
+          onPegs={setPegsOn}
+          hasStress={!!fea.result}
+          onCheckStrength={() => (setSplitOpen(false), setStrengthOpen(true))}
+          exporting={splitExporting}
+          onExport={() => void exportPieces()}
+          onClose={() => {
+            setSplitOpen(false);
+            cancelSplit();
           }}
         />
       )}

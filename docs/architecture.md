@@ -110,6 +110,17 @@
   that are reported as conflicts. Planar, concentric and fasten mates exist
   today. Exploded views are a 0 to 1 amount saved with the assembly.
 
+- **Split for printing.** `suggestSplits` (`packages/core/src/split.ts`) fills
+  the body with cubes and scores every layer boundary along X, Y and Z as a
+  place to cut: stress there from the last strength check (`cellStress`), a
+  small joint, or a step in the shape nearby. For each way the part can sit
+  on the bed it finds the fewest pieces per axis and picks the cheapest cuts
+  by dynamic programming, then places up to two pegs per joint where there is
+  solid all round. `cutPieces` makes the pieces with existing ops (boxes,
+  `cut`, `fuse`), so no protocol change; the app saves them as one 3MF with a
+  build transform per piece. Printers are kept on the device and nothing is
+  stored in the document: geometry is a cache, and so are the pieces.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.

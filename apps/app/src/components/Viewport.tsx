@@ -49,6 +49,8 @@ interface Props {
   colors?: Float32Array | null;
   /** Tool paths as line segments, pairs of xyz points; the body goes see-through under them. */
   paths?: Float32Array | null;
+  /** Cut planes to show, as quads: four xyz corners each, in order round the edge. */
+  planes?: Float32Array | null;
 }
 
 interface Scene {
@@ -66,6 +68,8 @@ interface Scene {
     /** The body faded so tool paths show through. */
     ghost: THREE.MeshStandardMaterial;
     path: THREE.LineBasicMaterial;
+    /** Cut planes, see-through. */
+    plane: THREE.MeshBasicMaterial;
     edge: THREE.LineBasicMaterial;
     sketch: THREE.LineBasicMaterial;
     hover: LineMaterial;
@@ -105,6 +109,7 @@ export function Viewport({
   selectedFaces,
   colors = null,
   paths = null,
+  planes = null,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -169,6 +174,12 @@ export function Viewport({
         depthWrite: false,
       }),
       path: new THREE.LineBasicMaterial(),
+      plane: new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
       edge: new THREE.LineBasicMaterial(),
       sketch: new THREE.LineBasicMaterial(),
       hover: new LineMaterial({ linewidth: 3 }),
@@ -259,6 +270,7 @@ export function Viewport({
     v.materials.face.color = c('--model');
     v.materials.ghost.color = c('--model');
     v.materials.path.color = c('--brand');
+    v.materials.plane.color = c('--brand');
     v.materials.edge.color = c('--model-edge');
     v.materials.sketch.color = c('--sel');
     v.materials.hover.color = c('--sel');
@@ -343,6 +355,35 @@ export function Viewport({
       g.dispose();
     };
   }, [paths]);
+
+  useEffect(() => {
+    const v = s.current;
+    if (!v || !planes) return;
+    const quads = planes.length / 12;
+    const fill = new THREE.BufferGeometry();
+    fill.setAttribute('position', new THREE.BufferAttribute(planes, 3));
+    fill.setIndex(
+      Array.from({ length: quads }, (_, q) => [0, 1, 2, 0, 2, 3].map((i) => q * 4 + i)).flat(),
+    );
+    const rim = new THREE.BufferGeometry();
+    rim.setAttribute('position', new THREE.BufferAttribute(planes, 3));
+    rim.setIndex(
+      Array.from({ length: quads }, (_, q) =>
+        [0, 1, 1, 2, 2, 3, 3, 0].map((i) => q * 4 + i),
+      ).flat(),
+    );
+    const group = new THREE.Group();
+    group.add(
+      new THREE.Mesh(fill, v.materials.plane),
+      new THREE.LineSegments(rim, v.materials.path),
+    );
+    v.scene.add(group);
+    return () => {
+      v.scene.remove(group);
+      fill.dispose();
+      rim.dispose();
+    };
+  }, [planes]);
 
   useEffect(() => {
     const v = s.current;

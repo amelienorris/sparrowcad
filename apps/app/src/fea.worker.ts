@@ -4,7 +4,7 @@ import { FeaError, solveStatic, type FeaInput } from '@sparrowcad/core';
 self.onmessage = (e: MessageEvent<FeaInput>) => {
   try {
     const r = solveStatic(e.data);
-    self.postMessage({ ok: r }, { transfer: [r.vertexStress.buffer] });
+    self.postMessage({ ok: r }, { transfer: [r.vertexStress.buffer, r.cellStress.values.buffer] });
   } catch (err) {
     self.postMessage({
       error:

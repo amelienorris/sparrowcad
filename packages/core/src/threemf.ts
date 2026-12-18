@@ -76,28 +76,49 @@ const num = (n: number) => String(Math.round(n * 1e6) / 1e6);
 
 /** Writes a mesh as a 3MF package with one object named after the part. */
 export function write3mf(mesh: IndexedMesh, name: string): Uint8Array {
-  const v: string[] = [];
-  for (let i = 0; i < mesh.vertices.length; i += 3)
-    v.push(
-      `<vertex x="${num(mesh.vertices[i]!)}" y="${num(mesh.vertices[i + 1]!)}" z="${num(mesh.vertices[i + 2]!)}"/>`,
-    );
-  const t: string[] = [];
-  for (let i = 0; i < mesh.triangles.length; i += 3)
-    t.push(
-      `<triangle v1="${mesh.triangles[i]}" v2="${mesh.triangles[i + 1]}" v3="${mesh.triangles[i + 2]}"/>`,
-    );
+  return write3mfObjects([{ mesh, name }], name);
+}
+
+/**
+ * Writes several meshes as one 3MF package, each its own object, placed on
+ * the bed by an optional build transform (12 numbers, 3MF order).
+ */
+export function write3mfObjects(
+  objects: readonly { mesh: IndexedMesh; name: string; transform?: readonly number[] }[],
+  title: string,
+): Uint8Array {
+  const body = objects.map(({ mesh, name }, o) => {
+    const v: string[] = [];
+    for (let i = 0; i < mesh.vertices.length; i += 3)
+      v.push(
+        `<vertex x="${num(mesh.vertices[i]!)}" y="${num(mesh.vertices[i + 1]!)}" z="${num(mesh.vertices[i + 2]!)}"/>`,
+      );
+    const t: string[] = [];
+    for (let i = 0; i < mesh.triangles.length; i += 3)
+      t.push(
+        `<triangle v1="${mesh.triangles[i]}" v2="${mesh.triangles[i + 1]}" v3="${mesh.triangles[i + 2]}"/>`,
+      );
+    return [
+      `<object id="${o + 1}" type="model" name="${xml(name)}"><mesh>`,
+      `<vertices>${v.join('')}</vertices>`,
+      `<triangles>${t.join('')}</triangles>`,
+      '</mesh></object>',
+    ].join('\n');
+  });
+  const items = objects.map(({ transform }, o) =>
+    transform
+      ? `<item objectid="${o + 1}" transform="${transform.map(num).join(' ')}"/>`
+      : `<item objectid="${o + 1}"/>`,
+  );
   const model = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
-    `<metadata name="Title">${xml(name)}</metadata>`,
+    `<metadata name="Title">${xml(title)}</metadata>`,
     '<metadata name="Application">SparrowCAD</metadata>',
     '<resources>',
-    `<object id="1" type="model" name="${xml(name)}"><mesh>`,
-    `<vertices>${v.join('')}</vertices>`,
-    `<triangles>${t.join('')}</triangles>`,
-    '</mesh></object>',
+    ...body,
     '</resources>',
-    '<build><item objectid="1"/></build>',
+    `<build>${items.join('')}</build>`,
     '</model>',
   ].join('\n');
   const types = [
