@@ -22,6 +22,7 @@ const PATHS = {
   pin: 'M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8',
   assembly:
     'M3 8l5-2.5L13 8l-5 2.5zM3 8v6l5 2.5V10.5M13 8v6l-5 2.5M11 15l5-2.5 5 2.5-5 2.5zM11 15v4l5 2.5 5-2.5v-4M16 17.5v4',
+  drawing: 'M3 5h18v14H3zM6 8h5v4H6zM6 15h5M14 8h4v4h-4zM14 15h4',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',

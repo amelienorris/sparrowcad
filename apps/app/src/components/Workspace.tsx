@@ -65,6 +65,7 @@ import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
+import { DrawingView } from './DrawingView';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -121,6 +122,8 @@ export function Workspace({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
+  const [drawingOpen, setDrawingOpen] = useState(false);
+  const closeDrawing = useCallback(() => setDrawingOpen(false), []);
   const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   const exportTrigger = () =>
@@ -206,6 +209,7 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+  const canDraw = doc.assembly ? doc.assembly.instances.length > 0 : hasBody;
   const revolveSketch =
     feature?.type === 'revolve' ? part.features.find((f) => f.id === feature.sketch) : undefined;
   let lineCount = 0;
@@ -827,6 +831,14 @@ export function Workspace({
         disabledReason: needsSolid,
         run: () => void exportAs('3mf'),
       },
+      {
+        id: 'file.drawing',
+        title: 'Make a drawing',
+        group: 'File',
+        keywords: ['2d', 'drawing', 'pdf', 'dxf', 'print', 'blueprint', 'views', 'sheet', 'laser'],
+        disabledReason: canDraw ? undefined : doc.assembly ? 'Insert a part first' : needsSolid,
+        run: () => setDrawingOpen(true),
+      },
       ...(canInstall
         ? [
             {
@@ -1140,7 +1152,7 @@ export function Workspace({
             <button
               className="btn cta"
               data-ui-id="header.export"
-              disabled={!hasBody}
+              disabled={!hasBody && !canDraw}
               aria-haspopup="menu"
               aria-expanded={exportOpen}
               aria-busy={exporting}
@@ -1166,23 +1178,36 @@ export function Workspace({
                   boxShadow: '0 12px 32px rgba(22,33,58,.18)',
                 }}
               >
+                {hasBody && (
+                  <>
+                    <MenuItem
+                      uiId="export.step"
+                      onClick={() => exportAs('step')}
+                      label="STEP"
+                      sub="For other CAD apps"
+                    />
+                    <MenuItem
+                      uiId="export.3mf"
+                      onClick={() => exportAs('3mf')}
+                      label="3MF"
+                      sub="For 3D printing, in mm"
+                    />
+                    <MenuItem
+                      uiId="export.stl"
+                      onClick={() => exportAs('stl')}
+                      label="STL"
+                      sub="For 3D printing, any slicer"
+                    />
+                  </>
+                )}
                 <MenuItem
-                  uiId="export.step"
-                  onClick={() => exportAs('step')}
-                  label="STEP"
-                  sub="For other CAD apps"
-                />
-                <MenuItem
-                  uiId="export.3mf"
-                  onClick={() => exportAs('3mf')}
-                  label="3MF"
-                  sub="For 3D printing, in mm"
-                />
-                <MenuItem
-                  uiId="export.stl"
-                  onClick={() => exportAs('stl')}
-                  label="STL"
-                  sub="For 3D printing, any slicer"
+                  uiId="export.drawing"
+                  onClick={() => {
+                    setExportOpen(false);
+                    setDrawingOpen(true);
+                  }}
+                  label="Drawing"
+                  sub="2D views as PDF or DXF"
                 />
                 {canShare() && (
                   <MenuItem
@@ -1583,6 +1608,15 @@ export function Workspace({
           </span>
         )}
       </footer>
+      {drawingOpen && (
+        <DrawingView
+          doc={doc}
+          rebuilder={rebuilder}
+          geometry={geometry}
+          onClose={closeDrawing}
+          onError={setError}
+        />
+      )}
       {/* One tip at a time: the coach tour comes first. */}
       {explain && !coach && <ExplainCard {...explain} />}
     </>

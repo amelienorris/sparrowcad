@@ -96,6 +96,9 @@ export const EXPORT_TYPES = {
   step: [{ description: 'STEP model', accept: { 'model/step': ['.step', '.stp'] } }],
   stl: [{ description: 'STL mesh', accept: { 'model/stl': ['.stl'] } }],
   '3mf': [{ description: '3MF model', accept: { 'model/3mf': ['.3mf'] } }],
+  pdf: [{ description: 'PDF drawing', accept: { 'application/pdf': ['.pdf'] } }],
+  dxf: [{ description: 'DXF drawing', accept: { 'image/vnd.dxf': ['.dxf'] } }],
+  svg: [{ description: 'SVG drawing', accept: { 'image/svg+xml': ['.svg'] } }],
 } satisfies Record<string, PickerTypes>;
 
 /** Opens a part. Returns its handle too where the browser gives one, so Save writes back. */
