@@ -649,9 +649,9 @@ describe('rebuild', () => {
     expect(r.status.get(c.id)).toMatchObject({
       state: 'error',
       message: 'The distance is too large for these edges.',
-      fix: { params: { distance: 4.5 } },
+      fix: { params: { distance: 4.9 } },
     });
-    bus.execute({ type: 'feature.update', id: c.id, params: { distance: 4.5 } });
+    bus.execute({ type: 'feature.update', id: c.id, params: { distance: 4.9 } });
     expect((await new Rebuilder(geometry).rebuild(bus.doc)).failed).toBeNull();
   });
 
@@ -1015,9 +1015,10 @@ describe('rebuild', () => {
     expect(r.status.get(h.id)).toMatchObject({
       state: 'error',
       message: 'The walls are too thick for this body.',
-      fix: { params: { thickness: 2 } },
+      hint: 'The thickest that builds is 9.9 mm.',
+      fix: { params: { thickness: 9.9 } },
     });
-    bus.execute({ type: 'feature.update', id: h.id, params: { thickness: 2 } });
+    bus.execute({ type: 'feature.update', id: h.id, params: { thickness: 9.9 } });
     expect((await rb.rebuild(bus.doc)).failed).toBeNull();
   });
 
@@ -1042,11 +1043,11 @@ describe('rebuild', () => {
     expect(r.status.get(f.id)).toEqual({
       state: 'error',
       message: 'The radius is too large for these edges.',
-      hint: 'Try 4.5 mm or less.',
-      fix: { label: 'Use 4.5 mm', params: { radius: 4.5 } },
+      hint: 'The largest that builds is 4.9 mm.',
+      fix: { label: 'Use 4.9 mm', params: { radius: 4.9 } },
     });
     // Applying the offered fix makes the part rebuild cleanly.
-    bus.execute({ type: 'feature.update', id: f.id, params: { radius: 4.5 } });
+    bus.execute({ type: 'feature.update', id: f.id, params: { radius: 4.9 } });
     const fixed = await new Rebuilder(geometry).rebuild(bus.doc);
     expect(fixed.failed).toBeNull();
     expect(r.body!.measure.volume).toBeCloseTo(8000, 3);

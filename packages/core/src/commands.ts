@@ -23,6 +23,7 @@ import {
   type SparrowDocument,
 } from './model.js';
 import type { Component, Instance, Mate, Placement } from './assembly.js';
+import { cleanProperties, type PartProperties } from './properties.js';
 import type { Branches } from './branches.js';
 
 /**
@@ -68,6 +69,11 @@ export type Command =
   /** Binds a feature setting or sketch dimension to an expression; null unbinds. */
   | { type: 'feature.bind'; id: Id; key: string; expr: string | null }
   | { type: 'document.rename'; name: string }
+  /**
+   * Sets a part's number, description and material: the document's own part,
+   * or an assembly component's copy. Null clears them.
+   */
+  | { type: 'properties.set'; component?: Id; properties: PartProperties | null }
   /**
    * Places a part in an assembly. Pass `component` to bring in a new part;
    * leave it out to place another copy of one already there.
@@ -314,6 +320,31 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       const old = next.name;
       next.name = name;
       return { doc: next, inverse: { type: 'document.rename', name: old } };
+    }
+    case 'properties.set': {
+      let props: PartProperties | null;
+      try {
+        props = cleanProperties(cmd.properties);
+      } catch (e) {
+        throw new CommandError((e as Error).message);
+      }
+      let part = next.part;
+      if (cmd.component) {
+        const comp = assemblyOf(next).components.find((c) => c.id === cmd.component);
+        if (!comp) throw new CommandError('That part is not in this assembly.');
+        part = comp.part;
+      }
+      const old = part.properties ?? null;
+      if (props) part.properties = props;
+      else delete part.properties;
+      return {
+        doc: next,
+        inverse: {
+          type: 'properties.set',
+          ...(cmd.component ? { component: cmd.component } : {}),
+          properties: old,
+        },
+      };
     }
     case 'assembly.insert': {
       const asm = assemblyOf(next);

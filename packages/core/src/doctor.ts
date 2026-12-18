@@ -1,6 +1,12 @@
 import type { Command } from './commands.js';
 import { applyCommand } from './commands.js';
-import type { Feature, Id, SketchFeature, SparrowDocument } from './model.js';
+import {
+  usesEdges,
+  type Feature,
+  type Id,
+  type SketchFeature,
+  type SparrowDocument,
+} from './model.js';
 import type { RebuildResult, Rebuilder } from './rebuild.js';
 import { ORIGIN, constraintRefs, type Sketch, type SketchId } from './sketch/model.js';
 
@@ -31,7 +37,7 @@ interface Candidate {
 export function tidy(v: number): number {
   if (v <= 0) return 0;
   const p = 10 ** (Math.floor(Math.log10(v)) - 1);
-  return Math.max(0.1, Math.round(v / p) * p);
+  return Math.max(0.1, Number((Math.round(v / p) * p).toPrecision(2)));
 }
 
 /** Sets one setting, unlinking it first if it follows an expression. */
@@ -119,7 +125,12 @@ export function closeGaps(sketch: Sketch): { sketch: Sketch; joined: number } | 
   return { sketch: { geometry, constraints }, joined: into.size };
 }
 
-function candidates(doc: SparrowDocument, f: Feature, result: RebuildResult): Candidate[] {
+function candidates(
+  doc: SparrowDocument,
+  f: Feature,
+  result: RebuildResult,
+  edges: readonly string[],
+): Candidate[] {
   const out: Candidate[] = [];
   const st = result.status.get(f.id);
   // The rebuilder's own suggestion comes first when it has one.
@@ -128,6 +139,18 @@ function candidates(doc: SparrowDocument, f: Feature, result: RebuildResult): Ca
       label: st.fix.label,
       commands: [{ type: 'feature.update', id: f.id, params: st.fix.params }],
     });
+  // Then leaving out the edges it blamed, at the size asked for.
+  if (st?.state === 'error' && st.edges?.length && usesEdges(f)) {
+    const bad = new Set(st.edges);
+    const names = (f.edges.kind === 'names' ? f.edges.names : edges).filter((n) => !bad.has(n));
+    if (names.length)
+      out.push({
+        label: `Leave out ${bad.size === 1 ? 'that edge' : `those ${bad.size} edges`}`,
+        commands: [
+          { type: 'feature.update', id: f.id, params: { edges: { kind: 'names', names } } },
+        ],
+      });
+  }
   const sketchOf = (id: Id) =>
     doc.part.features.find((x): x is SketchFeature => x.id === id && x.type === 'sketch');
   const gaps = (id: Id) => {
@@ -239,7 +262,13 @@ export async function findRepairs(
   if (!f) return [];
   const found: Repair[] = [];
   const seen = new Set<string>();
-  for (const c of candidates(doc, f, result)) {
+  const st = result.status.get(f.id);
+  const before = result.before.get(f.id);
+  const edges =
+    st?.state === 'error' && st.edges?.length && before
+      ? (await rebuilder.mesh(before)).edgeNames
+      : [];
+  for (const c of candidates(doc, f, result, edges)) {
     if (c.lastResort && found.length) break;
     const key = JSON.stringify(c.commands);
     if (seen.has(key) || seen.has(c.label)) continue;

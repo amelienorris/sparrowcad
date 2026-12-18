@@ -14,6 +14,8 @@ import {
   extrude,
   faceFrame,
   faceStarting,
+  findHardware,
+  seatPrefixOf,
   hardwareDescription,
   hardwarePart,
   insertHardware,
@@ -139,7 +141,12 @@ describe('hardware library', () => {
     expect(head[2]).toBeCloseTo(10, 4);
     expect(rotate(p.rotation, [0, 0, 1])[2]).toBeCloseTo(1, 6);
 
-    // A second bolt of the same size reuses the component.
+    // A second bolt of the same size reuses the component, seated by that part's own face.
+    const reused = findHardware(asm.doc.assembly!, spec)!;
+    expect(reused.part).toBe(a.components[1]!.part);
+    expect(faceStarting(boltMesh.faceNames, seatPrefixOf(reused.part)!)).toBe(
+      faceStarting(boltMesh.faceNames, built.seatFace),
+    );
     const again = insertHardware(asm.doc.assembly!, spec);
     asm.execute(again.commands);
     expect(asm.doc.assembly!.components).toHaveLength(2);

@@ -648,6 +648,8 @@ json Kernel::edgeOp(const json& req) {
   mk->Build();
   if (!mk->IsDone()) throw ServiceError("CONSTRUCTION_FAILED", op + " failed");
   const TopoDS_Shape result = mk->Shape();
+  // A size the edges can't take can also come back as an invalid solid.
+  if (!BRepCheck_Analyzer(result).IsValid()) throw ServiceError("CONSTRUCTION_FAILED", op + " failed");
   const std::string made = round ? "/round:" : "/bevel:";
   Names names = carryNames(
       *mk, result, {{src.shape, src.faces}},

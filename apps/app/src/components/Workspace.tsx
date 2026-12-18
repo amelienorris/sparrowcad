@@ -87,6 +87,7 @@ import {
   DEFAULT_PRINT,
   variantDocument,
   zipFiles,
+  densityOf,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -132,6 +133,7 @@ import { cancelFea, runFea, stressColors } from '../fea';
 import { CncPanel } from './CncPanel';
 import { SplitPanel } from './SplitPanel';
 import { MakeablePanel, findingColors, type MakeRules } from './MakeablePanel';
+import { PartPropsForm } from './PartProperties';
 import { cancelSplit, runSplit, usePrinters } from '../split';
 import { CoeditPanel } from './CoeditPanel';
 import { useCoedit } from '../coedit';
@@ -415,6 +417,9 @@ export function Workspace({
   const feature = part.features.find((f) => f.id === selected) ?? null;
   const status = result?.doc === shown ? result.status : undefined;
   const building = service === 'ready' && result?.doc !== shown;
+  // Edges the failed feature blames, marked in red on the last good body.
+  const failedStatus = result?.failed ? status?.get(result.failed) : undefined;
+  const blamedEdges = failedStatus?.state === 'error' ? (failedStatus.edges ?? null) : null;
 
   // Context tools: only what makes sense right now.
   const active = part.rollback === null ? part.features : part.features.slice(0, part.rollback);
@@ -753,6 +758,8 @@ export function Workspace({
   const [insertKey, setInsertKey] = useState(0);
   // Bumped to open the hardware library in the assembly workspace.
   const [hardwareKey, setHardwareKey] = useState(0);
+  // Bumped to open the parts list in the assembly workspace.
+  const [bomKey, setBomKey] = useState(0);
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
   // Below 1000 px the side panels slide over the viewport instead of squeezing it.
@@ -1293,6 +1300,20 @@ export function Workspace({
               group: 'Create' as const,
               keywords: ['bolt', 'screw', 'nut', 'washer', 'fastener', 'library', 'iso', 'metric'],
               run: () => setHardwareKey((k) => k + 1),
+            },
+            {
+              id: 'assembly.bom',
+              title: 'Parts list',
+              group: 'Edit' as const,
+              keywords: [
+                'bom',
+                'bill of materials',
+                'part number',
+                'material',
+                'csv',
+                'properties',
+              ],
+              run: () => setBomKey((k) => k + 1),
             },
           ]
         : editingIn
@@ -2398,6 +2419,7 @@ export function Workspace({
           onFit={() => setFitKey((k) => k + 1)}
           insertKey={insertKey}
           hardwareKey={hardwareKey}
+          bomKey={bomKey}
           overlays={overlays}
           onError={setError}
           onEditPart={editPart}
@@ -2488,6 +2510,7 @@ export function Workspace({
               }
               paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
               planes={splitOpen && !picking ? splitPlanes : null}
+              blamed={blamedEdges}
               keys={!editingSketch && !picking}
               onEmptyClick={() => {
                 if (picking) return;
@@ -2703,6 +2726,14 @@ export function Workspace({
             </button>
             <Properties
               feature={feature}
+              partPanel={
+                <PartPropsForm
+                  props={part.properties}
+                  onSet={(properties) =>
+                    run({ type: 'properties.set', properties }, 'Edit part properties')
+                  }
+                />
+              }
               status={feature ? status?.get(feature.id) : undefined}
               onChange={(params) =>
                 feature
@@ -2828,7 +2859,9 @@ export function Workspace({
         <span>Units: mm</span>
         {volume !== undefined && (
           <span style={{ fontFamily: 'var(--mono)' }}>
-            {(volume / 1000).toFixed(2)} cm³ · {((volume / 1000) * PLA_DENSITY).toFixed(1)} g PLA
+            {(volume / 1000).toFixed(2)} cm³ ·{' '}
+            {((volume / 1000) * (densityOf(part.properties?.material) ?? PLA_DENSITY)).toFixed(1)} g{' '}
+            {densityOf(part.properties?.material) ? part.properties!.material : 'PLA'}
           </span>
         )}
         {/* Engine details are for people who know what they mean. */}

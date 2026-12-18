@@ -142,6 +142,11 @@
   cutter, and holes deeper than a set multiple of their width. Findings are
   grouped by the feature whose generated names made the faces; a wall or
   corner between two features belongs to the later one.
+- **Part properties.** `part.properties` holds a part number, description
+  and material, set with one command (`properties.set`) on the document's
+  part or an assembly component, so a batch edit across an assembly is one
+  undo step. `partsList` fills the drawing's parts list and `bomCsv` the
+  CSV; hardware describes itself. A known material sets the weight shown.
 
 ## What comes next
 
