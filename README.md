@@ -51,6 +51,14 @@ copies a link that holds the whole part in the URL fragment, after the `#`.
 Browsers never send the fragment to the server, so nothing is uploaded. Opening
 a link puts your last session aside; "Reopen my last session" brings it back.
 
+## Assemblies
+
+Palette → "Make an assembly from this part" starts an assembly with the open
+part fixed in place. Insert part adds more `.spcad` parts. Mate, then a face on
+the part that stays and a face on the part to move, joins them: two flat faces
+make a planar mate, two round faces a concentric one. Explode spreads the parts
+apart. The assembly file keeps its own copy of each part.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and

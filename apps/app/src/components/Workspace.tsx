@@ -9,6 +9,9 @@ import {
 } from 'react';
 import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
 import {
+  IDENTITY,
+  createAssembly,
+  newId,
   chamfer as makeChamfer,
   shell as makeShell,
   draft as makeDraft,
@@ -61,6 +64,7 @@ import { Properties } from './Properties';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
+import { AssemblyMode } from './AssemblyMode';
 import type { PaletteAction } from '../palette';
 import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
@@ -435,6 +439,8 @@ export function Workspace({
     [doc, selected],
   );
 
+  // Bumped to make the assembly workspace insert a part.
+  const [insertKey, setInsertKey] = useState(0);
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
   // Below 1000 px the side panels slide over the viewport instead of squeezing it.
@@ -545,6 +551,25 @@ export function Workspace({
     } catch (e) {
       setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
     }
+  };
+  /** A new assembly holding this part, fixed in place, so more parts can be mated to it. */
+  const startAssembly = () => {
+    const next = createAssembly(`${doc.name} assembly`);
+    const component = { id: newId(), name: doc.name, part: doc.part };
+    next.assembly!.components.push(component);
+    next.assembly!.instances.push({
+      id: newId(),
+      name: `${doc.name} 1`,
+      component: component.id,
+      placement: IDENTITY,
+      fixed: true,
+    });
+    open(next);
+    fileHandle.current = null;
+    setOnDisk(false);
+    setSelected(null);
+    setFitKey((k) => k + 1);
+    setNotice('Made an assembly. Insert parts to mate them.');
   };
   const openFile = async () => {
     try {
@@ -735,6 +760,26 @@ export function Workspace({
         keywords: ['download', 'spcad', 'keep'],
         run: () => void save(),
       },
+      ...(doc.assembly
+        ? [
+            {
+              id: 'assembly.insert',
+              title: 'Insert part',
+              group: 'Create' as const,
+              keywords: ['add', 'component', 'assembly', 'part', 'file'],
+              run: () => setInsertKey((k) => k + 1),
+            },
+          ]
+        : [
+            {
+              id: 'file.assembly',
+              title: 'Make an assembly from this part',
+              group: 'File' as const,
+              keywords: ['assembly', 'assemble', 'mate', 'parts', 'combine', 'join'],
+              disabledReason: hasBody ? undefined : 'Make a solid first',
+              run: () => startAssembly(),
+            },
+          ]),
       {
         id: 'file.share',
         title: 'Copy share link',
@@ -937,6 +982,78 @@ export function Workspace({
   const volume = result?.body?.measure.volume;
   const failedCount = status ? [...status.values()].filter((s) => s.state === 'error').length : 0;
 
+  // Error and notice banners over the view, in either workspace.
+  const overlays = (
+    <>
+      {(error || service === 'failed') && (
+        <div
+          role="alert"
+          className="pop"
+          style={{
+            position: 'absolute',
+            // Centred without a transform, which the pop animation would override.
+            left: 0,
+            right: 0,
+            width: 'max-content',
+            maxWidth: 'calc(100% - 32px)',
+            margin: '0 auto',
+            bottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+            padding: '10px 14px',
+            borderRadius: 12,
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+            fontSize: 'var(--text-md)',
+          }}
+        >
+          <span style={{ color: 'var(--red)', display: 'flex' }}>
+            <Icon name="alert" />
+          </span>
+          {service === 'failed' ? 'The geometry engine could not start in this browser.' : error}
+          {error && (
+            <button className="btn ghost" style={{ height: 28 }} onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
+      {notice && !error && service !== 'failed' && (
+        <div
+          role="status"
+          data-ui-id="notice"
+          className="pop"
+          style={{
+            position: 'absolute',
+            // Centred without a transform, which the pop animation would override.
+            left: 0,
+            right: 0,
+            width: 'max-content',
+            maxWidth: 'calc(100% - 32px)',
+            margin: '0 auto',
+            bottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 14px',
+            borderRadius: 12,
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            boxShadow: '0 12px 32px rgba(22,33,58,.18)',
+            fontSize: 'var(--text-md)',
+          }}
+        >
+          <span style={{ color: 'var(--brand-strong)', display: 'flex' }}>
+            <Icon name="download" />
+          </span>
+          {notice}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <>
       <header
@@ -1094,359 +1211,307 @@ export function Workspace({
         </div>
       </header>
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
-        <div className="drawer drawer-left" data-open={treeOpen}>
-          <FeatureTree
-            part={part}
-            status={status}
-            selected={selected}
-            onSelect={setSelected}
-            onRollback={(position) => run({ type: 'part.rollback', position })}
-            onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
-            onDelete={(id) => run({ type: 'feature.remove', id })}
-            onMove={(id, to) => run({ type: 'feature.move', id, to })}
-            onRename={(id, name) => run({ type: 'feature.rename', id, name })}
-            onSetVariable={(name, expr) => run({ type: 'variable.set', name, expr })}
-            onEdit={(id) => {
-              setSelected(id);
-              if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
-            }}
-          />
-        </div>
-        <main
-          className={
-            [feature && !editingSketch && 'props-open', returning && 'returning']
-              .filter(Boolean)
-              .join(' ') || undefined
-          }
-          style={{
-            flex: 1,
-            position: 'relative',
-            minWidth: 0,
-            background: 'radial-gradient(circle at 50% 40%, var(--vp1) 0, var(--vp2) 100%)',
-          }}
-        >
-          <Viewport
-            mesh={picking?.mesh ?? result?.body?.mesh ?? null}
-            picking={
-              picking && {
-                kind: picking.kind,
-                picked: picking.picked,
-                onToggle: (name) =>
-                  setPicking((p) => {
-                    if (!p) return p;
-                    const picked = new Set(p.picked);
-                    if (!picked.delete(name)) picked.add(name);
-                    return { ...p, picked };
-                  }),
-              }
-            }
-            profiles={profiles}
-            theme={prefs.theme}
-            mouse={prefs.mouse}
-            fitKey={fitKey}
-            stale={building}
-            anchor={context.length ? anchor : null}
-            contextBar={
-              context.length > 0 && (
-                <div
-                  role="toolbar"
-                  aria-label="Next steps"
-                  data-ui-id="context"
-                  className="context-bar"
-                >
-                  {context.map((t) => (
-                    <button
-                      key={t.id}
-                      className="btn ghost toolbar-tool"
-                      data-ui-id={`context.${t.id}`}
-                      onClick={() => (setExplain(null), t.act())}
-                      title={explainOn ? undefined : t.label}
-                      aria-label={t.label}
-                      {...explainProps(t.id)}
-                    >
-                      <Icon name={t.icon} />
-                      <span>{t.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )
-            }
-            cover={propsDrawer}
-            keys={!editingSketch && !picking}
-            onEmptyClick={() => {
-              if (picking) return;
-              setSelected(null);
-              setTreeOpen(false);
-            }}
-          />
-          <button
-            className="btn icon narrow-only"
-            data-ui-id="viewport.tree"
-            aria-label={treeOpen ? 'Hide features' : 'Show features'}
-            aria-expanded={treeOpen}
-            title="Features"
-            onClick={() => setTreeOpen((o) => !o)}
-            style={{ position: 'absolute', left: 16, top: 16, zIndex: 1 }}
-          >
-            <Icon name="list" />
-          </button>
-          <div
-            role="toolbar"
-            aria-label="Tools"
-            className="vp-toolbar"
-            data-ui-id="toolbar"
-            style={{
-              position: 'absolute',
-              top: 16,
-              left: '50%',
-              transform: 'translateX(-50%)',
-              // Leaves room for the view buttons on the right; scrolls when the window is narrow.
-              maxWidth: 'calc(100% - 120px)',
-              overflowX: 'auto',
-              scrollbarWidth: 'thin',
-              display: 'flex',
-              gap: 2,
-              padding: 'var(--space-1)',
-              background: 'var(--surface)',
-              border: '1px solid var(--line)',
-              borderRadius: 12,
-              boxShadow: '0 6px 20px rgba(22,33,58,.08)',
-            }}
-          >
-            {tools.map((t) => (
-              // The wrapper takes the hover, so disabled tools explain themselves too.
-              <span
-                key={t.id}
-                style={{ display: 'flex', flex: 'none' }}
-                {...explainProps(t.id, !t.enabled)}
-              >
-                <button
-                  className={
-                    t.id === 'loft' ||
-                    t.id === 'sweep' ||
-                    t.id === 'mirror' ||
-                    t.id === 'draft' ||
-                    t.id === 'thread'
-                      ? 'btn ghost toolbar-tool minor'
-                      : 'btn ghost toolbar-tool'
-                  }
-                  data-ui-id={`toolbar.${t.id}`}
-                  disabled={!t.enabled}
-                  onClick={() => (setExplain(null), t.act())}
-                  aria-label={t.label}
-                  title={explainOn ? undefined : t.label}
-                  style={{ flex: 'none', whiteSpace: 'nowrap' }}
-                >
-                  <Icon name={t.icon} />
-                  {prefs.experience !== 'expert' && (
-                    <span className="toolbar-label">{t.label}</span>
-                  )}
-                </button>
-              </span>
-            ))}
-          </div>
-          <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
-            <button
-              className="btn icon"
-              data-ui-id="viewport.fit"
-              aria-label="Zoom to fit"
-              title="Zoom to fit (F)"
-              onClick={() => setFitKey((k) => k + 1)}
-            >
-              <Icon name="fit" />
-            </button>
-          </div>
-          {part.features.length === 0 && isLearner(prefs.experience) && !coach && (
-            <div
-              className="pop"
-              style={{
-                position: 'absolute',
-                left: '50%',
-                top: '50%',
-                transform: 'translate(-50%,-50%)',
-                textAlign: 'center',
-                pointerEvents: 'none',
+      {doc.assembly ? (
+        <AssemblyMode
+          doc={doc as typeof doc & { assembly: NonNullable<typeof doc.assembly> }}
+          run={run}
+          rebuilder={rebuilder}
+          ready={service === 'ready'}
+          prefs={prefs}
+          fitKey={fitKey}
+          onFit={() => setFitKey((k) => k + 1)}
+          insertKey={insertKey}
+          overlays={overlays}
+          onError={setError}
+        />
+      ) : (
+        <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+          <div className="drawer drawer-left" data-open={treeOpen}>
+            <FeatureTree
+              part={part}
+              status={status}
+              selected={selected}
+              onSelect={setSelected}
+              onRollback={(position) => run({ type: 'part.rollback', position })}
+              onSuppress={(id, suppressed) => run({ type: 'feature.suppress', id, suppressed })}
+              onDelete={(id) => run({ type: 'feature.remove', id })}
+              onMove={(id, to) => run({ type: 'feature.move', id, to })}
+              onRename={(id, name) => run({ type: 'feature.rename', id, name })}
+              onSetVariable={(name, expr) => run({ type: 'variable.set', name, expr })}
+              onEdit={(id) => {
+                setSelected(id);
+                if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
               }}
-            >
-              <p
-                style={{
-                  margin: 0,
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 22,
-                  fontWeight: 600,
-                }}
-              >
-                Start with a sketch
-              </p>
-              <p style={{ margin: '6px 0 0', fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
-                Then extrude it into a solid.
-              </p>
-            </div>
-          )}
-          {coach && <CoachMark key={coach.target} {...coach} onDismiss={endCoach} />}
-          {editingSketch && solver && (
-            <SketchEditor
-              key={editingSketch.id}
-              feature={editingSketch}
-              solver={solver}
-              learner={isLearner(prefs.experience)}
-              onCommit={(sketch, label) =>
-                run({ type: 'sketch.set', id: editingSketch.id, sketch }, label)
+            />
+          </div>
+          <main
+            className={
+              [feature && !editingSketch && 'props-open', returning && 'returning']
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
+            style={{
+              flex: 1,
+              position: 'relative',
+              minWidth: 0,
+              background: 'radial-gradient(circle at 50% 40%, var(--vp1) 0, var(--vp2) 100%)',
+            }}
+          >
+            <Viewport
+              mesh={picking?.mesh ?? result?.body?.mesh ?? null}
+              picking={
+                picking && {
+                  kind: picking.kind,
+                  picked: picking.picked,
+                  onToggle: (name) =>
+                    setPicking((p) => {
+                      if (!p) return p;
+                      const picked = new Set(p.picked);
+                      if (!picked.delete(name)) picked.add(name);
+                      return { ...p, picked };
+                    }),
+                }
               }
-              onBind={(key, expr, sketch) =>
-                run(
-                  [
-                    ...(sketch
-                      ? [{ type: 'sketch.set' as const, id: editingSketch.id, sketch }]
-                      : []),
-                    { type: 'feature.bind', id: editingSketch.id, key, expr },
-                  ],
-                  'Change dimension',
+              profiles={profiles}
+              theme={prefs.theme}
+              mouse={prefs.mouse}
+              fitKey={fitKey}
+              stale={building}
+              anchor={context.length ? anchor : null}
+              contextBar={
+                context.length > 0 && (
+                  <div
+                    role="toolbar"
+                    aria-label="Next steps"
+                    data-ui-id="context"
+                    className="context-bar"
+                  >
+                    {context.map((t) => (
+                      <button
+                        key={t.id}
+                        className="btn ghost toolbar-tool"
+                        data-ui-id={`context.${t.id}`}
+                        onClick={() => (setExplain(null), t.act())}
+                        title={explainOn ? undefined : t.label}
+                        aria-label={t.label}
+                        {...explainProps(t.id)}
+                      >
+                        <Icon name={t.icon} />
+                        <span>{t.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 )
               }
-              onDone={() => {
-                setEditing(null);
-                setFitKey((k) => k + 1);
+              cover={propsDrawer}
+              keys={!editingSketch && !picking}
+              onEmptyClick={() => {
+                if (picking) return;
+                setSelected(null);
+                setTreeOpen(false);
               }}
-              onMessage={setError}
             />
-          )}
-          {(error || service === 'failed') && (
+            <button
+              className="btn icon narrow-only"
+              data-ui-id="viewport.tree"
+              aria-label={treeOpen ? 'Hide features' : 'Show features'}
+              aria-expanded={treeOpen}
+              title="Features"
+              onClick={() => setTreeOpen((o) => !o)}
+              style={{ position: 'absolute', left: 16, top: 16, zIndex: 1 }}
+            >
+              <Icon name="list" />
+            </button>
             <div
-              role="alert"
-              className="pop"
+              role="toolbar"
+              aria-label="Tools"
+              className="vp-toolbar"
+              data-ui-id="toolbar"
               style={{
                 position: 'absolute',
-                // Centred without a transform, which the pop animation would override.
-                left: 0,
-                right: 0,
-                width: 'max-content',
-                maxWidth: 'calc(100% - 32px)',
-                margin: '0 auto',
-                bottom: 20,
+                top: 16,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                // Leaves room for the view buttons on the right; scrolls when the window is narrow.
+                maxWidth: 'calc(100% - 120px)',
+                overflowX: 'auto',
+                scrollbarWidth: 'thin',
                 display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--space-3)',
-                padding: '10px 14px',
-                borderRadius: 12,
+                gap: 2,
+                padding: 'var(--space-1)',
                 background: 'var(--surface)',
                 border: '1px solid var(--line)',
-                boxShadow: '0 12px 32px rgba(22,33,58,.18)',
-                fontSize: 'var(--text-md)',
-              }}
-            >
-              <span style={{ color: 'var(--red)', display: 'flex' }}>
-                <Icon name="alert" />
-              </span>
-              {service === 'failed'
-                ? 'The geometry engine could not start in this browser.'
-                : error}
-              {error && (
-                <button className="btn ghost" style={{ height: 28 }} onClick={() => setError(null)}>
-                  Dismiss
-                </button>
-              )}
-            </div>
-          )}
-          {notice && !error && service !== 'failed' && (
-            <div
-              role="status"
-              data-ui-id="notice"
-              className="pop"
-              style={{
-                position: 'absolute',
-                // Centred without a transform, which the pop animation would override.
-                left: 0,
-                right: 0,
-                width: 'max-content',
-                maxWidth: 'calc(100% - 32px)',
-                margin: '0 auto',
-                bottom: 20,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '10px 14px',
                 borderRadius: 12,
-                background: 'var(--surface)',
-                border: '1px solid var(--line)',
-                boxShadow: '0 12px 32px rgba(22,33,58,.18)',
-                fontSize: 'var(--text-md)',
+                boxShadow: '0 6px 20px rgba(22,33,58,.08)',
               }}
             >
-              <span style={{ color: 'var(--brand-strong)', display: 'flex' }}>
-                <Icon name="download" />
-              </span>
-              {notice}
+              {tools.map((t) => (
+                // The wrapper takes the hover, so disabled tools explain themselves too.
+                <span
+                  key={t.id}
+                  style={{ display: 'flex', flex: 'none' }}
+                  {...explainProps(t.id, !t.enabled)}
+                >
+                  <button
+                    className={
+                      t.id === 'loft' ||
+                      t.id === 'sweep' ||
+                      t.id === 'mirror' ||
+                      t.id === 'draft' ||
+                      t.id === 'thread'
+                        ? 'btn ghost toolbar-tool minor'
+                        : 'btn ghost toolbar-tool'
+                    }
+                    data-ui-id={`toolbar.${t.id}`}
+                    disabled={!t.enabled}
+                    onClick={() => (setExplain(null), t.act())}
+                    aria-label={t.label}
+                    title={explainOn ? undefined : t.label}
+                    style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                  >
+                    <Icon name={t.icon} />
+                    {prefs.experience !== 'expert' && (
+                      <span className="toolbar-label">{t.label}</span>
+                    )}
+                  </button>
+                </span>
+              ))}
             </div>
-          )}
-        </main>
-        <div
-          ref={propsDrawer}
-          className="drawer drawer-right"
-          data-open={!!feature && !editingSketch}
-        >
-          <button
-            className="btn ghost icon narrow-only drawer-close"
-            data-ui-id="properties.close"
-            aria-label="Close properties"
-            title="Close"
-            onClick={() => setSelected(null)}
-          >
-            <Icon name="close" />
-          </button>
-          <Properties
-            feature={feature}
-            status={feature ? status?.get(feature.id) : undefined}
-            onChange={(params) =>
-              feature
-                ? run(
+            <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
+              <button
+                className="btn icon"
+                data-ui-id="viewport.fit"
+                aria-label="Zoom to fit"
+                title="Zoom to fit (F)"
+                onClick={() => setFitKey((k) => k + 1)}
+              >
+                <Icon name="fit" />
+              </button>
+            </div>
+            {part.features.length === 0 && isLearner(prefs.experience) && !coach && (
+              <div
+                className="pop"
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  transform: 'translate(-50%,-50%)',
+                  textAlign: 'center',
+                  pointerEvents: 'none',
+                }}
+              >
+                <p
+                  style={{
+                    margin: 0,
+                    fontFamily: 'var(--font-display)',
+                    fontSize: 22,
+                    fontWeight: 600,
+                  }}
+                >
+                  Start with a sketch
+                </p>
+                <p style={{ margin: '6px 0 0', fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
+                  Then extrude it into a solid.
+                </p>
+              </div>
+            )}
+            {coach && <CoachMark key={coach.target} {...coach} onDismiss={endCoach} />}
+            {editingSketch && solver && (
+              <SketchEditor
+                key={editingSketch.id}
+                feature={editingSketch}
+                solver={solver}
+                learner={isLearner(prefs.experience)}
+                onCommit={(sketch, label) =>
+                  run({ type: 'sketch.set', id: editingSketch.id, sketch }, label)
+                }
+                onBind={(key, expr, sketch) =>
+                  run(
                     [
-                      { type: 'feature.update', id: feature.id, params },
-                      ...unbound(feature, params),
+                      ...(sketch
+                        ? [{ type: 'sketch.set' as const, id: editingSketch.id, sketch }]
+                        : []),
+                      { type: 'feature.bind', id: editingSketch.id, key, expr },
                     ],
-                    `Edit ${feature.name}`,
+                    'Change dimension',
                   )
-                : false
-            }
-            onBind={(key, expr) =>
-              feature
-                ? run({ type: 'feature.bind', id: feature.id, key, expr }, `Edit ${feature.name}`)
-                : false
-            }
-            onPreview={(params) =>
-              setPreview(
-                feature && params ? { type: 'feature.update', id: feature.id, params } : null,
-              )
-            }
-            measure={result?.body?.measure ?? null}
-            onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
-            editing={editing === feature?.id}
-            onEditSketch={() => feature && setEditing(feature.id)}
-            picking={picking && picking.id === feature?.id ? picking.picked.size : null}
-            onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
-            onCancelPick={() => setPicking(null)}
-            axisLines={axisLines}
-            sketchNames={part.features
-              .slice(
-                0,
-                Math.max(
+                }
+                onDone={() => {
+                  setEditing(null);
+                  setFitKey((k) => k + 1);
+                }}
+                onMessage={setError}
+              />
+            )}
+            {overlays}
+          </main>
+          <div
+            ref={propsDrawer}
+            className="drawer drawer-right"
+            data-open={!!feature && !editingSketch}
+          >
+            <button
+              className="btn ghost icon narrow-only drawer-close"
+              data-ui-id="properties.close"
+              aria-label="Close properties"
+              title="Close"
+              onClick={() => setSelected(null)}
+            >
+              <Icon name="close" />
+            </button>
+            <Properties
+              feature={feature}
+              status={feature ? status?.get(feature.id) : undefined}
+              onChange={(params) =>
+                feature
+                  ? run(
+                      [
+                        { type: 'feature.update', id: feature.id, params },
+                        ...unbound(feature, params),
+                      ],
+                      `Edit ${feature.name}`,
+                    )
+                  : false
+              }
+              onBind={(key, expr) =>
+                feature
+                  ? run({ type: 'feature.bind', id: feature.id, key, expr }, `Edit ${feature.name}`)
+                  : false
+              }
+              onPreview={(params) =>
+                setPreview(
+                  feature && params ? { type: 'feature.update', id: feature.id, params } : null,
+                )
+              }
+              measure={result?.body?.measure ?? null}
+              onRename={(name) => feature && run({ type: 'feature.rename', id: feature.id, name })}
+              editing={editing === feature?.id}
+              onEditSketch={() => feature && setEditing(feature.id)}
+              picking={picking && picking.id === feature?.id ? picking.picked.size : null}
+              onPickEdges={(on) => (on ? feature && void startPicking(feature) : finishPicking())}
+              onCancelPick={() => setPicking(null)}
+              axisLines={axisLines}
+              sketchNames={part.features
+                .slice(
                   0,
-                  part.features.findIndex((f) => f.id === feature?.id),
-                ),
-              )
-              .filter((f) => f.type === 'sketch')
-              .map((f) => ({ id: f.id, name: f.name }))}
-            patternSeeds={
-              feature?.type === 'pattern' || feature?.type === 'mirror'
-                ? feature.features.map(
-                    (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
-                  )
-                : []
-            }
-          />
+                  Math.max(
+                    0,
+                    part.features.findIndex((f) => f.id === feature?.id),
+                  ),
+                )
+                .filter((f) => f.type === 'sketch')
+                .map((f) => ({ id: f.id, name: f.name }))}
+              patternSeeds={
+                feature?.type === 'pattern' || feature?.type === 'mirror'
+                  ? feature.features.map(
+                      (id) => part.features.find((f) => f.id === id)?.name ?? 'missing',
+                    )
+                  : []
+              }
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {paletteOpen && (
         <CommandPalette actions={paletteActions()} onClose={() => setPaletteOpen(false)} />

@@ -1,0 +1,1012 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  IDENTITY,
+  applyPlacement,
+  axisAngle,
+  explodeOffsets,
+  faceFrame,
+  newId,
+  quatMul,
+  rotate,
+  solveMates,
+  type Assembly,
+  type Command,
+  type Component,
+  type Id,
+  type Instance,
+  type Mate,
+  type MateStatus,
+  type MateType,
+  type Placement,
+  type Rebuilder,
+  type SparrowDocument,
+  type V3,
+} from '@sparrowcad/core';
+import type { MeshData } from '@sparrowcad/protocol';
+import type { Prefs } from '../prefs';
+import { pickDocument } from '../files';
+import { Icon, type IconName } from './Icon';
+import { Check, NumberField, Select } from './Properties';
+import { Viewport } from './Viewport';
+
+/** Joins an instance id and a face name into one name for the combined mesh. */
+const SEP = '|';
+const split = (name: string) => {
+  const at = name.indexOf(SEP);
+  return { instance: name.slice(0, at), face: name.slice(at + 1) };
+};
+
+const TYPE_LABEL: Record<MateType, string> = {
+  planar: 'Planar',
+  concentric: 'Concentric',
+  fasten: 'Fasten',
+};
+
+const STATUS_TEXT: Record<Exclude<MateStatus, 'ok'>, string> = {
+  conflict: "Can't hold with the other mates",
+  'missing-face': 'A face it used is gone',
+  'wrong-face': 'Needs flat faces for planar or fasten, round faces for concentric',
+};
+
+type Selection = { kind: 'instance'; id: Id } | { kind: 'mate'; id: Id } | null;
+
+/**
+ * The assembly workspace: parts and mates on the left, the assembled view in
+ * the middle, the selected part or mate on the right. Each part is rebuilt
+ * from its own feature history; mates are solved from the faces' geometry.
+ */
+export function AssemblyMode({
+  doc,
+  run,
+  rebuilder,
+  ready,
+  prefs,
+  fitKey,
+  onFit,
+  insertKey,
+  overlays,
+  onError,
+}: {
+  doc: SparrowDocument & { assembly: Assembly };
+  run: (commands: Command | Command[], label?: string) => boolean;
+  rebuilder: Rebuilder;
+  ready: boolean;
+  prefs: Prefs;
+  fitKey: number;
+  onFit: () => void;
+  /** Bumped by the palette to insert a part. */
+  insertKey: number;
+  /** Error and notice banners, shown over the view. */
+  overlays: ReactNode;
+  onError: (message: string) => void;
+}) {
+  const asm = doc.assembly;
+  const [selection, setSelection] = useState<Selection>(null);
+  const [mating, setMating] = useState<string[] | null>(null);
+  const [explodePreview, setExplodePreview] = useState<number | null>(null);
+  const meshes = useComponentMeshes(doc, rebuilder, ready, onError);
+
+  const instance =
+    selection?.kind === 'instance' ? asm.instances.find((i) => i.id === selection.id) : undefined;
+  const mate =
+    selection?.kind === 'mate' ? asm.mates.find((m) => m.id === selection.id) : undefined;
+
+  const meshOf = (instanceId: Id): MeshData | undefined => {
+    const inst = asm.instances.find((i) => i.id === instanceId);
+    const comp = inst && asm.components.find((c) => c.id === inst.component);
+    return comp ? meshes.get(comp.part) : undefined;
+  };
+
+  const world = useMemo(
+    () => assemble(asm, (c) => meshes.get(c.part), explodePreview),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [asm, meshes, explodePreview],
+  );
+
+  const insert = async () => {
+    try {
+      const file = await pickDocument();
+      if (!file) return;
+      if (file.doc.assembly)
+        return onError('An assembly cannot go inside another yet. Pick a part.');
+      const component: Component = { id: newId(), name: file.doc.name, part: file.doc.part };
+      const inst: Instance = {
+        id: newId(),
+        name: nextInstanceName(asm, file.doc.name),
+        component: component.id,
+        placement: { ...IDENTITY, position: [world.box ? world.box.max[0] + 40 : 0, 0, 0] },
+        ...(asm.instances.length ? {} : { fixed: true }),
+      };
+      if (run({ type: 'assembly.insert', component, instance: inst }))
+        setSelection({ kind: 'instance', id: inst.id });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const lastInsert = useRef(insertKey);
+  useEffect(() => {
+    if (insertKey === lastInsert.current) return;
+    lastInsert.current = insertKey;
+    void insert();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [insertKey]);
+
+  const copy = (inst: Instance) => {
+    const box = world.boxes.get(inst.id);
+    const width = box ? box.max[0] - box.min[0] : 40;
+    const next: Instance = {
+      id: newId(),
+      name: nextInstanceName(asm, componentName(asm, inst)),
+      component: inst.component,
+      placement: {
+        ...inst.placement,
+        position: [
+          inst.placement.position[0] + width + 10,
+          ...inst.placement.position.slice(1),
+        ] as V3,
+      },
+    };
+    if (run({ type: 'assembly.insert', instance: next }))
+      setSelection({ kind: 'instance', id: next.id });
+  };
+
+  const pick = (name: string) => {
+    if (!mating) return;
+    if (mating.includes(name)) return setMating(mating.filter((n) => n !== name));
+    const first = mating[0];
+    if (!first) return setMating([name]);
+    const a = split(first);
+    const b = split(name);
+    if (a.instance === b.instance) return onError('Pick the second face on another part.');
+    const fa = faceFrame(meshOf(a.instance)!, a.face);
+    const fb = faceFrame(meshOf(b.instance)!, b.face);
+    const type: MateType | null =
+      fa?.kind === 'plane' && fb?.kind === 'plane'
+        ? 'planar'
+        : fa?.kind === 'cylinder' && fb?.kind === 'cylinder'
+          ? 'concentric'
+          : null;
+    setMating(null);
+    if (!type) return onError('Pick two flat faces or two round faces.');
+    const m: Mate = { id: newId(), name: nextMateName(asm), type, a, b };
+    if (run({ type: 'mate.add', mate: m })) setSelection({ kind: 'mate', id: m.id });
+  };
+
+  // Escape stops picking.
+  useEffect(() => {
+    if (!mating) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMating(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mating]);
+
+  const selectedFaces = useMemo(() => {
+    if (instance) return (n: string) => n.startsWith(instance.id + SEP);
+    if (mate) {
+      const names = new Set([mate.a, mate.b].map((r) => r.instance + SEP + r.face));
+      return (n: string) => names.has(n);
+    }
+    return null;
+  }, [instance, mate]);
+
+  const explode = explodePreview ?? asm.explode ?? 0;
+  const keyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const building = asm.components.some((c) => !meshes.has(c.part));
+
+  return (
+    <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+      <AssemblyTree
+        asm={asm}
+        status={world.status}
+        selection={selection}
+        onSelect={setSelection}
+        onRemove={(id) => {
+          if (run({ type: 'instance.remove', id })) setSelection(null);
+        }}
+        onFix={(id, fixed) => run({ type: 'instance.update', id, params: { fixed } })}
+        onRemoveMate={(id) => {
+          if (run({ type: 'mate.remove', id })) setSelection(null);
+        }}
+      />
+      <main
+        style={{
+          flex: 1,
+          position: 'relative',
+          minWidth: 0,
+          background: 'radial-gradient(circle at 50% 40%, var(--vp1) 0, var(--vp2) 100%)',
+        }}
+      >
+        <Viewport
+          mesh={world.mesh}
+          profiles={[]}
+          theme={prefs.theme}
+          mouse={prefs.mouse}
+          fitKey={fitKey}
+          stale={building}
+          picking={
+            mating && {
+              kind: 'faces',
+              picked: new Set(mating),
+              onToggle: pick,
+            }
+          }
+          selectedFaces={selectedFaces}
+          onFaceClick={(name) => setSelection({ kind: 'instance', id: split(name).instance })}
+          onEmptyClick={() => setSelection(null)}
+          keys={!mating}
+        />
+        <div
+          role="toolbar"
+          aria-label="Assembly tools"
+          className="vp-toolbar"
+          data-ui-id="toolbar"
+          style={{
+            position: 'absolute',
+            top: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            maxWidth: 'calc(100% - 120px)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            padding: 'var(--space-1)',
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            borderRadius: 12,
+            boxShadow: '0 6px 20px rgba(22,33,58,.08)',
+          }}
+        >
+          <Tool id="insert" icon="insert" label="Insert part" onClick={() => void insert()} />
+          <Tool
+            id="mate"
+            icon="mate"
+            label="Mate"
+            active={!!mating}
+            disabled={asm.instances.length < 2 || building}
+            title={asm.instances.length < 2 ? 'Insert two parts first' : 'Mate'}
+            onClick={() => setMating(mating ? null : [])}
+          />
+          <label
+            title="Explode"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '0 10px',
+              fontSize: 'var(--text-md)',
+              fontWeight: 500,
+            }}
+          >
+            <Icon name="explode" />
+            <span>Explode</span>
+            <input
+              type="range"
+              className="slider"
+              data-ui-id="toolbar.explode"
+              aria-label="Explode"
+              min={0}
+              max={1}
+              step={0.05}
+              value={explode}
+              disabled={asm.instances.length < 2}
+              onChange={(e) => setExplodePreview(Number(e.target.value))}
+              onPointerUp={(e) => commitExplode(Number(e.currentTarget.value))}
+              onKeyUp={(e) => {
+                // Arrow keys settle into one undo step once they stop.
+                const v = Number(e.currentTarget.value);
+                clearTimeout(keyTimer.current);
+                keyTimer.current = setTimeout(() => commitExplode(v), 500);
+              }}
+              style={{ width: 110, ['--fill' as string]: `${explode * 100}%` }}
+            />
+          </label>
+        </div>
+        {mating && (
+          <div
+            role="status"
+            data-ui-id="mate.hint"
+            className="pop"
+            style={{
+              position: 'absolute',
+              top: 72,
+              left: 0,
+              right: 0,
+              width: 'max-content',
+              margin: '0 auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '8px 8px 8px 14px',
+              borderRadius: 12,
+              background: 'var(--ink)',
+              color: 'var(--surface)',
+              fontSize: 'var(--text-md)',
+            }}
+          >
+            {mating.length
+              ? 'Now a face on the part to move'
+              : 'Pick a face on the part that stays'}
+            <button
+              className="btn ghost"
+              style={{ color: 'inherit' }}
+              onClick={() => setMating(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+        <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
+          <button
+            className="btn icon"
+            data-ui-id="viewport.fit"
+            aria-label="Zoom to fit"
+            title="Zoom to fit (F)"
+            onClick={onFit}
+          >
+            <Icon name="fit" />
+          </button>
+        </div>
+        {!asm.instances.length && (
+          <div
+            data-ui-id="assembly.empty"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 12,
+              pointerEvents: 'none',
+            }}
+          >
+            <span style={{ color: 'var(--muted)' }}>Insert a part to start.</span>
+            <button
+              className="btn cta"
+              data-ui-id="assembly.insertFirst"
+              style={{ pointerEvents: 'auto' }}
+              onClick={() => void insert()}
+            >
+              <Icon name="insert" /> Insert part
+            </button>
+          </div>
+        )}
+        {overlays}
+      </main>
+      <aside
+        aria-label="Properties"
+        data-ui-id="properties"
+        style={{
+          width: 296,
+          flex: 'none',
+          background: 'var(--surface)',
+          borderLeft: '1px solid var(--line)',
+          overflowY: 'auto',
+          padding: 'var(--space-4)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-4)',
+        }}
+      >
+        {instance ? (
+          <InstanceProps
+            key={instance.id}
+            asm={asm}
+            inst={instance}
+            mated={asm.mates.some(
+              (m) => m.a.instance === instance.id || m.b.instance === instance.id,
+            )}
+            run={run}
+            onCopy={() => copy(instance)}
+          />
+        ) : mate ? (
+          <MateProps
+            key={mate.id}
+            asm={asm}
+            mate={mate}
+            status={world.status.get(mate.id)}
+            run={run}
+            onDelete={() => run({ type: 'mate.remove', id: mate.id }) && setSelection(null)}
+          />
+        ) : (
+          <p style={{ color: 'var(--muted)', margin: 0, fontSize: 'var(--text-md)' }}>
+            Select a part or a mate to edit it.
+          </p>
+        )}
+      </aside>
+    </div>
+  );
+
+  function commitExplode(v: number) {
+    setExplodePreview(null);
+    if (v !== (asm.explode ?? 0)) run({ type: 'assembly.explode', amount: v });
+  }
+}
+
+function Tool({
+  id,
+  icon,
+  label,
+  onClick,
+  disabled,
+  active,
+  title,
+}: {
+  id: string;
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  title?: string;
+}) {
+  return (
+    <button
+      className="btn ghost toolbar-tool"
+      data-ui-id={`toolbar.${id}`}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      title={title ?? label}
+      aria-label={label}
+      style={{
+        flex: 'none',
+        whiteSpace: 'nowrap',
+        background: active ? 'var(--minttint)' : undefined,
+      }}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+/** Rebuilds each component's part once, keyed by the part object, so unchanged parts are reused. */
+function useComponentMeshes(
+  doc: SparrowDocument & { assembly: Assembly },
+  rebuilder: Rebuilder,
+  ready: boolean,
+  onError: (m: string) => void,
+) {
+  const [meshes, setMeshes] = useState(() => new Map<object, MeshData>());
+  const asked = useRef(new Set<object>());
+  useEffect(() => {
+    if (!ready) return;
+    for (const c of doc.assembly.components) {
+      if (asked.current.has(c.part)) continue;
+      asked.current.add(c.part);
+      const partDoc: SparrowDocument = { ...doc, part: c.part };
+      delete partDoc.assembly;
+      void rebuilder.rebuild(partDoc).then(
+        (r) => {
+          if (!r.body) return onError(`${c.name} has no solid to show.`);
+          setMeshes((m) => new Map(m).set(c.part, r.body!.mesh));
+        },
+        (e: unknown) => onError(`${c.name} could not be rebuilt: ${String(e)}`),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.assembly.components, ready, rebuilder]);
+  return meshes as Map<Component['part'], MeshData>;
+}
+
+interface World {
+  mesh: MeshData | null;
+  placements: Map<Id, Placement>;
+  status: Map<Id, MateStatus>;
+  boxes: Map<Id, { min: V3; max: V3 }>;
+  box: { min: V3; max: V3 } | null;
+}
+
+/** Solves the mates, applies the explode and joins every part into one mesh in world space. */
+function assemble(
+  asm: Assembly,
+  meshOf: (c: Component) => MeshData | undefined,
+  explodePreview: number | null,
+): World {
+  const comp = new Map(asm.components.map((c) => [c.id, c]));
+  const instMesh = (id: Id) => {
+    const inst = asm.instances.find((i) => i.id === id);
+    const c = inst && comp.get(inst.component);
+    return c ? meshOf(c) : undefined;
+  };
+  const solved = solveMates(asm, (r) => {
+    const m = instMesh(r.instance);
+    return m ? faceFrame(m, r.face) : null;
+  });
+  // Only mates whose parts have meshes can be judged yet.
+  for (const m of asm.mates)
+    if (!instMesh(m.a.instance) || !instMesh(m.b.instance)) solved.status.delete(m.id);
+
+  const boxes = new Map<Id, { min: V3; max: V3 }>();
+  for (const inst of asm.instances) {
+    const m = instMesh(inst.id);
+    if (m) boxes.set(inst.id, worldBox(m, solved.placements.get(inst.id)!));
+  }
+  const all = [...boxes.values()];
+  const box = all.length
+    ? {
+        min: [0, 1, 2].map((k) => Math.min(...all.map((b) => b.min[k]!))) as V3,
+        max: [0, 1, 2].map((k) => Math.max(...all.map((b) => b.max[k]!))) as V3,
+      }
+    : null;
+  const size = box ? Math.hypot(...box.max.map((v, k) => v - box.min[k]!)) : 0;
+  const centres = new Map(
+    [...boxes].map(([id, b]) => [id, b.min.map((v, k) => (v + b.max[k]!) / 2) as V3]),
+  );
+  const offsets = explodeOffsets(asm, centres, size * 0.6, explodePreview ?? asm.explode ?? 0);
+
+  const parts: { prefix: string; mesh: MeshData; placement: Placement }[] = [];
+  for (const inst of asm.instances) {
+    const m = instMesh(inst.id);
+    if (!m) continue;
+    const p = solved.placements.get(inst.id)!;
+    const o = offsets.get(inst.id);
+    parts.push({
+      prefix: inst.id + SEP,
+      mesh: m,
+      placement: o ? { ...p, position: p.position.map((v, k) => v + o[k]!) as V3 } : p,
+    });
+  }
+  return {
+    mesh: parts.length ? combine(parts) : null,
+    placements: solved.placements,
+    status: solved.status,
+    boxes,
+    box,
+  };
+}
+
+function worldBox(m: MeshData, p: Placement) {
+  const min: V3 = [Infinity, Infinity, Infinity];
+  const max: V3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < m.positions.length; i += 3) {
+    const w = applyPlacement(p, [m.positions[i]!, m.positions[i + 1]!, m.positions[i + 2]!]);
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k]!, w[k]!);
+      max[k] = Math.max(max[k]!, w[k]!);
+    }
+  }
+  return { min, max };
+}
+
+/** One mesh from many, moved into place, with names prefixed by their instance. */
+export function combine(
+  parts: { prefix: string; mesh: MeshData; placement: Placement }[],
+): MeshData {
+  let nv = 0;
+  let ni = 0;
+  let ne = 0;
+  for (const { mesh } of parts) {
+    nv += mesh.positions.length;
+    ni += mesh.indices.length;
+    ne += mesh.edges.length;
+  }
+  const positions = new Float32Array(nv);
+  const normals = new Float32Array(nv);
+  const indices = new Uint32Array(ni);
+  const edges = new Float32Array(ne);
+  const faceRanges: number[] = [];
+  const faceNames: string[] = [];
+  const edgeRanges: number[] = [];
+  const edgeNames: string[] = [];
+  let v = 0;
+  let i = 0;
+  let e = 0;
+  for (const { prefix, mesh, placement } of parts) {
+    const base = v / 3;
+    for (let k = 0; k < mesh.positions.length; k += 3) {
+      const p = applyPlacement(placement, [
+        mesh.positions[k]!,
+        mesh.positions[k + 1]!,
+        mesh.positions[k + 2]!,
+      ]);
+      const n = rotate(placement.rotation, [
+        mesh.normals[k]!,
+        mesh.normals[k + 1]!,
+        mesh.normals[k + 2]!,
+      ]);
+      positions.set(p, v + k);
+      normals.set(n, v + k);
+    }
+    for (let k = 0; k < mesh.indices.length; k++) indices[i + k] = mesh.indices[k]! + base;
+    for (let k = 0; k < mesh.edges.length; k += 3)
+      edges.set(
+        applyPlacement(placement, [mesh.edges[k]!, mesh.edges[k + 1]!, mesh.edges[k + 2]!]),
+        e + k,
+      );
+    for (let f = 0; f < mesh.faceNames.length; f++) {
+      faceRanges.push(mesh.faceRanges[f * 2]! + i, mesh.faceRanges[f * 2 + 1]!);
+      faceNames.push(prefix + mesh.faceNames[f]);
+    }
+    for (let f = 0; f < mesh.edgeNames.length; f++) {
+      edgeRanges.push(mesh.edgeRanges[f * 2]! + e / 6, mesh.edgeRanges[f * 2 + 1]!);
+      edgeNames.push(prefix + mesh.edgeNames[f]);
+    }
+    v += mesh.positions.length;
+    i += mesh.indices.length;
+    e += mesh.edges.length;
+  }
+  return {
+    positions,
+    normals,
+    indices,
+    edges,
+    faceRanges: new Uint32Array(faceRanges),
+    faceNames,
+    edgeRanges: new Uint32Array(edgeRanges),
+    edgeNames,
+  };
+}
+
+const componentName = (asm: Assembly, inst: Instance) =>
+  asm.components.find((c) => c.id === inst.component)?.name ?? 'Part';
+
+function nextInstanceName(asm: Assembly, base: string) {
+  const taken = new Set(asm.instances.map((i) => i.name));
+  for (let n = 1; ; n++) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+}
+
+function nextMateName(asm: Assembly) {
+  const taken = new Set(asm.mates.map((m) => m.name));
+  for (let n = 1; ; n++) if (!taken.has(`Mate ${n}`)) return `Mate ${n}`;
+}
+
+function AssemblyTree({
+  asm,
+  status,
+  selection,
+  onSelect,
+  onRemove,
+  onFix,
+  onRemoveMate,
+}: {
+  asm: Assembly;
+  status: Map<Id, MateStatus>;
+  selection: Selection;
+  onSelect: (s: Selection) => void;
+  onRemove: (id: Id) => void;
+  onFix: (id: Id, fixed: boolean) => void;
+  onRemoveMate: (id: Id) => void;
+}) {
+  return (
+    <aside
+      aria-label="Assembly"
+      data-ui-id="tree"
+      style={{
+        width: 268,
+        flex: 'none',
+        background: 'var(--surface)',
+        borderRight: '1px solid var(--line)',
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        overflowY: 'auto',
+      }}
+    >
+      <Heading text="Parts" count={asm.instances.length} />
+      <div style={{ padding: '0 var(--space-2)' }}>
+        {asm.instances.map((inst) => (
+          <Row
+            key={inst.id}
+            uiId={`tree.part:${inst.name}`}
+            icon={inst.fixed ? 'pin' : 'extrude'}
+            name={inst.name}
+            sub={componentName(asm, inst) + (inst.fixed ? ' · fixed' : '')}
+            on={selection?.kind === 'instance' && selection.id === inst.id}
+            onSelect={() => onSelect({ kind: 'instance', id: inst.id })}
+            onDelete={() => onRemove(inst.id)}
+            extra={
+              <button
+                type="button"
+                className="btn ghost icon"
+                data-ui-id={`tree.fix:${inst.name}`}
+                style={{ width: 30, height: 30 }}
+                aria-label={inst.fixed ? `Free ${inst.name}` : `Fix ${inst.name}`}
+                title={inst.fixed ? 'Free' : 'Fix in place'}
+                onClick={() => onFix(inst.id, !inst.fixed)}
+              >
+                <Icon name="pin" />
+              </button>
+            }
+          />
+        ))}
+      </div>
+      <Heading text="Mates" count={asm.mates.length} />
+      <div style={{ padding: '0 var(--space-2) var(--space-3)' }}>
+        {asm.mates.map((m) => {
+          const st = status.get(m.id);
+          const bad = st && st !== 'ok';
+          return (
+            <Row
+              key={m.id}
+              uiId={`tree.mate:${m.name}`}
+              icon={bad ? 'alert' : 'mate'}
+              name={m.name}
+              sub={bad ? STATUS_TEXT[st] : TYPE_LABEL[m.type]}
+              bad={!!bad}
+              on={selection?.kind === 'mate' && selection.id === m.id}
+              onSelect={() => onSelect({ kind: 'mate', id: m.id })}
+              onDelete={() => onRemoveMate(m.id)}
+            />
+          );
+        })}
+        {!asm.mates.length && asm.instances.length > 1 && (
+          <p style={{ margin: '4px 10px', color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+            Mates hold parts together. Pick Mate, then a face on each part.
+          </p>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function Heading({ text, count }: { text: string; count: number }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '14px 16px 8px',
+      }}
+    >
+      <h2 className="eyebrow">{text}</h2>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{count}</span>
+    </div>
+  );
+}
+
+function Row({
+  uiId,
+  icon,
+  name,
+  sub,
+  on,
+  bad,
+  onSelect,
+  onDelete,
+  extra,
+}: {
+  uiId: string;
+  icon: IconName;
+  name: string;
+  sub: string;
+  on: boolean;
+  bad?: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+  extra?: ReactNode;
+}) {
+  return (
+    <div
+      className={on ? 'tree-row on' : 'tree-row'}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        borderRadius: 8,
+        background: on ? 'var(--bluetint)' : 'transparent',
+        boxShadow: on ? 'inset 0 0 0 1px var(--sel)' : 'none',
+      }}
+    >
+      <button
+        type="button"
+        data-ui-id={uiId}
+        aria-pressed={on}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault();
+            onDelete();
+          }
+        }}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '7px 10px',
+          border: 0,
+          background: 'transparent',
+          textAlign: 'left',
+          color: bad ? 'var(--red)' : 'var(--ink)',
+        }}
+      >
+        <Icon name={icon} size={18} />
+        <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
+          <span style={{ fontSize: 'var(--text-md)', fontWeight: 500 }}>{name}</span>
+          <span
+            style={{
+              fontSize: 'var(--text-xs)',
+              color: bad ? 'var(--redtext)' : 'var(--muted)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {sub}
+          </span>
+        </span>
+      </button>
+      <span className="row-actions" style={{ display: 'flex', paddingRight: 'var(--space-1)' }}>
+        {extra}
+        <button
+          type="button"
+          className="btn ghost icon"
+          style={{ width: 30, height: 30 }}
+          data-ui-id={`${uiId.replace(/:.*/, '')}.delete:${name}`}
+          aria-label={`Delete ${name}`}
+          title="Delete (Del)"
+          onClick={onDelete}
+        >
+          <Icon name="trash" />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function Title({ eyebrow, name }: { eyebrow: string; name: string }) {
+  return (
+    <div>
+      <div className="eyebrow">{eyebrow}</div>
+      <div style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 600 }}>{name}</div>
+    </div>
+  );
+}
+
+const AXIS_TURNS: [string, V3][] = [
+  ['X', [1, 0, 0]],
+  ['Y', [0, 1, 0]],
+  ['Z', [0, 0, 1]],
+];
+
+function InstanceProps({
+  asm,
+  inst,
+  mated,
+  run,
+  onCopy,
+}: {
+  asm: Assembly;
+  inst: Instance;
+  mated: boolean;
+  run: (c: Command, label?: string) => boolean;
+  onCopy: () => void;
+}) {
+  const place = (placement: Placement) =>
+    run({ type: 'instance.update', id: inst.id, params: { placement } }, `Move ${inst.name}`);
+  const pos = inst.placement.position;
+  return (
+    <>
+      <Title eyebrow="Part" name={inst.name} />
+      <div style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)', marginTop: -8 }}>
+        Copy of {componentName(asm, inst)}
+      </div>
+      <Check
+        label="Fixed in place"
+        uiId="fixed"
+        checked={!!inst.fixed}
+        onChange={(fixed) => run({ type: 'instance.update', id: inst.id, params: { fixed } })}
+      />
+      {mated && !inst.fixed && (
+        <div style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+          Mates set where this part sits. Moving it changes where they start from.
+        </div>
+      )}
+      {(['X', 'Y', 'Z'] as const).map((axis, k) => (
+        <NumberField
+          key={axis}
+          label={axis}
+          uiId={`position.${axis.toLowerCase()}`}
+          unit="mm"
+          value={Number(pos[k]!.toFixed(3))}
+          min={-100000}
+          max={100000}
+          onCommit={(v) =>
+            place({ ...inst.placement, position: pos.map((p, j) => (j === k ? v : p)) as V3 })
+          }
+        />
+      ))}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+          fontSize: 'var(--text-md)',
+          fontWeight: 500,
+        }}
+      >
+        Turn 90°
+        <div style={{ display: 'flex', gap: 6 }}>
+          {AXIS_TURNS.map(([name, axis]) => (
+            <button
+              key={name}
+              className="btn ghost"
+              data-ui-id={`properties.turn.${name.toLowerCase()}`}
+              style={{ flex: 1, border: '1px solid var(--line)' }}
+              onClick={() =>
+                place({
+                  ...inst.placement,
+                  rotation: quatMul(axisAngle(axis, 90), inst.placement.rotation),
+                })
+              }
+            >
+              About {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <button
+        className="btn ghost"
+        data-ui-id="properties.copy"
+        style={{ border: '1px solid var(--line)' }}
+        onClick={onCopy}
+      >
+        <Icon name="plus" /> Add another copy
+      </button>
+    </>
+  );
+}
+
+function MateProps({
+  asm,
+  mate,
+  status,
+  run,
+  onDelete,
+}: {
+  asm: Assembly;
+  mate: Mate;
+  status: MateStatus | undefined;
+  run: (c: Command, label?: string) => boolean;
+  onDelete: () => void;
+}) {
+  const update = (params: Extract<Command, { type: 'mate.update' }>['params']) =>
+    run({ type: 'mate.update', id: mate.id, params }, `Edit ${mate.name}`);
+  const partName = (id: Id) => asm.instances.find((i) => i.id === id)?.name ?? 'missing';
+  return (
+    <>
+      <Title eyebrow="Mate" name={mate.name} />
+      <div style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)', marginTop: -8 }}>
+        {partName(mate.a.instance)} → {partName(mate.b.instance)}
+      </div>
+      {status && status !== 'ok' && (
+        <div role="alert" style={{ color: 'var(--redtext)', fontSize: 'var(--text-md)' }}>
+          {STATUS_TEXT[status]}
+        </div>
+      )}
+      <Select
+        label="Type"
+        value={mate.type}
+        options={(Object.keys(TYPE_LABEL) as MateType[]).map((t) => [t, TYPE_LABEL[t]])}
+        onChange={(type) => update({ type })}
+      />
+      {mate.type !== 'concentric' && (
+        <NumberField
+          label="Offset"
+          unit="mm"
+          value={mate.offset ?? 0}
+          min={-100000}
+          max={100000}
+          onCommit={(v) => update({ offset: v || undefined })}
+        />
+      )}
+      <Check
+        label={mate.type === 'concentric' ? 'Flip direction' : 'Faces point the same way'}
+        uiId="flip"
+        checked={!!mate.flip}
+        onChange={(flip) => update({ flip: flip || undefined })}
+      />
+      <button
+        className="btn ghost"
+        data-ui-id="properties.delete"
+        style={{ border: '1px solid var(--line)' }}
+        onClick={onDelete}
+      >
+        <Icon name="trash" /> Delete mate
+      </button>
+    </>
+  );
+}

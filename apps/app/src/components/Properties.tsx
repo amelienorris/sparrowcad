@@ -644,7 +644,7 @@ function niceCeil(n: number): number {
   return ([1, 2, 5, 10].find((m) => m * p >= n) ?? 10) * p;
 }
 
-function NumberField({
+export function NumberField({
   label,
   uiId,
   unit,
@@ -981,7 +981,7 @@ function HoleFields({
   );
 }
 
-function Check({
+export function Check({
   label,
   uiId,
   checked,
@@ -1014,7 +1014,7 @@ function Check({
   );
 }
 
-function Select<T extends string>({
+export function Select<T extends string>({
   label,
   uiId,
   value,
