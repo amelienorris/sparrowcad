@@ -359,19 +359,19 @@ export function AssemblyMode({
           className="vp-toolbar"
           data-ui-id="toolbar"
           style={{
+            // Docked along the top of the viewport, like the part toolbar.
             position: 'absolute',
-            top: 16,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            maxWidth: 'calc(100% - 120px)',
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 1,
+            overflowX: 'auto',
             display: 'flex',
             alignItems: 'center',
             gap: 2,
-            padding: 'var(--space-1)',
+            padding: 'var(--space-1) var(--space-2)',
             background: 'var(--surface)',
-            border: '1px solid var(--line)',
-            borderRadius: 'var(--radius)',
-            boxShadow: '0 6px 20px rgba(22,33,58,.08)',
+            borderBottom: '1px solid var(--line)',
           }}
         >
           <Tool id="insert" icon="insert" label="Insert part" onClick={() => void insert()} />
@@ -519,7 +519,10 @@ export function AssemblyMode({
             </button>
           </div>
         )}
-        <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
+        <div
+          className="vp-fit"
+          style={{ position: 'absolute', right: 16, top: 'calc(var(--toolbar-h) + 12px)' }}
+        >
           <button
             className="btn icon"
             data-ui-id="viewport.fit"
