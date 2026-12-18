@@ -897,12 +897,126 @@ export class OcctGeometryService {
       const names = Array.from({ length: count }, (_, i) =>
         i >= count - 2 ? `${name}/end` : kinds[i % 4] ? `${name}/${kinds[i % 4]}` : req.face,
       );
-      const out = this.cutAll({ shape: src, names: srcNames }, [{ shape: groove, names }]);
-      return this.keep(out.shape, out.names);
+      const tools: Named[] = [{ shape: groove, names }];
+      if (req.leadIn) {
+        const depth = Math.abs(g.rootRadius - g.coverRadius);
+        for (const [v, inward] of [
+          [uv.vMin, a],
+          [uv.vMax, { x: -a.x, y: -a.y, z: -a.z }],
+        ] as const) {
+          if (!this.openEnd(src, face, at(v), a, cyl.radius, inside)) continue;
+          const o = at(v);
+          tools.push(
+            this.leadTool(
+              [o.x, o.y, o.z],
+              [radial.x, radial.y, radial.z],
+              [inward.x, inward.y, inward.z],
+              cyl.radius,
+              depth,
+              inside,
+              name,
+            ),
+          );
+        }
+      }
+      try {
+        const out = this.cutAll({ shape: src, names: srcNames }, tools);
+        return this.keep(out.shape, out.names);
+      } finally {
+        for (const t of tools.slice(1)) this.k.release(t.shape);
+      }
     } finally {
       for (const f of faces) this.k.release(f);
       if (groove !== undefined) this.k.release(groove);
     }
+  }
+
+  /**
+   * True when the end of a round face at `end` is open: the flat face across
+   * it stays inside the shaft's circle, or reaches outside the bore's. A
+   * shoulder, a blind hole's floor or a rounded end is not.
+   */
+  private openEnd(
+    src: ShapeHandle,
+    face: ShapeHandle,
+    end: { x: number; y: number; z: number },
+    axis: { x: number; y: number; z: number },
+    radius: number,
+    inside: boolean,
+  ): boolean {
+    const tol = 1e-6 * (1 + radius);
+    const near = this.k.adjacentFaces(src, face);
+    try {
+      for (const nb of near) {
+        if (this.k.surfaceType(nb) !== 'plane') continue;
+        const verts = this.k.getSubShapes(nb, 'vertex');
+        try {
+          let level = true;
+          let far = 0;
+          for (const vtx of verts) {
+            const p = this.k.vertexPosition(vtx);
+            const d = { x: p.x - end.x, y: p.y - end.y, z: p.z - end.z };
+            const along = d.x * axis.x + d.y * axis.y + d.z * axis.z;
+            if (Math.abs(along) > 1e-6 * (1 + Math.abs(radius))) level = false;
+            const r = Math.hypot(d.x - along * axis.x, d.y - along * axis.y, d.z - along * axis.z);
+            far = Math.max(far, r);
+          }
+          if (level && verts.length) return inside ? far > radius + tol : far <= radius + tol;
+        } finally {
+          for (const vtx of verts) this.k.release(vtx);
+        }
+      }
+      return false;
+    } finally {
+      for (const nb of near) this.k.release(nb);
+    }
+  }
+
+  /**
+   * A ring that cuts a 45° chamfer `depth` deep into the edge of a round face
+   * at `origin`, running `inward` along the axis. On a shaft it takes off the
+   * outside corner; in a bore it opens the mouth. The faces it leaves are
+   * named `<name>/lead`.
+   */
+  private leadTool(
+    origin: Vec3,
+    radial: Vec3,
+    inward: Vec3,
+    radius: number,
+    depth: number,
+    inside: boolean,
+    name: string,
+  ): Named {
+    // A little past each end so no tool face lies on the part's faces.
+    const e = Math.max(0.01, depth * 0.1);
+    const root = inside ? radius + depth : radius - depth;
+    // In (radial, inward) coordinates; the long side is the chamfer.
+    const pts: Vec2[] = inside
+      ? [
+          [root + e, -e],
+          [radius - e, -e],
+          [radius - e, depth + e],
+        ]
+      : [
+          [root - e, -e],
+          [radius + e, depth + e],
+          [radius + e, -e],
+        ];
+    const loop: ProfileLoop = {
+      kind: 'segments',
+      segments: pts.map((p, i) => ({
+        kind: 'line',
+        from: p,
+        to: pts[(i + 1) % 3]!,
+        tag: i === (inside ? 2 : 0) ? 'lead' : `s${i}`,
+      })),
+    };
+    const frame = { origin, u: radial, v: inward, normal: cross(radial, inward) };
+    const tool = this.sweep([loop], frame, name, (f) => this.turn(f, origin, inward, 360));
+    return {
+      shape: tool.shape,
+      names: tool.names.map((n) => (n.includes(':lead') ? `${name}/lead` : n)),
+    };
   }
 
   private compose(req: RequestOf<'compose'>): ShapeId {

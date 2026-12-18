@@ -113,6 +113,8 @@ export function validateRequest(req: unknown): string | null {
       if (!isStr(r.shape)) return 'thread.shape must be a shape id';
       if (!isStr(r.face)) return 'thread.face must be a face name';
       if (!isNum(r.pitch) || r.pitch <= 0) return 'thread.pitch must be a positive number';
+      if (r.leadIn !== undefined && typeof r.leadIn !== 'boolean')
+        return 'thread.leadIn must be true or false';
       if (!isOptName(r.name)) return 'thread.name must be a name without |, # or &';
       return null;
     case 'hole':

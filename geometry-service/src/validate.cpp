@@ -220,6 +220,7 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isStr(at(r, "shape"))) return "thread.shape must be a shape id";
     if (!isStr(at(r, "face"))) return "thread.face must be a face name";
     if (!positive(at(r, "pitch"))) return "thread.pitch must be a positive number";
+    if (has(r, "leadIn") && !r["leadIn"].is_boolean()) return "thread.leadIn must be true or false";
     if (!isOptName(r, "name")) return "thread.name must be a name without |, # or &";
     return {};
   }

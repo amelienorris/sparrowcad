@@ -520,7 +520,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
   draft: ['angle', 'plane', 'offset', 'faces'],
-  thread: ['pitch', 'faces'],
+  thread: ['pitch', 'faces', 'leadIn'],
   bulge: ['height', 'faces'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
@@ -729,6 +729,8 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       return;
     case 'thread':
       if (!positive(f.pitch)) throw new CommandError('Pitch must be more than 0 mm.');
+      if (f.leadIn !== undefined && typeof f.leadIn !== 'boolean')
+        throw new CommandError('Lead-in is on or off.');
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
       return;

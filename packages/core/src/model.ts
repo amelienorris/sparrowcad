@@ -161,6 +161,8 @@ export interface ThreadFeature extends FeatureBase {
   pitch: number;
   /** Round faces to thread, by generated name (never by index). Empty until picked. */
   faces: string[];
+  /** A 45° chamfer at each open end so the thread starts easily, as printed threads need. */
+  leadIn?: boolean;
 }
 
 /**
@@ -297,7 +299,7 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
           : T extends 'shell'
             ? { thickness?: number; faces?: string[] }
             : T extends 'thread'
-              ? Partial<Pick<ThreadFeature, 'pitch' | 'faces'>>
+              ? Partial<Pick<ThreadFeature, 'pitch' | 'faces' | 'leadIn'>>
               : T extends 'bulge'
                 ? Partial<Pick<BulgeFeature, 'height' | 'faces'>>
                 : T extends 'draft'

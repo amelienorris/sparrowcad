@@ -384,6 +384,18 @@ describe('rebuild', () => {
     expect(r.status.get(t.id)).toEqual({ state: 'ok' });
     expect(r.body!.measure.volume).toBeLessThan(before - 50);
     expect(r.body!.mesh.faceNames.some((n) => n.startsWith(`${t.id}/root`))).toBe(true);
+    const plain = r.body!.measure.volume;
+    // A lead-in at both open ends takes a little more off, and undoes.
+    bus.execute({ type: 'feature.update', id: t.id, params: { leadIn: true } });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(t.id)).toEqual({ state: 'ok' });
+    expect(r.body!.measure.volume).toBeLessThan(plain);
+    expect(r.body!.mesh.faceNames.some((n) => n.startsWith(`${t.id}/lead`))).toBe(true);
+    bus.undo();
+    expect((await rb.rebuild(bus.doc)).body!.measure.volume).toBeCloseTo(plain, 6);
+    expect(() =>
+      bus.execute({ type: 'feature.update', id: t.id, params: { leadIn: 'yes' as never } }),
+    ).toThrow(/Lead-in/);
     bus.execute({ type: 'feature.update', id: t.id, params: { faces: [top] } });
     r = await rb.rebuild(bus.doc);
     expect(r.status.get(t.id)).toMatchObject({ state: 'error', message: /Only round faces/ });

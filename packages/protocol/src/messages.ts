@@ -167,9 +167,18 @@ export type GeometryRequest =
    * face, along its whole length: an outside thread on a shaft, an inside one
    * in a bore. The face's radius is the major radius on a shaft and the minor
    * radius in a bore. New faces are named `<name>/root` and
-   * `<name>/flank:lower` or `<name>/flank:upper`.
+   * `<name>/flank:lower` or `<name>/flank:upper`. With `leadIn`, each open
+   * end (a shaft's tip, a bore's mouth) gets a 45° chamfer as deep as the
+   * thread, named `<name>/lead`, so a nut or bolt finds the start.
    */
-  | { op: 'thread'; shape: ShapeId; face: string; pitch: number; name?: string }
+  | {
+      op: 'thread';
+      shape: ShapeId;
+      face: string;
+      pitch: number;
+      leadIn?: boolean;
+      name?: string;
+    }
   /**
    * Swaps a flat face with no holes for a smooth one through the same edges
    * that passes `height` mm out along the face's outward normal at its

@@ -113,6 +113,8 @@ export type FeatureSpec =
       pitch?: number;
       /** Round faces to thread, by names from get_tree. */
       faces: string[];
+      /** Chamfer each open end so the thread starts easily. */
+      leadIn?: boolean;
     }
   | {
       type: 'draft';
@@ -651,7 +653,12 @@ function buildFeature(doc: SparrowDocument, spec: FeatureSpec): Feature {
     case 'thread':
       if (!spec.faces.length)
         throw new CommandError('Pick at least one round face to thread, by a name from get_tree.');
-      return { ...thread(doc, spec.pitch), name, faces: spec.faces };
+      return {
+        ...thread(doc, spec.pitch),
+        name,
+        faces: spec.faces,
+        ...(spec.leadIn ? { leadIn: true } : {}),
+      };
     case 'draft':
       if (!spec.faces.length)
         throw new CommandError('Pick at least one face to tilt, by a name from get_tree.');

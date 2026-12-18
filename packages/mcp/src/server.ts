@@ -161,6 +161,10 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             'shell: faces to leave open; draft: faces to tilt; thread: round faces; bulge: flat faces',
           ),
         pitch: z.number().optional().describe('thread only, mm per turn, default 1.25'),
+        leadIn: z
+          .boolean()
+          .optional()
+          .describe('thread only: chamfer each open end so the thread starts easily'),
         height: z
           .number()
           .optional()
@@ -275,6 +279,7 @@ export function createServer(session: AgentSession, version = '0.0.0'): McpServe
             name: args.name,
             pitch: args.pitch,
             faces: need(args.faces, 'round faces to thread'),
+            leadIn: args.leadIn,
           };
         else if (args.type === 'draft')
           spec = {

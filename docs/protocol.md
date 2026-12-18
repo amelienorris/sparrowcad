@@ -18,7 +18,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `fillet`     | `shape`, `radius`, `edges` selector            | `shape`                                       |
 | `shell`      | `shape`, `thickness`, `faces` to open          | `shape`                                       |
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset` | `shape`                                       |
-| `thread`     | `shape`, `face` (round), `pitch`               | `shape`                                       |
+| `thread`     | `shape`, `face` (round), `pitch`, `leadIn`?    | `shape`                                       |
 | `bulge`      | `shape`, `face` (flat, no holes), `height`     | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
@@ -69,6 +69,12 @@ face along its whole length: outside on a shaft (the face is the major
 diameter), inside in a bore (the face is the minor diameter). Whatever crest
 is left keeps the face's name; new faces are `<name>/root`,
 `<name>/flank:lower` and `<name>/flank:upper`.
+
+With `leadIn`, each open end gets a 45° chamfer as deep as the thread,
+named `<name>/lead`: a shaft's tip, or a bore's mouth. An end is open when
+the flat face across it stays inside the shaft's circle, or reaches outside
+the bore's. Ends that meet anything else (a shoulder, a blind hole's floor)
+are left alone.
 
 ## Bulges
 
