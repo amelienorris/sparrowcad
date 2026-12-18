@@ -133,6 +133,16 @@
   `insertHardware` returns one batch: the instance, a concentric mate on the
   picked hole or shaft and, if picked, a planar mate seating it.
 
+- **Can I make this?** `checkMakeable` (`packages/core/src/makeable.ts`)
+  reads the built mesh only. For printing it casts rays inward from each
+  face through a uniform grid to find thin walls, sums downward-facing area
+  past the overhang angle (off the bed), and finds small round holes from
+  vertex normals. For CNC (cutting from the top, as in the CNC panel) it
+  finds concave vertical creases, holes and inside rounds smaller than the
+  cutter, and holes deeper than a set multiple of their width. Findings are
+  grouped by the feature whose generated names made the faces; a wall or
+  corner between two features belongs to the later one.
+
 ## What comes next
 
 1. Context bar on selection, explain-on-hover, first walkthroughs.
