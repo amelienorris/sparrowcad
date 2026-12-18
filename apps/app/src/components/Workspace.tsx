@@ -144,7 +144,19 @@ function loadCnc(): CamSettings {
   }
 }
 import type { PaletteAction } from '../palette';
-import { clearStash, readAutosave, readStash, stashAutosave, writeAutosave } from '../autosave';
+import {
+  clearStash,
+  listSnapshots,
+  readAutosave,
+  readSnapshot,
+  readStart,
+  readStash,
+  stashAutosave,
+  startSession,
+  writeAutosave,
+} from '../autosave';
+import type { SnapshotMeta } from '../recovery';
+import { RecoverBar } from './RecoverBar';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
@@ -726,6 +738,8 @@ export function Workspace({
 
   // Bumped to make the assembly workspace insert a part.
   const [insertKey, setInsertKey] = useState(0);
+  // Bumped to open the hardware library in the assembly workspace.
+  const [hardwareKey, setHardwareKey] = useState(0);
   /** A short confirmation, such as a finished save. Clears itself. */
   const [notice, setNotice] = useState<string | null>(null);
   // Below 1000 px the side panels slide over the viewport instead of squeezing it.
@@ -789,20 +803,45 @@ export function Workspace({
     return () => window.removeEventListener('hashchange', onHash);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => startSession(), []);
   useEffect(() => {
     void openShared().then((shared) => {
       if (shared) return;
-      void readAutosave().then(restore);
+      void readStart().then((start) => {
+        if (start.kind === 'restore') return restore(start.file);
+        if (start.kind === 'offer' && !restored.current && !bus.doc.part.features.length)
+          setRecover({ list: start.list, crashed: true });
+        restored.current = true;
+      });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const restore = (file: Awaited<ReturnType<typeof readAutosave>>) => {
     if (restored.current) return;
     restored.current = true;
-    if (!file?.doc.part.features.length || bus.doc.part.features.length) return;
+    if (!file || bus.doc.part.features.length) return;
+    if (!file.doc.part.features.length && !file.doc.assembly?.components.length) return;
     open(file.doc);
     setFitKey((k) => k + 1);
     setNotice('Restored your last session');
+  };
+  // Autosaves on offer: after a crash at start, or from the palette.
+  const [recover, setRecover] = useState<{ list: SnapshotMeta[]; crashed: boolean } | null>(null);
+  const recoverSnapshot = async (s: SnapshotMeta) => {
+    const file = await readSnapshot(s.key);
+    setRecover(null);
+    if (!file) return setError('That autosave could not be read. Try an earlier one.');
+    open(file.doc);
+    fileHandle.current = null;
+    setOnDisk(false);
+    setSelected(null);
+    setFitKey((k) => k + 1);
+    setNotice(`Recovered ${file.doc.name}`);
+  };
+  const showAutosaves = async () => {
+    const list = await listSnapshots();
+    if (!list.length) return setNotice('No autosaves yet');
+    setRecover({ list, crashed: false });
   };
   const reopenStash = async () => {
     const file = await readStash();
@@ -1192,6 +1231,13 @@ export function Workspace({
               keywords: ['add', 'component', 'assembly', 'part', 'file'],
               run: () => setInsertKey((k) => k + 1),
             },
+            {
+              id: 'assembly.hardware',
+              title: 'Insert hardware',
+              group: 'Create' as const,
+              keywords: ['bolt', 'screw', 'nut', 'washer', 'fastener', 'library', 'iso', 'metric'],
+              run: () => setHardwareKey((k) => k + 1),
+            },
           ]
         : editingIn
           ? [
@@ -1224,6 +1270,13 @@ export function Workspace({
             ? undefined
             : 'Add a feature first',
         run: () => void copyShareLink(),
+      },
+      {
+        id: 'file.recover',
+        title: 'Recover an earlier autosave',
+        group: 'File',
+        keywords: ['crash', 'restore', 'lost', 'undo', 'backup', 'autosave', 'previous'],
+        run: () => void showAutosaves(),
       },
       ...(stashed
         ? [
@@ -1814,6 +1867,15 @@ export function Workspace({
           )}
         </div>
       )}
+      {recover && (
+        <RecoverBar
+          list={recover.list}
+          title={recover.crashed ? 'Recover unsaved work' : 'Autosaves'}
+          dismissLabel={recover.crashed ? 'Start fresh' : 'Close'}
+          onRecover={(s) => void recoverSnapshot(s)}
+          onDismiss={() => setRecover(null)}
+        />
+      )}
       {notice && !error && service !== 'failed' && (
         <div
           role="status"
@@ -2189,6 +2251,7 @@ export function Workspace({
           fitKey={fitKey}
           onFit={() => setFitKey((k) => k + 1)}
           insertKey={insertKey}
+          hardwareKey={hardwareKey}
           overlays={overlays}
           onError={setError}
           onEditPart={editPart}

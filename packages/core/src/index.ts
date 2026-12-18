@@ -21,3 +21,4 @@ export * from './fea.js';
 export * from './cam.js';
 export * from './split.js';
 export * from './coedit.js';
+export * from './hardware.js';

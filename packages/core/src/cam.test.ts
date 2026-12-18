@@ -134,16 +134,28 @@ describe('CNC toolpaths', () => {
       }
   });
 
-  it('says when the tool is too big or a setting is off', () => {
-    const slot = boxes([0, 0, 0, 20, 20, 5], [0, 0, 5, 9, 20, 8], [11, 0, 5, 20, 20, 8]);
-    expect(() => makeToolpaths(slot, { tool: 6, cutOut: false })).toThrow(CamError);
-    // Cut out, the outside still gets cut, and the slot is reported missed.
-    const out = makeToolpaths(slot, { tool: 6 });
-    expect(out.missed).toBeGreaterThan(20 * 1.5);
+  // Each toolpath run takes a moment, so these are split to keep every test well inside its time limit.
+  const slot = () => boxes([0, 0, 0, 20, 20, 5], [0, 0, 5, 9, 20, 8], [11, 0, 5, 20, 20, 8]);
+
+  it('says when the tool is too big for a pocket', () => {
+    let error: unknown;
+    try {
+      makeToolpaths(slot(), { tool: 6, cutOut: false });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(CamError);
+    expect((error as CamError).message).toMatch(/doesn.t fit/);
+  });
+
+  it('still cuts the outside when the tool misses a slot, and says how much it missed', () => {
+    expect(makeToolpaths(slot(), { tool: 6 }).missed).toBeGreaterThan(20 * 1.5);
     expect(makeToolpaths(boxes([0, 0, 0, 40, 20, 8]), { tool: 3 }).missed).toBe(0);
-    expect(() => makeToolpaths(slot, { tool: 6, cutOut: false })).toThrow(/doesn.t fit/);
-    expect(() => makeToolpaths(slot, { stepdown: 0 })).toThrow(/Depth per pass/);
-    expect(() => makeToolpaths(slot, { tool: -1 })).toThrow(/tool needs a size/);
-    expect(() => makeToolpaths(slot, { stepover: 0.8 })).toThrow(/Stepover/);
+  });
+
+  it('says which setting is off', () => {
+    expect(() => makeToolpaths(slot(), { stepdown: 0 })).toThrow(/Depth per pass/);
+    expect(() => makeToolpaths(slot(), { tool: -1 })).toThrow(/tool needs a size/);
+    expect(() => makeToolpaths(slot(), { stepover: 0.8 })).toThrow(/Stepover/);
   });
 });

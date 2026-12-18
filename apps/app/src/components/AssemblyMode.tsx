@@ -5,6 +5,16 @@ import {
   axisAngle,
   explodeOffsets,
   faceFrame,
+  faceStarting,
+  hardwarePart,
+  hasLength,
+  insertHardware,
+  rotationBetween,
+  HARDWARE_LABEL,
+  METRIC_LENGTHS,
+  METRIC_SIZES,
+  type HardwareKind,
+  type HardwareSpec,
   newId,
   quatMul,
   rotate,
@@ -51,7 +61,14 @@ const STATUS_TEXT: Record<Exclude<MateStatus, 'ok'>, string> = {
   'wrong-face': 'Needs round faces for concentric, flat faces for the rest',
 };
 
-type Selection = { kind: 'instance'; id: Id } | { kind: 'mate'; id: Id } | null;
+type Selection =
+  { kind: 'instance'; id: Id } | { kind: 'mate'; id: Id } | { kind: 'hardware' } | null;
+
+/** Placing hardware: the round face it goes on, once picked, then the face it sits on. */
+interface Placing {
+  spec: HardwareSpec;
+  on?: string;
+}
 
 /**
  * The assembly workspace: parts and mates on the left, the assembled view in
@@ -67,6 +84,7 @@ export function AssemblyMode({
   fitKey,
   onFit,
   insertKey,
+  hardwareKey,
   overlays,
   onError,
   onEditPart,
@@ -80,6 +98,8 @@ export function AssemblyMode({
   onFit: () => void;
   /** Bumped by the palette to insert a part. */
   insertKey: number;
+  /** Bumped by the palette to open the hardware library. */
+  hardwareKey: number;
   /** Error and notice banners, shown over the view. */
   overlays: ReactNode;
   onError: (message: string) => void;
@@ -89,6 +109,8 @@ export function AssemblyMode({
   const asm = doc.assembly;
   const [selection, setSelection] = useState<Selection>(null);
   const [mating, setMating] = useState<string[] | null>(null);
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  const [spec, setSpec] = useState<HardwareSpec>({ kind: 'hex-bolt', size: 'M6', length: 20 });
   const [explodePreview, setExplodePreview] = useState<number | null>(null);
   const meshes = useComponentMeshes(doc, rebuilder, ready, onError);
 
@@ -137,6 +159,67 @@ export function AssemblyMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insertKey]);
 
+  const lastHardware = useRef(hardwareKey);
+  useEffect(() => {
+    if (hardwareKey === lastHardware.current) return;
+    lastHardware.current = hardwareKey;
+    setSelection({ kind: 'hardware' });
+  }, [hardwareKey]);
+
+  /**
+   * Adds the hardware as one undo step. With a round face it is mated on
+   * that face's axis; with a flat face too, it is seated against it.
+   */
+  const placeHardware = async (on?: string, seat?: string) => {
+    setPlacing(null);
+    try {
+      const built = hardwarePart(spec);
+      let seatFace: string | undefined;
+      if (seat) {
+        const r = await rebuilder.rebuild({ ...doc, assembly: undefined, part: built.part });
+        seatFace = r.body ? faceStarting(r.body.mesh.faceNames, built.seatFace) : undefined;
+      }
+      // Start it on the hole's axis so the mates only have a short way to go.
+      let placement: Placement = {
+        ...IDENTITY,
+        position: [world.box ? world.box.max[0] + 20 : 0, 0, 0],
+      };
+      if (on) {
+        const ref = split(on);
+        const f = faceFrame(meshOf(ref.instance)!, ref.face);
+        const p = world.placements.get(ref.instance);
+        if (f?.kind === 'cylinder' && p)
+          placement = {
+            position: applyPlacement(p, f.origin),
+            rotation: rotationBetween([0, 0, 1], rotate(p.rotation, f.axis)),
+          };
+      }
+      const { commands, instance: inst } = insertHardware(asm, spec, {
+        built,
+        placement,
+        ...(on ? { on: split(on) } : {}),
+        ...(seat && seatFace ? { seat: split(seat), seatFace } : {}),
+      });
+      if (run(commands, `Insert ${inst.name}`)) setSelection({ kind: 'instance', id: inst.id });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const pickPlace = (name: string) => {
+    if (!placing) return;
+    const ref = split(name);
+    const f = faceFrame(meshOf(ref.instance)!, ref.face);
+    if (!placing.on) {
+      if (f?.kind !== 'cylinder') return onError('Pick a round face: a hole or a shaft.');
+      return setPlacing({ ...placing, on: name });
+    }
+    if (ref.instance !== split(placing.on).instance)
+      return onError('Pick a flat face on the same part as the hole.');
+    if (f?.kind !== 'plane') return onError('Pick a flat face, or Skip.');
+    void placeHardware(placing.on, name);
+  };
+
   const copy = (inst: Instance) => {
     const box = world.boxes.get(inst.id);
     const width = box ? box.max[0] - box.min[0] : 40;
@@ -180,11 +263,15 @@ export function AssemblyMode({
 
   // Escape stops picking.
   useEffect(() => {
-    if (!mating) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMating(null);
+    if (!mating && !placing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMating(null);
+      setPlacing(null);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mating]);
+  }, [mating, placing]);
 
   const selectedFaces = useMemo(() => {
     if (instance) return (n: string) => n.startsWith(instance.id + SEP);
@@ -230,16 +317,22 @@ export function AssemblyMode({
           fitKey={fitKey}
           stale={building}
           picking={
-            mating && {
-              kind: 'faces',
-              picked: new Set(mating),
-              onToggle: pick,
-            }
+            placing
+              ? {
+                  kind: 'faces',
+                  picked: new Set(placing.on ? [placing.on] : []),
+                  onToggle: pickPlace,
+                }
+              : mating && {
+                  kind: 'faces',
+                  picked: new Set(mating),
+                  onToggle: pick,
+                }
           }
           selectedFaces={selectedFaces}
           onFaceClick={(name) => setSelection({ kind: 'instance', id: split(name).instance })}
           onEmptyClick={() => setSelection(null)}
-          keys={!mating}
+          keys={!mating && !placing}
         />
         <div
           role="toolbar"
@@ -270,7 +363,22 @@ export function AssemblyMode({
             active={!!mating}
             disabled={asm.instances.length < 2 || building}
             title={asm.instances.length < 2 ? 'Insert two parts first' : 'Mate'}
-            onClick={() => setMating(mating ? null : [])}
+            onClick={() => {
+              setPlacing(null);
+              setMating(mating ? null : []);
+            }}
+          />
+          <Tool
+            id="hardware"
+            icon="bolt"
+            label="Hardware"
+            active={selection?.kind === 'hardware' || !!placing}
+            title="Bolts, screws, nuts and washers"
+            onClick={() => {
+              setMating(null);
+              setPlacing(null);
+              setSelection(selection?.kind === 'hardware' ? null : { kind: 'hardware' });
+            }}
           />
           <label
             title="Explode"
@@ -307,6 +415,48 @@ export function AssemblyMode({
             />
           </label>
         </div>
+        {placing && (
+          <div
+            role="status"
+            data-ui-id="hardware.hint"
+            className="pop"
+            style={{
+              position: 'absolute',
+              top: 72,
+              left: 0,
+              right: 0,
+              width: 'max-content',
+              margin: '0 auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '8px 8px 8px 14px',
+              borderRadius: 12,
+              background: 'var(--ink)',
+              color: 'var(--surface)',
+              fontSize: 'var(--text-md)',
+            }}
+          >
+            {placing.on ? 'Now the flat face it sits on' : 'Pick the hole or shaft it goes on'}
+            {placing.on && (
+              <button
+                className="btn ghost"
+                data-ui-id="hardware.skipSeat"
+                style={{ color: 'inherit' }}
+                onClick={() => void placeHardware(placing.on)}
+              >
+                Skip
+              </button>
+            )}
+            <button
+              className="btn ghost"
+              style={{ color: 'inherit' }}
+              onClick={() => setPlacing(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
         {mating && (
           <div
             role="status"
@@ -414,6 +564,18 @@ export function AssemblyMode({
             status={world.status.get(mate.id)}
             run={run}
             onDelete={() => run({ type: 'mate.remove', id: mate.id }) && setSelection(null)}
+          />
+        ) : selection?.kind === 'hardware' ? (
+          <HardwarePanel
+            spec={spec}
+            onChange={setSpec}
+            canPlace={asm.instances.length > 0 && !building}
+            placing={!!placing}
+            onPlace={() => {
+              setMating(null);
+              setPlacing({ spec });
+            }}
+            onLoose={() => void placeHardware()}
           />
         ) : (
           <p style={{ color: 'var(--muted)', margin: 0, fontSize: 'var(--text-md)' }}>
@@ -962,6 +1124,81 @@ function InstanceProps({
         onClick={onCopy}
       >
         <Icon name="plus" /> Add another copy
+      </button>
+    </>
+  );
+}
+
+const KINDS = Object.keys(HARDWARE_LABEL) as HardwareKind[];
+
+/** The hardware library: pick a kind and size, then put it on a hole. */
+function HardwarePanel({
+  spec,
+  onChange,
+  canPlace,
+  placing,
+  onPlace,
+  onLoose,
+}: {
+  spec: HardwareSpec;
+  onChange: (s: HardwareSpec) => void;
+  canPlace: boolean;
+  placing: boolean;
+  onPlace: () => void;
+  onLoose: () => void;
+}) {
+  const t = METRIC_SIZES[spec.size]!;
+  const long = hasLength(spec.kind);
+  return (
+    <>
+      <Title eyebrow="Hardware" name={HARDWARE_LABEL[spec.kind]} />
+      <Select
+        label="Type"
+        uiId="hardware.kind"
+        value={spec.kind}
+        options={KINDS.map((k) => [k, HARDWARE_LABEL[k]])}
+        onChange={(kind) =>
+          onChange({ ...spec, kind, ...(hasLength(kind) ? { length: spec.length ?? 20 } : {}) })
+        }
+      />
+      <Select
+        label="Size"
+        uiId="hardware.size"
+        value={spec.size}
+        options={Object.keys(METRIC_SIZES).map((s) => [s, s])}
+        onChange={(size) => onChange({ ...spec, size })}
+      />
+      {long && (
+        <Select
+          label="Length"
+          uiId="hardware.length"
+          value={String(spec.length ?? 20)}
+          options={METRIC_LENGTHS.map((l) => [String(l), `${l} mm`])}
+          onChange={(l) => onChange({ ...spec, length: Number(l) })}
+        />
+      )}
+      <div style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+        {spec.kind === 'washer'
+          ? `${t.washD1} mm hole, ${t.washD2} mm across, ${t.washH} mm thick.`
+          : `${t.pitch} mm pitch. ` +
+            (spec.kind === 'socket-screw' ? `${t.capS} mm hex key.` : `${t.hexS} mm spanner.`)}
+      </div>
+      <button
+        className="btn cta"
+        data-ui-id="hardware.place"
+        disabled={!canPlace || placing}
+        title={canPlace ? 'Pick a hole or shaft for it' : 'Insert a part first'}
+        onClick={onPlace}
+      >
+        <Icon name="mate" /> Put on a hole
+      </button>
+      <button
+        className="btn ghost"
+        data-ui-id="hardware.loose"
+        style={{ border: '1px solid var(--line)' }}
+        onClick={onLoose}
+      >
+        <Icon name="insert" /> Insert loose
       </button>
     </>
   );
