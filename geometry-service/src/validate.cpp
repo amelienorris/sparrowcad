@@ -13,6 +13,9 @@ using Err = std::optional<std::string>;
 bool isNum(const json& x) { return x.is_number() && std::isfinite(x.get<double>()); }
 bool isStr(const json& x) { return x.is_string() && !x.get<std::string>().empty(); }
 bool isVec2(const json& x) { return x.is_array() && x.size() == 2 && isNum(x[0]) && isNum(x[1]); }
+bool isVec3(const json& x) {
+  return x.is_array() && x.size() == 3 && isNum(x[0]) && isNum(x[1]) && isNum(x[2]);
+}
 bool has(const json& o, const char* k) { return o.is_object() && o.contains(k); }
 const json& at(const json& o, const char* k) {
   static const json kNull;
@@ -242,6 +245,45 @@ std::optional<std::string> validateRequest(const json& r) {
     return {};
   }
   if (op == "hole") return checkHole(r);
+  if (op == "compose") {
+    const json& parts = at(r, "parts");
+    if (!parts.is_array() || parts.empty()) return "compose.parts must list at least one part";
+    for (const auto& p : parts) {
+      if (!p.is_object() || !isStr(at(p, "shape"))) return "compose.parts need a shape id each";
+      if (!isVec3(at(p, "position"))) return "compose.parts[].position must be three numbers";
+      const json& q = at(p, "rotation");
+      bool good = q.is_array() && q.size() == 4;
+      double n = 0;
+      for (std::size_t i = 0; good && i < 4; ++i) {
+        good = isNum(q[i]);
+        if (good) n += q[i].get<double>() * q[i].get<double>();
+      }
+      if (!good || std::abs(std::sqrt(n) - 1) > 1e-6)
+        return "compose.parts[].rotation must be a unit quaternion x y z w";
+      if (!isOptName(p, "prefix")) return "compose.parts[].prefix must be a name without |, # or &";
+    }
+    return {};
+  }
+  if (op == "project") {
+    if (!isStr(at(r, "shape"))) return "project.shape must be a shape id";
+    const json& t = at(r, "toward");
+    const json& x = at(r, "right");
+    if (!isVec3(t) || !isVec3(x)) return "project.toward and project.right must be three numbers each";
+    double lt = 0, lx = 0, d = 0;
+    for (int i = 0; i < 3; ++i) {
+      const double a = t[i], b = x[i];
+      lt += a * a;
+      lx += b * b;
+      d += a * b;
+    }
+    lt = std::sqrt(lt);
+    lx = std::sqrt(lx);
+    if (lt < 1e-9 || lx < 1e-9) return "project.toward and project.right must not be zero";
+    if (std::abs(d) > 1e-6 * lt * lx) return "project.right must be square to project.toward";
+    if (has(r, "tolerance") && !positive(r["tolerance"]))
+      return "project.tolerance must be a positive number";
+    return {};
+  }
   if (op == "tessellate") {
     if (!isStr(at(r, "shape"))) return "tessellate.shape must be a shape id";
     if (has(r, "tolerance") && !positive(r["tolerance"]))

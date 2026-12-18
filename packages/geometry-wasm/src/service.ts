@@ -27,6 +27,8 @@ import {
   type RequestResultMap,
   type ResponseEnvelope,
   type MeshData,
+  type ProjectResult,
+  type RequestOf,
   type ShapeId,
   type Vec3,
 } from '@sparrowcad/protocol';
@@ -45,6 +47,8 @@ const OPS: GeometryOp[] = [
   'draft',
   'thread',
   'hole',
+  'compose',
+  'project',
   'tessellate',
   'measure',
   'export',
@@ -149,6 +153,10 @@ export class OcctGeometryService {
         return { shape: this.thread(req) };
       case 'hole':
         return { shape: this.hole(req) };
+      case 'compose':
+        return { shape: this.compose(req) };
+      case 'project':
+        return this.project(req);
       case 'tessellate':
         return this.tessellate(req.shape, req.tolerance ?? 0.05);
       case 'measure': {
@@ -717,6 +725,51 @@ export class OcctGeometryService {
     }
   }
 
+  private compose(req: RequestOf<'compose'>): ShapeId {
+    const moved: ShapeHandle[] = [];
+    const names: string[] = [];
+    for (const p of req.parts) {
+      moved.push(this.k.located(this.get(p.shape), placementMatrix(p.position, p.rotation)));
+      for (const n of this.names(p.shape)) names.push((p.prefix ?? '') + n);
+    }
+    const out = this.k.makeCompound(moved);
+    for (const h of moved) this.k.release(h);
+    return this.keep(out, names);
+  }
+
+  /** Hidden-line removal, then each kind of line sampled into flat segments. */
+  private project(req: RequestOf<'project'>): ProjectResult {
+    const unit = (v: Vec3) => xyz(scale(v, 1 / Math.hypot(...v)));
+    const view = this.k.projectEdges(
+      this.get(req.shape),
+      xyz([0, 0, 0]),
+      unit(req.toward),
+      unit(req.right),
+    );
+    const tol = req.tolerance ?? 0.05;
+    const segments = (hs: ShapeHandle[]) => {
+      const out: number[] = [];
+      // An empty kind of line comes back as no shape at all.
+      for (const h of hs.filter((h) => h)) {
+        const w = this.k.wireframe(h, { deflection: tol });
+        const g = w.edgeGroups;
+        const p = w.points;
+        for (let i = 0; i < g.length; i += 3) {
+          const end = g[i]! + g[i + 1]!;
+          for (let a = g[i]!; a + 5 < end; a += 3) out.push(p[a]!, p[a + 1]!, p[a + 3]!, p[a + 4]!);
+        }
+      }
+      return new Float32Array(out);
+    };
+    // Tangent ("smooth") edges are left out, as drawings usually do.
+    const result = {
+      visible: segments([view.visibleSharp, view.visibleOutline]),
+      hidden: segments([view.hiddenSharp, view.hiddenOutline]),
+    };
+    for (const h of Object.values(view)) if (h) this.k.release(h);
+    return result;
+  }
+
   private tessellate(id: ShapeId, tolerance: number): MeshData {
     const s = this.get(id);
     const faces = this.names(id);
@@ -785,6 +838,25 @@ export class OcctGeometryService {
 }
 
 const xyz = (p: Vec3) => ({ x: p[0], y: p[1], z: p[2] });
+
+/** A 3x4 row-major matrix from a position and a unit quaternion x y z w. */
+function placementMatrix(t: Vec3, q: readonly [number, number, number, number]): number[] {
+  const [x, y, z, w] = q;
+  return [
+    1 - 2 * (y * y + z * z),
+    2 * (x * y - z * w),
+    2 * (x * z + y * w),
+    t[0],
+    2 * (x * y + z * w),
+    1 - 2 * (x * x + z * z),
+    2 * (y * z - x * w),
+    t[1],
+    2 * (x * z - y * w),
+    2 * (y * z + x * w),
+    1 - 2 * (x * x + y * y),
+    t[2],
+  ];
+}
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
 const cross = (a: Vec3, b: Vec3): Vec3 => [

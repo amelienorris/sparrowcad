@@ -12,6 +12,7 @@ const isStr = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 /** Tags and names end up inside generated names, which use | and # as separators. */
 const isOptName = (x: unknown) => x === undefined || (isStr(x) && !/[|#&]/.test(x));
 const isVec2 = (x: unknown) => Array.isArray(x) && x.length === 2 && x.every(isNum);
+const isVec3 = (x: unknown) => Array.isArray(x) && x.length === 3 && x.every(isNum);
 
 /**
  * Checks the shape of an incoming request. Returns an error message, or null
@@ -110,6 +111,39 @@ export function validateRequest(req: unknown): string | null {
       return null;
     case 'hole':
       return checkHole(r);
+    case 'compose': {
+      if (!Array.isArray(r.parts) || !r.parts.length)
+        return 'compose.parts must list at least one part';
+      for (const p of r.parts) {
+        if (!isObj(p) || !isStr(p.shape)) return 'compose.parts need a shape id each';
+        if (!isVec3(p.position)) return 'compose.parts[].position must be three numbers';
+        const q = p.rotation;
+        if (
+          !Array.isArray(q) ||
+          q.length !== 4 ||
+          !q.every(isNum) ||
+          Math.abs(Math.hypot(...q) - 1) > 1e-6
+        )
+          return 'compose.parts[].rotation must be a unit quaternion x y z w';
+        if (!isOptName(p.prefix)) return 'compose.parts[].prefix must be a name without |, # or &';
+      }
+      return null;
+    }
+    case 'project': {
+      if (!isStr(r.shape)) return 'project.shape must be a shape id';
+      if (!isVec3(r.toward) || !isVec3(r.right))
+        return 'project.toward and project.right must be three numbers each';
+      const t = r.toward as number[];
+      const x = r.right as number[];
+      const lt = Math.hypot(...t);
+      const lx = Math.hypot(...x);
+      if (lt < 1e-9 || lx < 1e-9) return 'project.toward and project.right must not be zero';
+      if (Math.abs(t[0]! * x[0]! + t[1]! * x[1]! + t[2]! * x[2]!) > 1e-6 * lt * lx)
+        return 'project.right must be square to project.toward';
+      if (r.tolerance !== undefined && (!isNum(r.tolerance) || r.tolerance <= 0))
+        return 'project.tolerance must be a positive number';
+      return null;
+    }
     case 'tessellate':
       if (!isStr(r.shape)) return 'tessellate.shape must be a shape id';
       if (r.tolerance !== undefined && (!isNum(r.tolerance) || r.tolerance <= 0))

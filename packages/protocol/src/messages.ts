@@ -170,6 +170,26 @@ export type GeometryRequest =
    * `<name>/flank:lower` or `<name>/flank:upper`.
    */
   | { op: 'thread'; shape: ShapeId; face: string; pitch: number; name?: string }
+  /**
+   * Copies shapes into one compound, each moved by a placement: a position in
+   * mm and a unit quaternion, x y z w. Face names carry over, each behind its
+   * part's `prefix`. Used to draw and export assemblies.
+   */
+  | {
+      op: 'compose';
+      parts: readonly {
+        shape: ShapeId;
+        position: Vec3;
+        rotation: readonly [number, number, number, number];
+        prefix?: string;
+      }[];
+    }
+  /**
+   * A hidden-line view of a shape, for drawings. `toward` points from the
+   * model to the viewer and `right` is the view's x axis, square to it. Lines
+   * come back flat: x along `right`, y along `toward` × `right`.
+   */
+  | { op: 'project'; shape: ShapeId; toward: Vec3; right: Vec3; tolerance?: number }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
@@ -219,6 +239,13 @@ export interface MeasureResult {
   bbox: { min: Vec3; max: Vec3 };
 }
 
+/** Line segments in the view plane, four numbers each: x1 y1 x2 y2, in mm. */
+export interface ProjectResult {
+  visible: Float32Array;
+  /** Edges behind the model, for dashed lines. */
+  hidden: Float32Array;
+}
+
 export interface ExportResult {
   format: ExportFormat;
   mimeType: string;
@@ -239,6 +266,8 @@ export interface RequestResultMap {
   draft: ShapeResult;
   thread: ShapeResult;
   hole: ShapeResult;
+  compose: ShapeResult;
+  project: ProjectResult;
   tessellate: MeshData;
   measure: MeasureResult;
   export: ExportResult;

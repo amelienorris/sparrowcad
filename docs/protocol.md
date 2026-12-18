@@ -21,6 +21,8 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `thread`     | `shape`, `face` (round), `pitch`               | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
+| `compose`    | `parts`: `shape`, `position`, `rotation`       | `shape` (a compound)                          |
+| `project`    | `shape`, `toward`, `right`                     | `visible`, `hidden` 2D segments               |
 | `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
 | `measure`    | `shape`                                        | `volume` (mm³), `bbox` (mm)                   |
 | `export`     | `shape`, `format` (`step`, `stl`)              | `data` bytes, `mimeType`                      |
@@ -66,6 +68,18 @@ face along its whole length: outside on a shaft (the face is the major
 diameter), inside in a bore (the face is the minor diameter). Whatever crest
 is left keeps the face's name; new faces are `<name>/root`,
 `<name>/flank:lower` and `<name>/flank:upper`.
+
+## Drawings
+
+`compose` copies shapes into one compound, each moved by a position and a unit
+quaternion (x y z w), so an assembly can be drawn or exported as one shape.
+Face names carry over behind each part's optional `prefix`.
+
+`project` is hidden-line removal for drawings. `toward` points from the model
+to the viewer and `right` is the view's x axis; y is `toward` × `right`. The
+result is flat segments, four numbers each (x1 y1 x2 y2, mm): `visible` and
+`hidden` (for dashed lines). Tangent edges are left out. Hidden lines can lie
+under visible ones; the drawing drops those.
 
 ## Holes
 
