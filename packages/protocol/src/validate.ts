@@ -137,6 +137,19 @@ export function validateRequest(req: unknown): string | null {
       }
       return null;
     }
+    case 'move': {
+      if (!isStr(r.shape)) return 'move.shape must be a shape id';
+      if (!isVec3(r.position)) return 'move.position must be three numbers';
+      const q = r.rotation;
+      if (
+        !Array.isArray(q) ||
+        q.length !== 4 ||
+        !q.every(isNum) ||
+        Math.abs(Math.hypot(...q) - 1) > 1e-6
+      )
+        return 'move.rotation must be a unit quaternion x y z w';
+      return null;
+    }
     case 'project': {
       if (!isStr(r.shape)) return 'project.shape must be a shape id';
       if (!isVec3(r.toward) || !isVec3(r.right))

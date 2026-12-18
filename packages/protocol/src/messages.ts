@@ -201,6 +201,17 @@ export type GeometryRequest =
       }[];
     }
   /**
+   * A copy of a shape moved by a placement: a position in mm and a unit
+   * quaternion, x y z w, turning round the origin first. Face names stay the
+   * same, so features can work on a part turned to face them.
+   */
+  | {
+      op: 'move';
+      shape: ShapeId;
+      position: Vec3;
+      rotation: readonly [number, number, number, number];
+    }
+  /**
    * A hidden-line view of a shape, for drawings. `toward` points from the
    * model to the viewer and `right` is the view's x axis, square to it. Lines
    * come back flat: x along `right`, y along `toward` × `right`.
@@ -284,6 +295,7 @@ export interface RequestResultMap {
   bulge: ShapeResult;
   hole: ShapeResult;
   compose: ShapeResult;
+  move: ShapeResult;
   project: ProjectResult;
   tessellate: MeshData;
   measure: MeasureResult;

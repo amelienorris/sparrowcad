@@ -227,6 +227,11 @@ describe('validateRequest', () => {
     expect(
       validateRequest({ op: 'compose', parts: [{ ...part, rotation: [0, 0, 0, 2] }] }),
     ).toMatch(/unit quaternion/);
+    expect(validateRequest({ op: 'move', ...part })).toBeNull();
+    expect(validateRequest({ op: 'move', ...part, rotation: [1, 1, 0, 0] })).toMatch(
+      /move.rotation/,
+    );
+    expect(validateRequest({ op: 'move', ...part, position: [0, 0] })).toMatch(/move.position/);
     const view = { op: 'project', shape: 's1', toward: [0, -1, 0], right: [1, 0, 0] };
     expect(validateRequest(view)).toBeNull();
     expect(validateRequest({ ...view, right: [0, 1, 0] })).toMatch(/square/);

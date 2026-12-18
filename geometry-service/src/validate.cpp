@@ -254,6 +254,19 @@ std::optional<std::string> validateRequest(const json& r) {
     return {};
   }
   if (op == "hole") return checkHole(r);
+  if (op == "move") {
+    if (!isStr(at(r, "shape"))) return "move.shape must be a shape id";
+    if (!isVec3(at(r, "position"))) return "move.position must be three numbers";
+    const json& q = at(r, "rotation");
+    bool good = q.is_array() && q.size() == 4;
+    double n = 0;
+    for (std::size_t i = 0; good && i < 4; ++i) {
+      good = isNum(q[i]);
+      if (good) n += q[i].get<double>() * q[i].get<double>();
+    }
+    if (!good || std::abs(std::sqrt(n) - 1) > 1e-6) return "move.rotation must be a unit quaternion x y z w";
+    return {};
+  }
   if (op == "compose") {
     const json& parts = at(r, "parts");
     if (!parts.is_array() || parts.empty()) return "compose.parts must list at least one part";
