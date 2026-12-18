@@ -807,3 +807,60 @@ button[aria-disabled='true'] {
   outline: 2px solid var(--sel);
   outline-offset: -1px;
 }
+
+/* Comments on features, in the properties panel. */
+.comment {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: var(--text-md);
+}
+.comment header {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.comment header strong {
+  color: var(--ink);
+}
+.comment p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.comment footer .btn {
+  height: 26px;
+}
+.comment-input {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--text-md);
+  resize: vertical;
+}
+.tree-badge {
+  display: inline-block;
+  margin-left: 6px;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--sel);
+  color: var(--surface);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  text-decoration: none;
+}

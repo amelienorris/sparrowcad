@@ -20,6 +20,8 @@ export interface Prefs {
   viewportStyle: ViewportStyle;
   accent: AccentId;
   font: FontChoice;
+  /** The name comments are signed with. Kept on this device. */
+  name?: string;
 }
 
 const KEY = 'sparrowcad.prefs.v1';

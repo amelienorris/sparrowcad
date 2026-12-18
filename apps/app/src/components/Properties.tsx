@@ -58,6 +58,8 @@ interface Props {
   onExportFlat?: () => void;
   /** Shown when no feature is selected: the part's own properties. */
   partPanel?: ReactNode;
+  /** Comments on the selected feature, shown under its settings. */
+  comments?: ReactNode;
 }
 
 /** Lets number fields take expressions such as "width / 2". */
@@ -89,6 +91,7 @@ export function Properties({
   flat,
   onExportFlat,
   partPanel,
+  comments,
 }: Props) {
   return (
     <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
@@ -777,6 +780,7 @@ export function Properties({
                 </>
               )}
             </div>
+            {!editing && comments}
           </>
         )}
       </aside>
