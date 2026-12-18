@@ -162,6 +162,15 @@ importers:
 
   packages/protocol: {}
 
+  packages/relay:
+    devDependencies:
+      '@sparrowcad/core':
+        specifier: workspace:*
+        version: link:../core
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+
 packages:
 
   '@anthropic-ai/sdk@1.23.0':
