@@ -69,6 +69,11 @@
   edges" finds Fillet), stay listed when they can't run with the reason why,
   and each has a stable id used as `palette.item.<id>` for lessons.
 
+- **Tutor.** `apps/app/src/tutor/` turns the document, rebuild status and
+  challenge into a short text description (`describeScene`) and asks Claude
+  with the learner's own key, from the browser. It only reads: replies are
+  text, plus `[[show:id|label]]` pointers to a fixed list of `data-ui-id`s.
+  Nothing is sent until a key is added.
 - **Plugins.** Plugin code (`apps/app/src/plugins/`) runs in a worker that
   is created per call, loses network, storage and messaging globals before
   the plugin loads, and is ended after the call or five seconds. A plugin

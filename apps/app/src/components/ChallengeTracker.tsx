@@ -8,12 +8,15 @@ export function ChallengeTracker({
   done,
   onQuit,
   onNext,
+  left = false,
 }: {
   challenge: Challenge;
   checks: GoalCheck[];
   done: boolean;
   onQuit: () => void;
   onNext: () => void;
+  /** Sits bottom left instead, when a side panel covers the right. */
+  left?: boolean;
 }) {
   return (
     <section
@@ -23,7 +26,7 @@ export function ChallengeTracker({
       className="pop"
       style={{
         position: 'absolute',
-        right: 16,
+        ...(left ? { left: 16 } : { right: 16 }),
         bottom: 16,
         zIndex: 5,
         width: 260,

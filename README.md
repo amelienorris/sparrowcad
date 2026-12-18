@@ -104,6 +104,17 @@ files however the school already does; Mark work rebuilds each one on the
 teacher's computer, checks it against a challenge and downloads the marks
 as a spreadsheet.
 
+## Tutor
+
+The speech-bubble button (or Palette → "Ask the tutor") opens a tutor that
+gives hints about the part on screen and can point at the button to press
+next. It is **off until someone adds their own Claude API key**, which stays
+in that browser; usage is billed to the key's Claude Console account. When
+on, each question goes from the browser straight to Anthropic with a short
+description of the part: feature names and sizes, errors, the active
+challenge and earned skills. No files, file names or learner names are sent.
+"Turn off" forgets the key and the chat.
+
 ## Plugins
 
 Palette → "Plugins" installs a plugin `.js` file into this browser. A plugin
