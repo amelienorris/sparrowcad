@@ -70,7 +70,7 @@ export type Command =
   | {
       type: 'mate.update';
       id: Id;
-      params: Partial<Pick<Mate, 'name' | 'type' | 'a' | 'b' | 'offset' | 'flip'>>;
+      params: Partial<Pick<Mate, 'name' | 'type' | 'a' | 'b' | 'offset' | 'flip' | 'angle'>>;
     }
   | { type: 'assembly.explode'; amount: number }
   /**
@@ -424,7 +424,7 @@ function checkPlacement(p: Placement) {
     throw new CommandError('That placement is not a position and a rotation.');
 }
 
-const MATE_TYPES = ['fasten', 'planar', 'concentric'];
+const MATE_TYPES = ['fasten', 'planar', 'concentric', 'parallel', 'perpendicular', 'angle'];
 
 function checkMate(instances: Instance[], m: Mate) {
   if (!MATE_TYPES.includes(m.type)) throw new CommandError(`There is no ${m.type} mate.`);
@@ -438,6 +438,8 @@ function checkMate(instances: Instance[], m: Mate) {
     throw new CommandError('A mate joins two different parts. Pick a face on another part.');
   if (m.offset !== undefined && !Number.isFinite(m.offset))
     throw new CommandError('The offset must be a number.');
+  if (m.angle !== undefined && !(Number.isFinite(m.angle) && m.angle >= 0 && m.angle <= 180))
+    throw new CommandError('The angle runs from 0 to 180 degrees.');
 }
 
 const EDITABLE: Record<Feature['type'], string[]> = {
