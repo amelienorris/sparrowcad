@@ -228,6 +228,17 @@ export type GeometryRequest =
   | { op: 'project'; shape: ShapeId; toward: Vec3; right: Vec3; tolerance?: number }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
+  /**
+   * The shortest distance between two things on a shape, exact (not from the
+   * mesh). Adds the angle between them when both are flat faces or straight
+   * edges.
+   */
+  | { op: 'distance'; shape: ShapeId; a: MeasureTarget; b: MeasureTarget }
+  /**
+   * Wall thickness at a point on a face: how far a ray from `at` straight
+   * into the material travels before it leaves the solid.
+   */
+  | { op: 'thickness'; shape: ShapeId; face: string; at: Vec3 }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
   | { op: 'release'; shapes: ShapeId[] };
 
@@ -237,6 +248,9 @@ export type GeometryRequest =
  * instead (see "Generated names" in docs/protocol.md).
  */
 export type EdgeSelector = { kind: 'all' } | { kind: 'names'; names: readonly string[] };
+
+/** Something to measure from or to: a face or edge by generated name, or a point in space. */
+export type MeasureTarget = { face: string } | { edge: string } | { point: Vec3 };
 
 export type GeometryOp = GeometryRequest['op'];
 
@@ -277,6 +291,24 @@ export interface MeasureResult {
   solids?: number;
 }
 
+export interface DistanceResult {
+  /** mm */
+  distance: number;
+  /**
+   * Degrees, 0 to 90, when both targets are flat faces or straight edges:
+   * between two planes or two lines, or 90 less the angle between a plane's
+   * normal and a line.
+   */
+  angle?: number;
+}
+
+export interface ThicknessResult {
+  /** mm, or null when the ray leaves without crossing another face. */
+  thickness: number | null;
+  /** Where the ray leaves the material. */
+  exit?: Vec3;
+}
+
 /** Line segments in the view plane, four numbers each: x1 y1 x2 y2, in mm. */
 export interface ProjectResult {
   visible: Float32Array;
@@ -311,6 +343,8 @@ export interface RequestResultMap {
   project: ProjectResult;
   tessellate: MeshData;
   measure: MeasureResult;
+  distance: DistanceResult;
+  thickness: ThicknessResult;
   export: ExportResult;
   release: { released: number };
 }

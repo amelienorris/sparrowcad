@@ -320,6 +320,31 @@ std::optional<std::string> validateRequest(const json& r) {
   }
   if (op == "measure")
     return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
+  if (op == "distance") {
+    if (!isStr(at(r, "shape"))) return "distance.shape must be a shape id";
+    for (const char* k : {"a", "b"}) {
+      const json& t = at(r, k);
+      const std::string key = k;
+      if (!t.is_object()) return "distance." + key + " must have one of face, edge or point";
+      int n = 0;
+      std::string which;
+      for (const char* f : {"face", "edge", "point"})
+        if (t.contains(f)) {
+          ++n;
+          which = f;
+        }
+      if (n != 1) return "distance." + key + " must have one of face, edge or point";
+      if (which == "point" ? !isVec3(t["point"]) : !isStr(t[which]))
+        return "distance." + key + "." + which + " must be " +
+               (which == "point" ? "three numbers" : "a name");
+    }
+    return {};
+  }
+  if (op == "thickness") {
+    if (!isStr(at(r, "shape"))) return "thickness.shape must be a shape id";
+    if (!isStr(at(r, "face"))) return "thickness.face must be a face name";
+    return isVec3(at(r, "at")) ? Err{} : Err{"thickness.at must be three numbers"};
+  }
   if (op == "export") {
     if (!isStr(at(r, "shape"))) return "export.shape must be a shape id";
     const json& f = at(r, "format");

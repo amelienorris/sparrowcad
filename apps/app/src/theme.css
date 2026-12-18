@@ -718,3 +718,77 @@ button[aria-disabled='true'] {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* Measure tool: a card in the corner of the view and labels on dimension lines. */
+.measure-panel {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 3;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(22, 33, 58, 0.14);
+  font-size: var(--text-md);
+}
+.measure-rows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.measure-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.measure-rows dt {
+  color: var(--muted);
+}
+.measure-rows dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.measure-pins {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-sm);
+}
+.measure-pins li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.measure-pins li span {
+  flex: 1;
+}
+.measure-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--sel);
+  color: var(--surface);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.measure-label.pinned {
+  background: var(--brand-strong);
+}
+.btn.icon[aria-pressed='true'] {
+  color: var(--brand-strong);
+  border-color: var(--brand-strong);
+}
