@@ -40,12 +40,14 @@ export function DrawingView({
   geometry,
   onClose,
   onError,
+  onExported,
 }: {
   doc: SparrowDocument;
   rebuilder: Rebuilder;
   geometry: GeometryClient;
   onClose: () => void;
   onError: (message: string) => void;
+  onExported?: () => void;
 }) {
   const [size, setSize] = useState<SheetSize>(defaultSize);
   const [views, setViews] = useState<Record<ViewName, ViewLines> | null>(null);
@@ -125,7 +127,10 @@ export function DrawingView({
         EXPORT_TYPES[format],
       );
       setProblem(null);
-      if (saved) setSaved(`Exported ${saved.name}`);
+      if (saved) {
+        setSaved(`Exported ${saved.name}`);
+        onExported?.();
+      }
     } catch (e) {
       setSaved(null);
       setProblem(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
