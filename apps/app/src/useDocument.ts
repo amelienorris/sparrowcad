@@ -7,6 +7,7 @@ import {
   applyCommand,
   createDocument,
   settle,
+  type BusSnapshot,
   type Command,
   type RebuildResult,
   type SparrowDocument,
@@ -122,6 +123,12 @@ export function useDocument(geometry: GeometryClient) {
     setResult(null);
   };
 
+  /** Goes back to a saved bus state, undo and all. */
+  const restore = (snap: BusSnapshot) => {
+    bus.restore(snap);
+    setResult(null);
+  };
+
   return {
     bus,
     doc,
@@ -132,6 +139,7 @@ export function useDocument(geometry: GeometryClient) {
     setError,
     run,
     open,
+    restore,
     rebuilder,
     setPreview,
   };

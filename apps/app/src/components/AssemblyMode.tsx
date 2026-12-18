@@ -66,6 +66,7 @@ export function AssemblyMode({
   insertKey,
   overlays,
   onError,
+  onEditPart,
 }: {
   doc: SparrowDocument & { assembly: Assembly };
   run: (commands: Command | Command[], label?: string) => boolean;
@@ -79,6 +80,8 @@ export function AssemblyMode({
   /** Error and notice banners, shown over the view. */
   overlays: ReactNode;
   onError: (message: string) => void;
+  /** Opens a part's own features to edit, inside this assembly. */
+  onEditPart: (component: Id) => void;
 }) {
   const asm = doc.assembly;
   const [selection, setSelection] = useState<Selection>(null);
@@ -398,6 +401,7 @@ export function AssemblyMode({
             )}
             run={run}
             onCopy={() => copy(instance)}
+            onEdit={() => onEditPart(instance.component)}
           />
         ) : mate ? (
           <MateProps
@@ -868,12 +872,14 @@ function InstanceProps({
   mated,
   run,
   onCopy,
+  onEdit,
 }: {
   asm: Assembly;
   inst: Instance;
   mated: boolean;
   run: (c: Command, label?: string) => boolean;
   onCopy: () => void;
+  onEdit: () => void;
 }) {
   const place = (placement: Placement) =>
     run({ type: 'instance.update', id: inst.id, params: { placement } }, `Move ${inst.name}`);
@@ -884,6 +890,14 @@ function InstanceProps({
       <div style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)', marginTop: -8 }}>
         Copy of {componentName(asm, inst)}
       </div>
+      <button
+        className="btn"
+        data-ui-id="properties.editpart"
+        title="Change this part's sketches and features"
+        onClick={onEdit}
+      >
+        <Icon name="sketch" /> Edit part
+      </button>
       <Check
         label="Fixed in place"
         uiId="fixed"

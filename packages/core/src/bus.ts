@@ -29,6 +29,14 @@ export interface ExecuteOptions {
 
 type Listener = (doc: SparrowDocument) => void;
 
+/** A whole bus state, to step into something else and come back. */
+export interface BusSnapshot {
+  readonly doc: SparrowDocument;
+  readonly undo: readonly Transaction[];
+  readonly redo: readonly Transaction[];
+  readonly history: readonly HistoryEntry[];
+}
+
 /**
  * The command bus. All edits go through execute(), so undo, redo, the
  * command log and change notifications work the same for people and agents.
@@ -114,6 +122,25 @@ export class CommandBus {
     this.redoStack = [];
     this.history.length = 0;
     this.commit(doc);
+  }
+
+  /** The document with its undo, redo and log, for restore(). */
+  snapshot(): BusSnapshot {
+    return {
+      doc: this.current,
+      undo: [...this.undoStack],
+      redo: [...this.redoStack],
+      history: [...this.history],
+    };
+  }
+
+  /** Puts back a snapshot, undo and all. */
+  restore(s: BusSnapshot): void {
+    this.undoStack = [...s.undo];
+    this.redoStack = [...s.redo];
+    this.history.length = 0;
+    this.history.push(...s.history);
+    this.commit(s.doc);
   }
 
   subscribe(fn: Listener): () => void {

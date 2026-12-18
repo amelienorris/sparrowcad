@@ -302,3 +302,41 @@ describe('mates', () => {
     near(out.get(b.id)!, [0, 0, 40]);
   });
 });
+
+describe('editing a part inside an assembly', () => {
+  it('steps into the part and back, keeping the assembly undo, as one step', () => {
+    const asm = createAssembly('Stand');
+    const part = createDocument('Leg').part;
+    const component: Component = { id: newId(), name: 'Leg', part };
+    const bus = new CommandBus(asm);
+    bus.execute(
+      {
+        type: 'assembly.insert',
+        component,
+        instance: { id: newId(), name: 'Leg 1', component: component.id, placement: IDENTITY },
+      },
+      { label: 'Insert Leg' },
+    );
+    const outside = bus.snapshot();
+
+    // Inside: the part is its own document with its own undo.
+    bus.reset({ ...createDocument('Leg'), part });
+    const s = rectangleSketch(bus.doc, 'XY', 20, 10);
+    bus.execute({ type: 'feature.add', feature: s });
+    bus.execute({ type: 'feature.add', feature: extrude(bus.doc, s, 5) });
+    const edited = bus.doc.part;
+
+    // Back out: undo still reaches the insert, and the edit is one step.
+    bus.restore(outside);
+    expect(bus.undoLabel).toBe('Insert Leg');
+    bus.execute(
+      { type: 'component.update', id: component.id, part: edited },
+      { label: 'Edit Leg' },
+    );
+    expect(bus.doc.assembly!.components[0]!.part.features).toHaveLength(2);
+    bus.undo();
+    expect(bus.doc.assembly!.components[0]!.part.features).toHaveLength(0);
+    bus.undo();
+    expect(bus.doc.assembly!.instances).toHaveLength(0);
+  });
+});
