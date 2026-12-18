@@ -22,6 +22,8 @@ import {
   activeFeatures,
   type ChamferFeature,
   type CutFeature,
+  DATUM_DIRECTIONS,
+  type DatumAxis,
   type ExtrudeFeature,
   type FilletFeature,
   type ShellFeature,
@@ -387,6 +389,7 @@ export class Rebuilder {
       case 'pattern': {
         if (!body)
           throw new FriendlyError('There is nothing to repeat yet.', 'Add an extrude above it.');
+        if (f.kind === 'circular' && f.axis) return this.turnedCopies(doc, f, f.axis, body, status);
         const moves = Array.from({ length: f.count - 1 }, (_, i) => patternMove(f, i + 1));
         return this.copies(doc, f, moves, body, status, (i) => `Copy ${i + 2}: `);
       }
@@ -508,15 +511,7 @@ export class Rebuilder {
     let out: Body | null = body;
     for (const [i, move] of moves.entries()) {
       for (const id of f.features) {
-        const seed = doc.part.features.find((x) => x.id === id);
-        if (!seed || !usesSketch(seed) || seed.type === 'revolve')
-          throw new FriendlyError('A repeated feature is gone.', 'Pick the features again.');
-        const st = status.get(seed.id);
-        if (st?.state !== 'ok')
-          throw new FriendlyError(
-            `${seed.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'not built'}.`,
-            `Fix or unsuppress ${seed.name}.`,
-          );
+        const seed = this.seed(doc, id, status);
         const sketch = doc.part.features.find((x) => x.id === seed.sketch);
         if (sketch?.type !== 'sketch')
           throw new FriendlyError('Its sketch is missing.', `Fix ${seed.name}.`);
@@ -540,6 +535,66 @@ export class Rebuilder {
       }
     }
     return out;
+  }
+
+  /**
+   * A circular pattern round one of the part's axes. Each copy turns the
+   * body back by its angle, adds the seed features as drawn, and turns the
+   * result forward again, so holes and cuts work the same as anywhere else.
+   */
+  private async turnedCopies(
+    doc: SparrowDocument,
+    f: PatternFeature,
+    axis: DatumAxis,
+    body: Body,
+    status: Map<Id, FeatureStatus>,
+  ): Promise<Body | null> {
+    const step = f.angle >= 360 ? 360 / f.count : f.angle / (f.count - 1);
+    let out: Body = body;
+    for (let n = 1; n < f.count; n++) {
+      const turn = async (from: Body, deg: number): Promise<Body> => {
+        const key = `move:${from.key}|${axis}|${deg}`;
+        const t = (deg * Math.PI) / 180 / 2;
+        const [x, y, z] = DATUM_DIRECTIONS[axis];
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'move',
+            shape: from.shape,
+            position: [0, 0, 0],
+            rotation: [x * Math.sin(t), y * Math.sin(t), z * Math.sin(t), Math.cos(t)],
+          }),
+        );
+        return { shape, key };
+      };
+      let turned: Body | null = await turn(out, -step * n);
+      for (const id of f.features) {
+        const seed = this.seed(doc, id, status);
+        const copy = { ...seed, id: `${seed.id}.${f.id}.${n}` } as Feature;
+        try {
+          turned = await this.feature(doc, copy, turned, status);
+        } catch (e) {
+          if (e instanceof FriendlyError)
+            throw new FriendlyError(`Copy ${n + 1}: ` + e.message, e.hint);
+          throw e;
+        }
+      }
+      out = await turn(turned!, step * n);
+    }
+    return out;
+  }
+
+  /** A feature a pattern or mirror repeats, checked to be built. */
+  private seed(doc: SparrowDocument, id: Id, status: Map<Id, FeatureStatus>) {
+    const seed = doc.part.features.find((x) => x.id === id);
+    if (!seed || !usesSketch(seed) || seed.type === 'revolve')
+      throw new FriendlyError('A repeated feature is gone.', 'Pick the features again.');
+    const st = status.get(seed.id);
+    if (st?.state !== 'ok')
+      throw new FriendlyError(
+        `${seed.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'not built'}.`,
+        `Fix or unsuppress ${seed.name}.`,
+      );
+    return seed;
   }
 
   /** Extrudes each closed region of a feature's sketch, named after the feature. */
@@ -1075,6 +1130,17 @@ export function suggestFillet(m: MeasureResult): number {
 
 /** The axis a revolve turns round, in sketch coordinates. */
 function revolveAxis(sketch: SketchFeature, axis: RevolveAxis): Axis2 {
+  if (axis.kind === 'datum') {
+    const d = DATUM_DIRECTIONS[axis.axis];
+    const { u, v, normal } = PLANE_FRAMES[sketch.plane];
+    const dot = (a: readonly number[]) => a[0]! * d[0] + a[1]! * d[1] + a[2]! * d[2];
+    if (Math.abs(dot(normal)) > 1e-9 || Math.abs(sketch.offset ?? 0) > 1e-9)
+      throw new FriendlyError(
+        `The ${axis.axis} axis is not in ${sketch.name}'s plane.`,
+        'Pick an axis that lies in the sketch plane.',
+      );
+    return { origin: [0, 0], direction: [dot(u), dot(v)] };
+  }
   if (axis.kind === 'horizontal') return { origin: [0, 0], direction: [1, 0] };
   if (axis.kind === 'vertical') return { origin: [0, 0], direction: [0, 1] };
   const line = sketch.sketch.geometry.find((g) => g.id === axis.line);

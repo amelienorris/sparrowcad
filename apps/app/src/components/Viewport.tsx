@@ -45,6 +45,8 @@ interface Props {
   onFaceClick?: (name: string) => void;
   /** Edges a failed feature blames, by generated name, drawn in red. */
   blamed?: readonly string[] | null;
+  /** The part's axes to draw through the origin. */
+  axes?: readonly ('X' | 'Y' | 'Z')[];
   /** Faces drawn as selected outside picking, for example one part of an assembly. */
   selectedFaces?: ((name: string) => boolean) | null;
   /** RGB per mesh vertex, 0..1, to colour the body (stress results); null for the plain look. */
@@ -85,6 +87,8 @@ interface Scene {
   highlights: THREE.Group;
   /** Edges a failed feature blames. */
   blamedEdges: THREE.Group;
+  /** The part's X, Y and Z axes, when shown. */
+  datum: THREE.Group;
   /** A camera move in progress, eased in the render loop. */
   move: CameraMove | null;
   /** One object per named edge, for picking. */
@@ -113,6 +117,7 @@ export function Viewport({
   onFaceClick,
   selectedFaces,
   blamed = null,
+  axes = [],
   colors = null,
   paths = null,
   planes = null,
@@ -199,6 +204,8 @@ export function Viewport({
     scene.add(highlights);
     const blamedEdges = new THREE.Group();
     scene.add(blamedEdges);
+    const datum = new THREE.Group();
+    scene.add(datum);
     const model = new THREE.Group();
     const sketches = new THREE.Group();
     scene.add(model, sketches);
@@ -259,6 +266,7 @@ export function Viewport({
       faceOfTriangle: [],
       highlights,
       blamedEdges,
+      datum,
       move: null,
       anchorBox: null,
     };
@@ -414,6 +422,44 @@ export function Viewport({
     }
     if (!mesh && profiles.length && !hasFit.current) fit(v, v.sketches);
   }, [profiles, mesh]);
+
+  // Datum axes: long thin lines through the origin, as far out as the part and then some.
+  const axesKey = axes.join('');
+  useEffect(() => {
+    const v = s.current;
+    if (!v || !host.current) return;
+    const g = v.datum;
+    for (const child of [...g.children]) {
+      g.remove(child);
+      const line = child as THREE.Line;
+      line.geometry.dispose();
+      (line.material as THREE.Material).dispose();
+    }
+    const box = new THREE.Box3().setFromObject(v.model);
+    const reach = box.isEmpty()
+      ? 50
+      : Math.max(
+          50,
+          1.25 * Math.max(...box.min.toArray().map(Math.abs), ...box.max.toArray().map(Math.abs)),
+        );
+    const css = getComputedStyle(host.current);
+    for (const a of AXES) {
+      if (!axesKey.includes(a.name)) continue;
+      const color = new THREE.Color(css.getPropertyValue(a.color.slice(4, -1)).trim() || '#888');
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        a.dir.clone().multiplyScalar(-reach),
+        a.dir.clone().multiplyScalar(reach),
+      ]);
+      const line = new THREE.Line(
+        geo,
+        new THREE.LineDashedMaterial({ color, dashSize: reach / 40, gapSize: reach / 80 }),
+      );
+      line.computeLineDistances();
+      line.userData.axis = a.name;
+      g.add(line);
+    }
+    host.current.dataset.axes = axesKey;
+  }, [axesKey, mesh, theme]);
 
   // Edge picking: hover highlights, a click without a drag toggles.
   const pickRef = useRef(picking);

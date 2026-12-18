@@ -7,6 +7,7 @@ import {
   sizesIn,
   threadSizeParams,
   type SizeSystem,
+  type DatumAxis,
   suggestFillet,
   suggestShell,
   type Feature,
@@ -40,6 +41,8 @@ interface Props {
   onCancelPick: () => void;
   /** Lines a revolve can turn round, from its sketch. */
   axisLines: { id: string; label: string }[];
+  /** The part's axes that lie in a revolve's sketch plane. */
+  datumAxes: DatumAxis[];
   /** Names of the features the selected pattern repeats. */
   patternSeeds: string[];
   /** Sketches above the selected feature, in tree order, for a loft or sweep to use. */
@@ -76,6 +79,7 @@ export function Properties({
   onPickEdges,
   onCancelPick,
   axisLines,
+  datumAxes,
   patternSeeds,
   sketchNames,
   onBind,
@@ -334,18 +338,25 @@ export function Properties({
                   <Select
                     label="Axis"
                     value={
-                      feature.axis.kind === 'line' ? `line:${feature.axis.line}` : feature.axis.kind
+                      feature.axis.kind === 'line'
+                        ? `line:${feature.axis.line}`
+                        : feature.axis.kind === 'datum'
+                          ? `datum:${feature.axis.axis}`
+                          : feature.axis.kind
                     }
                     options={[
                       ['vertical', 'Vertical axis'],
                       ['horizontal', 'Horizontal axis'],
+                      ...datumAxes.map((a): [string, string] => [`datum:${a}`, `${a} axis`]),
                       ...axisLines.map((l): [string, string] => [`line:${l.id}`, l.label]),
                     ]}
                     onChange={(v) =>
                       onChange({
                         axis: v.startsWith('line:')
                           ? { kind: 'line', line: v.slice(5) }
-                          : { kind: v },
+                          : v.startsWith('datum:')
+                            ? { kind: 'datum', axis: v.slice(6) as DatumAxis }
+                            : { kind: v as 'vertical' | 'horizontal' },
                       })
                     }
                   />
@@ -1023,10 +1034,23 @@ function PatternFields({
         value={f.kind}
         options={[
           ['linear', 'In a row'],
-          ['circular', 'Round the origin'],
+          ['circular', 'In a circle'],
         ]}
         onChange={(kind) => onChange({ kind })}
       />
+      {f.kind === 'circular' && (
+        <Select
+          label="Round"
+          value={f.axis ?? 'origin'}
+          options={[
+            ['origin', 'The sketch origin'],
+            ['X', 'X axis'],
+            ['Y', 'Y axis'],
+            ['Z', 'Z axis'],
+          ]}
+          onChange={(v) => onChange({ axis: v === 'origin' ? undefined : v })}
+        />
+      )}
       <NumberField
         label="Count"
         bind="count"

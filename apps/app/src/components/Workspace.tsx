@@ -7,7 +7,7 @@ import {
   type FocusEvent,
   type MouseEvent,
 } from 'react';
-import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
+import { GeometryClient, PLANE_FRAMES, type MeshData } from '@sparrowcad/protocol';
 import {
   IDENTITY,
   createAssembly,
@@ -89,6 +89,8 @@ import {
   zipFiles,
   densityOf,
   importDxf,
+  DATUM_DIRECTIONS,
+  type DatumAxis,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -518,6 +520,29 @@ export function Workspace({
             : [],
         )
       : [];
+
+  // The part's axes a revolve can turn round: those in its sketch's plane.
+  const datumAxes: DatumAxis[] =
+    revolveSketch?.type === 'sketch' && !revolveSketch.offset
+      ? (['X', 'Y', 'Z'] as const).filter(
+          (a) =>
+            Math.abs(
+              DATUM_DIRECTIONS[a].reduce(
+                (s, v, i) => s + v * PLANE_FRAMES[revolveSketch.plane].normal[i]!,
+                0,
+              ),
+            ) < 1e-9,
+        )
+      : [];
+
+  // Axes in the view: all three when switched on, else the one the selected feature turns round.
+  const usedAxis =
+    feature?.type === 'revolve' && feature.axis.kind === 'datum'
+      ? feature.axis.axis
+      : feature?.type === 'pattern' && feature.kind === 'circular'
+        ? feature.axis
+        : undefined;
+  const shownAxes: DatumAxis[] = prefs.axes ? ['X', 'Y', 'Z'] : usedAxis ? [usedAxis] : [];
 
   // A pattern repeats the selected feature, or else the last one it can repeat.
   const seed =
@@ -1660,6 +1685,13 @@ export function Workspace({
         run: () => onPrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' }),
       },
       {
+        id: 'view.axes',
+        title: prefs.axes ? 'Hide the X, Y and Z axes' : 'Show the X, Y and Z axes',
+        group: 'View',
+        keywords: ['datum', 'axis', 'origin', 'revolve round', 'pattern round'],
+        run: () => onPrefs({ axes: !prefs.axes }),
+      },
+      {
         id: 'view.settings',
         title: 'Experience settings',
         group: 'View',
@@ -2512,6 +2544,8 @@ export function Workspace({
               onRename={(id, name) => run({ type: 'feature.rename', id, name })}
               onSetVariable={(name, expr) => run({ type: 'variable.set', name, expr })}
               onRunVariables={(commands, label) => run(commands, label)}
+              axesShown={prefs.axes}
+              onToggleAxes={() => onPrefs({ axes: !prefs.axes })}
               onEdit={(id) => {
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
@@ -2593,6 +2627,7 @@ export function Workspace({
               paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
               planes={splitOpen && !picking ? splitPlanes : null}
               blamed={blamedEdges}
+              axes={shownAxes}
               keys={!editingSketch && !picking}
               onEmptyClick={() => {
                 if (picking) return;
@@ -2848,6 +2883,7 @@ export function Workspace({
               flat={sheetFlat}
               onExportFlat={() => void exportFlat()}
               axisLines={axisLines}
+              datumAxes={datumAxes}
               sketchNames={part.features
                 .slice(
                   0,

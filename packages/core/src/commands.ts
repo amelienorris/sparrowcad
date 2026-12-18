@@ -555,7 +555,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   thread: ['pitch', 'faces', 'leadIn', 'size'],
   bulge: ['height', 'faces'],
   mirror: ['features', 'across'],
-  pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
+  pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
   hole: [
     'kind',
     'diameter',
@@ -678,6 +678,9 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         const line = sketch.sketch.geometry.find((g) => g.id === axis.line);
         if (!line || line.kind !== 'line')
           throw new CommandError(`Pick a line in ${sketch.name} as the axis.`);
+      } else if (axis?.kind === 'datum') {
+        const a = (axis as { axis?: unknown }).axis;
+        if (a !== 'X' && a !== 'Y' && a !== 'Z') throw new CommandError('Pick the X, Y or Z axis.');
       } else if (axis?.kind !== 'horizontal' && axis?.kind !== 'vertical')
         throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
       return;
@@ -766,6 +769,8 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Direction is an angle in degrees.');
       if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
         throw new CommandError('Angle must be more than 0° and at most 360°.');
+      if (f.axis !== undefined && f.axis !== 'X' && f.axis !== 'Y' && f.axis !== 'Z')
+        throw new CommandError('Pick the X, Y or Z axis.');
       return checkSeeds(doc, f);
     }
     case 'shell':

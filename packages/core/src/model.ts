@@ -113,7 +113,19 @@ export interface FilletFeature extends FeatureBase {
  * axis through its origin, or a line drawn in the sketch (usually construction).
  */
 export type RevolveAxis =
-  { kind: 'horizontal' } | { kind: 'vertical' } | { kind: 'line'; line: SketchId };
+  | { kind: 'horizontal' }
+  | { kind: 'vertical' }
+  | { kind: 'line'; line: SketchId }
+  | { kind: 'datum'; axis: DatumAxis };
+
+/** The part's own X, Y and Z axes, through the origin. Z is up. */
+export type DatumAxis = 'X' | 'Y' | 'Z';
+
+export const DATUM_DIRECTIONS: Record<DatumAxis, readonly [number, number, number]> = {
+  X: [1, 0, 0],
+  Y: [0, 1, 0],
+  Z: [0, 0, 1],
+};
 
 /** Adds material by turning the sketch's profile round an axis. */
 export interface RevolveFeature extends FeatureBase {
@@ -225,6 +237,11 @@ export interface PatternFeature extends FeatureBase {
   direction: number;
   /** Circular: degrees the copies spread over; 360 spaces them evenly round. */
   angle: number;
+  /**
+   * Circular: turn round this axis of the part instead of round the sketch
+   * origin. Left out for the sketch origin.
+   */
+  axis?: DatumAxis;
 }
 
 /** Copies sketch-based features (extrude, cut, hole) reflected across a sketch axis. */
@@ -319,7 +336,13 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                       ? Partial<
                           Pick<
                             PatternFeature,
-                            'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+                            | 'features'
+                            | 'kind'
+                            | 'count'
+                            | 'spacing'
+                            | 'direction'
+                            | 'angle'
+                            | 'axis'
                           >
                         >
                       : T extends 'mirror'
