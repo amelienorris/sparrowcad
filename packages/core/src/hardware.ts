@@ -256,6 +256,21 @@ export const faceStarting = (names: readonly string[], prefix: string) =>
 const sameSpec = (a: HardwareSpec | undefined, b: HardwareSpec) =>
   !!a && a.kind === b.kind && a.size === b.size && (a.length ?? 0) === (b.length ?? 0);
 
+/** The assembly's component for this size of hardware, if it already has one. */
+export function findHardware(asm: Assembly, spec: HardwareSpec): Component | undefined {
+  return asm.components.find((c) => sameSpec(c.hardware, spec));
+}
+
+/**
+ * Start of the name of a hardware part's seat face: the first extrude's start
+ * cap (under the head, or the bottom of a nut or washer). Find the full name
+ * in its built mesh with `faceStarting`.
+ */
+export function seatPrefixOf(part: Part): string | undefined {
+  const first = part.features.find((f) => f.type === 'extrude');
+  return first && `${first.id}/start:`;
+}
+
 /**
  * Commands that put a piece of hardware into an assembly: reuses a matching
  * component if one is already there, adds an instance and, when given a
@@ -272,12 +287,15 @@ export function insertHardware(
     on?: MateRef;
     /** The flat face it sits against. */
     seat?: MateRef;
-    /** The hardware's own seat face, by full generated name. Needed with `seat`. */
+    /**
+     * The hardware's own seat face, by full generated name, in the part that
+     * will be used: the existing component's when there is one. Needed with `seat`.
+     */
     seatFace?: string;
   } = {},
 ): { commands: Command[]; instance: Instance } {
   if (!hasLength(spec.kind)) spec = { kind: spec.kind, size: spec.size };
-  const existing = asm.components.find((c) => sameSpec(c.hardware, spec));
+  const existing = findHardware(asm, spec);
   const built = existing ? null : (opts.built ?? hardwarePart(spec));
   const component: Component | undefined = built
     ? { id: newId(), name: built.part.name, part: built.part, hardware: { ...spec } }

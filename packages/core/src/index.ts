@@ -24,3 +24,4 @@ export * from './coedit.js';
 export * from './hardware.js';
 export * from './makeable.js';
 export * from './configure.js';
+export * from './properties.js';

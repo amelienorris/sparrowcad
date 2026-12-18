@@ -2,6 +2,7 @@ import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protoc
 import type { Sketch, SketchId } from './sketch/model.js';
 import { createAssemblyData, type Assembly } from './assembly.js';
 import type { Branches } from './branches.js';
+import type { PartProperties } from './properties.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -46,6 +47,8 @@ export interface Part {
   variants?: Variant[];
   /** The variant the variables were last set from, if any. */
   variant?: string;
+  /** Part number, description and material. Left out when none are set. */
+  properties?: PartProperties;
 }
 
 /** A named set of variable values: one size or version of the part. */
