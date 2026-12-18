@@ -220,6 +220,19 @@ describe('validateRequest', () => {
     expect(validateRequest({ ...ok, plane: 'Q' })).toMatch(/draft.plane/);
   });
 
+  it('checks compose and project requests', () => {
+    const part = { shape: 's1', position: [0, 0, 0], rotation: [0, 0, 0, 1] };
+    expect(validateRequest({ op: 'compose', parts: [part] })).toBeNull();
+    expect(validateRequest({ op: 'compose', parts: [] })).toMatch(/at least one/);
+    expect(
+      validateRequest({ op: 'compose', parts: [{ ...part, rotation: [0, 0, 0, 2] }] }),
+    ).toMatch(/unit quaternion/);
+    const view = { op: 'project', shape: 's1', toward: [0, -1, 0], right: [1, 0, 0] };
+    expect(validateRequest(view)).toBeNull();
+    expect(validateRequest({ ...view, right: [0, 1, 0] })).toMatch(/square/);
+    expect(validateRequest({ ...view, toward: [0, 0, 0] })).toMatch(/zero/);
+  });
+
   it('checks thread requests', () => {
     const ok = { op: 'thread', shape: 's1', face: 'f', pitch: 1.5 };
     expect(validateRequest(ok)).toBeNull();

@@ -290,6 +290,95 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(mesh.edges.length).toBe(12 * 6);
       });
 
+      it('composes moved copies into one shape', async () => {
+        const { shape } = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const quarter = Math.SQRT1_2;
+        const both = await client.request({
+          op: 'compose',
+          parts: [
+            { shape, position: [0, 0, 0], rotation: [0, 0, 0, 1], prefix: 'a:' },
+            { shape, position: [100, 0, 0], rotation: [0, 0, quarter, quarter], prefix: 'b:' },
+          ],
+        });
+        const m = await client.request({ op: 'measure', shape: both.shape });
+        expect(m.volume).toBeCloseTo(16000, 3);
+        // Turned a quarter about z, the second box spans x 80 to 100 and y 0 to 40.
+        expect(m.bbox.min[0]).toBeCloseTo(0, 6);
+        expect(m.bbox.max[0]).toBeCloseTo(100, 6);
+        expect(m.bbox.max[1]).toBeCloseTo(40, 6);
+        const mesh = await client.request({ op: 'tessellate', shape: both.shape });
+        expect(mesh.faceNames.filter((n) => n.startsWith('a:'))).toHaveLength(6);
+        expect(mesh.faceNames.filter((n) => n.startsWith('b:'))).toHaveLength(6);
+      });
+
+      it('projects visible and hidden lines for drawings', async () => {
+        // A 40 x 20 x 10 block with a round hole down through it.
+        const { shape } = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            outer: {
+              kind: 'segments',
+              segments: [
+                { kind: 'line', from: [0, 0], to: [40, 0] },
+                { kind: 'line', from: [40, 0], to: [40, 20] },
+                { kind: 'line', from: [40, 20], to: [0, 20] },
+                { kind: 'line', from: [0, 20], to: [0, 0] },
+              ],
+            },
+            holes: [{ kind: 'circle', center: [20, 10], radius: 5 }],
+          },
+          depth: 10,
+          direction: 'one',
+        });
+        const extent = (s: Float32Array) => {
+          const xs = [...s].filter((_, i) => i % 2 === 0);
+          const ys = [...s].filter((_, i) => i % 2 === 1);
+          return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        };
+        // From the front (looking along +y): x is x and up is z.
+        const front = await client.request({
+          op: 'project',
+          shape,
+          toward: [0, -1, 0],
+          right: [1, 0, 0],
+        });
+        const [x0, x1, y0, y1] = extent(front.visible);
+        expect(x0).toBeCloseTo(0, 4);
+        expect(x1).toBeCloseTo(40, 4);
+        expect(y0).toBeCloseTo(0, 4);
+        expect(y1).toBeCloseTo(10, 4);
+        // The hole shows as two dashed lines at x 15 and 25.
+        // The hole shows as hidden upright lines at x 15 and 25.
+        const upright = (s: Float32Array, x: number) =>
+          [...Array(s.length / 4).keys()].some(
+            (i) =>
+              Math.abs(s[i * 4]! - x) < 1e-3 &&
+              Math.abs(s[i * 4 + 2]! - x) < 1e-3 &&
+              Math.abs(s[i * 4 + 1]! - s[i * 4 + 3]!) > 9.99,
+          );
+        expect(upright(front.hidden, 15)).toBe(true);
+        expect(upright(front.hidden, 25)).toBe(true);
+        expect(upright(front.visible, 15)).toBe(false);
+        // From the top, y runs along the model's y.
+        const top = await client.request({
+          op: 'project',
+          shape,
+          toward: [0, 0, 1],
+          right: [1, 0, 0],
+        });
+        expect(extent(top.visible)[3]).toBeCloseTo(20, 4);
+        await expect(
+          client.request({ op: 'project', shape, toward: [0, 0, 1], right: [0, 0, 1] }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
       it('exports STEP and binary STL', async () => {
         const { shape } = await client.request({
           op: 'extrude',

@@ -43,7 +43,7 @@ if(OpenCASCADE_FOUND)
   message(STATUS "Open CASCADE ${OpenCASCADE_VERSION}: modeling ops enabled")
   # Toolkit names changed in 7.8 (TKSTEP -> TKDESTEP, TKSTL -> TKDESTL).
   set(_occt_libs TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo TKPrim
-      TKBO TKBool TKFillet TKOffset TKShHealing TKMesh TKXSBase)
+      TKBO TKBool TKFillet TKOffset TKShHealing TKMesh TKXSBase TKHLR)
   foreach(_pair "TKDESTEP;TKSTEP" "TKDESTL;TKSTL")
     list(GET _pair 0 _new)
     list(GET _pair 1 _old)

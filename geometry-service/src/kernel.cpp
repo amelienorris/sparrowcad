@@ -47,6 +47,12 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <HLRAlgo_Projector.hxx>
+#include <HLRBRep_Algo.hxx>
+#include <HLRBRep_HLRToShape.hxx>
+#include <TopoDS_Compound.hxx>
+#include <BRep_Builder.hxx>
+#include <gp_Quaternion.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GProp_GProps.hxx>
 #include <Interface_Static.hxx>
@@ -868,6 +874,61 @@ json Kernel::tessellate(const json& req) {
           {"indices", bytes(indices, "u32")},       {"edges", bytes(edges, "f32")},
           {"faceRanges", bytes(faceRanges, "u32")}, {"faceNames", faceNames},
           {"edgeRanges", bytes(edgeRanges, "u32")}, {"edgeNames", edgeNamesOut}};
+}
+
+json Kernel::compose(const json& req) {
+  BRep_Builder builder;
+  TopoDS_Compound out;
+  builder.MakeCompound(out);
+  Names names;
+  for (const auto& p : req["parts"]) {
+    const Kept& k = get(p["shape"]);
+    const json& q = p["rotation"];
+    const json& t = p["position"];
+    gp_Trsf trsf;
+    trsf.SetRotation(gp_Quaternion(q[0].get<double>(), q[1].get<double>(), q[2].get<double>(),
+                                   q[3].get<double>()));
+    trsf.SetTranslationPart(gp_Vec(t[0].get<double>(), t[1].get<double>(), t[2].get<double>()));
+    builder.Add(out, k.shape.Moved(TopLoc_Location(trsf)));
+    const std::string prefix = p.value("prefix", "");
+    for (const auto& n : k.faces) names.push_back(prefix + n);
+  }
+  return {{"shape", keep(out, std::move(names))}};
+}
+
+json Kernel::project(const json& req) {
+  const Kept& k = get(req["shape"]);
+  const json& t = req["toward"];
+  const json& x = req["right"];
+  const gp_Ax2 view(gp_Pnt(0, 0, 0), gp_Dir(t[0].get<double>(), t[1].get<double>(), t[2].get<double>()),
+                    gp_Dir(x[0].get<double>(), x[1].get<double>(), x[2].get<double>()));
+  Handle(HLRBRep_Algo) algo = new HLRBRep_Algo();
+  algo->Add(k.shape);
+  algo->Projector(HLRAlgo_Projector(view));
+  algo->Update();
+  algo->Hide();
+  HLRBRep_HLRToShape lines(algo);
+  const double tol = req.value("tolerance", 0.05);
+  // Tangent ("smooth") edges are left out, as drawings usually do.
+  const auto segments = [&](std::initializer_list<TopoDS_Shape> parts) {
+    std::vector<float> out;
+    for (const TopoDS_Shape& s : parts) {
+      if (s.IsNull()) continue;
+      const auto edges = subShapes(s, TopAbs_EDGE);
+      for (int i = 1; i <= edges.Extent(); ++i) {
+        BRepAdaptor_Curve curve(TopoDS::Edge(edges(i)));
+        GCPnts_QuasiUniformDeflection pts(curve, tol);
+        if (!pts.IsDone()) continue;
+        for (int j = 1; j < pts.NbPoints(); ++j) {
+          const gp_Pnt a = pts.Value(j), b = pts.Value(j + 1);
+          out.insert(out.end(), {float(a.X()), float(a.Y()), float(b.X()), float(b.Y())});
+        }
+      }
+    }
+    return out;
+  };
+  return {{"visible", bytes(segments({lines.VCompound(), lines.OutLineVCompound()}), "f32")},
+          {"hidden", bytes(segments({lines.HCompound(), lines.OutLineHCompound()}), "f32")}};
 }
 
 json Kernel::measure(const json& req) {
