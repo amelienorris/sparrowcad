@@ -66,6 +66,14 @@ Export → Drawing lays out front, top, right and isometric views on a sheet
 assemblies, a parts list. Save it as PDF to print, DXF for laser cutters and
 other CAD apps, or SVG.
 
+## Draw by hand
+
+In a sketch, the Draw by hand tool (H) turns a rough stroke into clean
+geometry: a closed round stroke becomes a circle, a closed boxy one a
+rectangle, other closed strokes an outline, and open ones a line or a chain
+of lines. Lines near level or upright are made exactly so and held there,
+and ends near existing points join them.
+
 ## Branches
 
 The branch button next to the part name keeps other versions of its history.

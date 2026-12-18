@@ -6,6 +6,8 @@ import {
   addConstraint,
   addLine,
   addPoint,
+  addNapkin,
+  recognize,
   addRectangle,
   addSlot,
   trimCurve,
@@ -43,7 +45,7 @@ import {
 } from './sketchMath';
 
 export type SketchTool =
-  'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'trim' | 'offset';
+  'select' | 'napkin' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'trim' | 'offset';
 
 interface Props {
   feature: SketchFeature;
@@ -70,6 +72,7 @@ const MINOR = new Set<SketchTool>(['slot', 'trim', 'offset']);
 
 const TOOLS: { id: SketchTool & IconName; label: string; key: string }[] = [
   { id: 'select', label: 'Select', key: 'S' },
+  { id: 'napkin', label: 'Draw by hand', key: 'H' },
   { id: 'point', label: 'Point', key: 'P' },
   { id: 'line', label: 'Line', key: 'L' },
   { id: 'rect', label: 'Rectangle', key: 'R' },
@@ -126,6 +129,8 @@ export function SketchEditor({
   const [pending, setPending] = useState<Pick[]>([]);
   // Trim: the curve and spot under the pointer, so the piece to go can be shown.
   const [trimAt, setTrimAt] = useState<{ id: SketchId; x: number; y: number } | null>(null);
+  // The hand-drawn stroke under way, in sketch mm.
+  const [stroke, setStroke] = useState<[number, number][] | null>(null);
   // Offset: the curve whose chain is being copied, once clicked.
   const [offsetFrom, setOffsetFrom] = useState<SketchId | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number; snap: SketchId | null } | null>(
@@ -319,6 +324,11 @@ export function SketchEditor({
       return;
     }
     if (e.button !== 0) return;
+    if (tool === 'napkin') {
+      setStroke([toSketch(v, sx, sy)]);
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      return;
+    }
     if (tool === 'trim') {
       const id = nearestCurve(v, committed, sx, sy);
       if (!id) return;
@@ -359,6 +369,10 @@ export function SketchEditor({
       }));
       return;
     }
+    if (stroke) {
+      setStroke([...stroke, toSketch(v, sx, sy)]);
+      return;
+    }
     if (drag) {
       const [x, y] = toSketch(v, sx, sy);
       setDrag({ ...drag, draft: solver.drag(committed, drag.point, x, y), moved: true });
@@ -380,6 +394,16 @@ export function SketchEditor({
 
   const onPointerUp = () => {
     pan.current = null;
+    if (stroke) {
+      setStroke(null);
+      const shape = recognize(stroke);
+      // Ends within a few pixels of a point join it, at any zoom.
+      if (shape) {
+        const { sketch, label } = addNapkin(committed, shape, 10 / v.scale);
+        commit(sketch, label);
+      }
+      return;
+    }
     if (!drag) return;
     if (drag.moved) commit(drag.draft, 'Drag point', { allowOver: true });
     else toggle(drag.point, false);
@@ -1014,6 +1038,18 @@ export function SketchEditor({
             );
           })}
           <Origin v={v} selected={selection.has(ORIGIN)} />
+          {stroke && (
+            <polyline
+              data-ui-id="sketch.stroke"
+              points={stroke.map(([x, y]) => toScreen(v, x, y).join(',')).join(' ')}
+              fill="none"
+              stroke="var(--brand-strong)"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={0.7}
+            />
+          )}
           <Preview v={v} s={shown} tool={tool} pending={pending} cursor={cursor} />
           {tool === 'trim' && trimAt && <TrimPreview v={v} s={committed} at={trimAt} />}
           {tool === 'offset' && cursor && (offsetFrom ?? cursor.snap) && (
