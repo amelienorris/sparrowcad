@@ -803,6 +803,8 @@ function SketchHelp() {
     ['Drag', 'Move a point'],
     ['Shift + click', 'Select more'],
     ['Double-click', 'Change a dimension'],
+    ['D', 'Dimension, or driven on a dimension'],
+    ['Q', 'Construction'],
     ['Wheel', 'Zoom'],
     ['Right drag', 'Pan'],
   ];

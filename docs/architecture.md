@@ -57,7 +57,10 @@
   free or fixed. `sketchRegions` walks closed chains, nests holes by
   containment and sends `region` profiles to extrude. Construction geometry is
   ignored. All edits go through one `sketch.set` command, so each solved edit
-  is one undo step.
+  is one undo step. A dimension marked `driven` is left out of the solve and
+  its value is rewritten with the measured size after each solve, so it
+  reports without constraining; a dimension that would over-define the
+  sketch is added as driven.
 
 - **Headless.** `packages/cli` reads a `.spcad`, applies a variant and any
   `--set` overrides as commands (`switchVariant`, `variable.set`, `settle`)

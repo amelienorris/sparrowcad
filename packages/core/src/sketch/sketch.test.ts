@@ -81,6 +81,37 @@ describe('sketch solver', () => {
     expect(solver.solve(fight.sketch).state).toBe('over');
   });
 
+  it('leaves driven dimensions out of the solve and reports the real size', () => {
+    let { s, p, l } = rect();
+    s = addConstraint(s, { kind: 'length', line: l[0]!, value: 40 }).sketch;
+    s = addConstraint(s, { kind: 'length', line: l[1]!, value: 20 }).sketch;
+    s = addConstraint(s, { kind: 'coincident', a: p[0]!, b: ORIGIN }).sketch;
+    // The diagonal would over-define the sketch; driven, it only reports.
+    const diag = addConstraint(s, { kind: 'distance', a: p[0]!, b: p[2]!, value: 1, driven: true });
+    const r = solver.solve(diag.sketch);
+    expect(r.state).toBe('full');
+    const d = r.sketch.constraints.find((c) => c.id === diag.ids[0]);
+    expect(d && 'value' in d && d.value).toBeCloseTo(Math.hypot(40, 20), 5);
+    // Changing a driving size updates it.
+    const wider = {
+      ...r.sketch,
+      constraints: r.sketch.constraints.map((c) =>
+        c.kind === 'length' && c.line === l[0] ? { ...c, value: 60 } : c,
+      ),
+    };
+    const r2 = solver.solve(wider);
+    const d2 = r2.sketch.constraints.find((c) => c.id === diag.ids[0]);
+    expect(d2 && 'value' in d2 && d2.value).toBeCloseTo(Math.hypot(60, 20), 5);
+    // Made driving, it fights the other sizes.
+    const driving = {
+      ...r2.sketch,
+      constraints: r2.sketch.constraints.map((c) =>
+        c.id === diag.ids[0] ? { ...c, driven: undefined } : c,
+      ),
+    };
+    expect(solver.solve(driving).state).toBe('over');
+  });
+
   it('drags a point while keeping constraints', () => {
     const { s, p } = rect();
     const moved = solver.drag(s, p[2]!, 60, 30);
