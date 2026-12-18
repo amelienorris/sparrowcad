@@ -162,6 +162,22 @@ they return commands, which the app runs as one undo step. Each action also
 shows in the palette. Sharing plugins online belongs to the hosted service,
 not this repo.
 
+## Scripting and CI
+
+`packages/cli` is SparrowCAD without a window. It runs the same kernel as the
+app, offline:
+
+```sh
+pnpm --filter @sparrowcad/cli build
+node packages/cli/dist/sparrowcad.mjs info part.spcad
+node packages/cli/dist/sparrowcad.mjs check part.spcad          # exit 1 if any variant fails
+node packages/cli/dist/sparrowcad.mjs export part.spcad --all --format 3mf
+node packages/cli/dist/sparrowcad.mjs export part.spcad --set wall=3 --out thick.stl
+```
+
+`--json` gives machine-readable output. The [Python package](python/README.md)
+wraps it: `Part("part.spcad").export("part.step", variant="Large")`.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and
@@ -190,6 +206,8 @@ Reopen the file in the app to see them.
 | `packages/core`          | Document model, command bus (undo/redo, batches, history log), rebuild engine, `.spcad` files.                 |
 | `packages/geometry-wasm` | Geometry service on Open CASCADE compiled to WebAssembly. Runs in a Web Worker or Node.                        |
 | `packages/mcp`           | MCP server so AI assistants can read and edit a `.spcad` file through the command bus.                         |
+| `packages/cli`           | Headless `sparrowcad` command: info, check and export from scripts and CI.                                     |
+| `python`                 | Python package that drives the CLI.                                                                            |
 | `apps/app`               | The UI (React + three.js). Same code in the browser and the desktop shell.                                     |
 | `apps/desktop`           | Tauri desktop shell.                                                                                           |
 | `geometry-service`       | Native C++ geometry service on Open CASCADE. Same protocol and names over stdio.                               |

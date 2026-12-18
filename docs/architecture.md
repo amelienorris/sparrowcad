@@ -55,6 +55,11 @@
   ignored. All edits go through one `sketch.set` command, so each solved edit
   is one undo step.
 
+- **Headless.** `packages/cli` reads a `.spcad`, applies a variant and any
+  `--set` overrides as commands (`switchVariant`, `variable.set`, `settle`)
+  on a `CommandBus.preview`, rebuilds with the same `Rebuilder` and kernel as
+  the app, and never writes the document. `python/` wraps it via subprocess
+  and `--json`, so there is one geometry path.
 - **Assistants.** `packages/mcp` is a stdio MCP server bound to one `.spcad`
   file. `add_feature` and `set_parameter` check each change against the
   document and stage it; `preview_changes` rebuilds the staged copy
