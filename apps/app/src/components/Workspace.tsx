@@ -2223,7 +2223,7 @@ export function Workspace({
             )}
           </div>
           <button
-            className="btn ghost icon"
+            className="btn ghost"
             data-ui-id="header.strength"
             aria-label="Check strength"
             title="Check strength"
@@ -2237,10 +2237,10 @@ export function Workspace({
               setStrengthOpen((o) => !o);
             }}
           >
-            <Icon name="strength" />
+            <Icon name="strength" /> <span className="hdr-label hdr-wide">Strength</span>
           </button>
           <button
-            className="btn ghost icon"
+            className="btn ghost"
             data-ui-id="header.tutor"
             aria-label="Tutor"
             title="Tutor"
@@ -2254,10 +2254,10 @@ export function Workspace({
               setTutorOpen((o) => !o);
             }}
           >
-            <Icon name="tutor" />
+            <Icon name="tutor" /> <span className="hdr-label hdr-wide">Tutor</span>
           </button>
           <button
-            className="btn ghost icon"
+            className="btn ghost"
             data-ui-id="header.coedit"
             aria-label="Co-edit"
             title={editingIn ? 'Finish editing the part first' : 'Co-edit'}
@@ -2266,7 +2266,7 @@ export function Workspace({
             onClick={() => openCoedit(!coeditOpen)}
             style={{ position: 'relative' }}
           >
-            <Icon name="people" />
+            <Icon name="people" /> <span className="hdr-label hdr-wide">Co-edit</span>
             {coedit.status !== 'off' && (
               <span
                 data-ui-id="header.coedit.count"
@@ -2290,13 +2290,13 @@ export function Workspace({
             )}
           </button>
           <button
-            className="btn ghost icon"
+            className="btn ghost"
             data-ui-id="header.skills"
             aria-label="Skills"
             title="Skills"
             onClick={() => setSkillsOpen('skills')}
           >
-            <Icon name="skills" />
+            <Icon name="skills" /> <span className="hdr-label hdr-wide">Skills</span>
           </button>
           <button
             className="btn ghost icon"
@@ -2443,68 +2443,77 @@ export function Workspace({
               aria-expanded={treeOpen}
               title="Features"
               onClick={() => setTreeOpen((o) => !o)}
-              style={{ position: 'absolute', left: 16, top: 16, zIndex: 1 }}
+              style={{
+                position: 'absolute',
+                left: 16,
+                top: 'calc(var(--toolbar-h) + 12px)',
+                zIndex: 1,
+              }}
             >
               <Icon name="list" />
             </button>
-            <div
-              role="toolbar"
-              aria-label="Tools"
-              className="vp-toolbar"
-              data-ui-id="toolbar"
-              style={{
-                position: 'absolute',
-                top: 16,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                // Leaves room for the view buttons on the right; scrolls when the window is narrow.
-                maxWidth: 'calc(100% - 120px)',
-                overflowX: 'auto',
-                scrollbarWidth: 'thin',
-                display: 'flex',
-                gap: 2,
-                padding: 'var(--space-1)',
-                background: 'var(--surface)',
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius)',
-                boxShadow: '0 6px 20px rgba(22,33,58,.08)',
-              }}
-            >
-              {tools.map((t) => (
-                // The wrapper takes the hover, so disabled tools explain themselves too.
-                <span
-                  key={t.id}
-                  style={{ display: 'flex', flex: 'none' }}
-                  {...explainProps(t.id, !t.enabled)}
-                >
-                  <button
-                    className={
-                      t.id === 'loft' ||
-                      t.id === 'sweep' ||
-                      t.id === 'sheet' ||
-                      t.id === 'mirror' ||
-                      t.id === 'draft' ||
-                      t.id === 'thread' ||
-                      t.id === 'bulge'
-                        ? 'btn ghost toolbar-tool minor'
-                        : 'btn ghost toolbar-tool'
-                    }
-                    data-ui-id={`toolbar.${t.id}`}
-                    disabled={!t.enabled}
-                    onClick={() => (setExplain(null), t.act())}
-                    aria-label={t.label}
-                    title={explainOn ? undefined : t.label}
-                    style={{ flex: 'none', whiteSpace: 'nowrap' }}
+            {/* Sketch mode brings its own toolbar in the same spot. */}
+            {!editingSketch && (
+              <div
+                role="toolbar"
+                aria-label="Tools"
+                className="vp-toolbar"
+                data-ui-id="toolbar"
+                style={{
+                  // Docked along the top of the viewport; scrolls when the window is narrow.
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  zIndex: 1,
+                  overflowX: 'auto',
+                  scrollbarWidth: 'thin',
+                  display: 'flex',
+                  gap: 2,
+                  padding: 'var(--space-1) var(--space-2)',
+                  background: 'var(--surface)',
+                  borderBottom: '1px solid var(--line)',
+                }}
+              >
+                {tools.map((t) => (
+                  // The wrapper takes the hover, so disabled tools explain themselves too.
+                  <span
+                    key={t.id}
+                    style={{ display: 'flex', flex: 'none' }}
+                    {...explainProps(t.id, !t.enabled)}
                   >
-                    <Icon name={t.icon} />
-                    {prefs.experience !== 'expert' && (
-                      <span className="toolbar-label">{t.label}</span>
-                    )}
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="vp-fit" style={{ position: 'absolute', right: 16, top: 16 }}>
+                    <button
+                      className={
+                        t.id === 'loft' ||
+                        t.id === 'sweep' ||
+                        t.id === 'sheet' ||
+                        t.id === 'mirror' ||
+                        t.id === 'draft' ||
+                        t.id === 'thread' ||
+                        t.id === 'bulge'
+                          ? 'btn ghost toolbar-tool minor'
+                          : 'btn ghost toolbar-tool'
+                      }
+                      data-ui-id={`toolbar.${t.id}`}
+                      disabled={!t.enabled}
+                      onClick={() => (setExplain(null), t.act())}
+                      aria-label={t.label}
+                      title={explainOn ? undefined : t.label}
+                      style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                    >
+                      <Icon name={t.icon} />
+                      {prefs.experience !== 'expert' && (
+                        <span className="toolbar-label">{t.label}</span>
+                      )}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div
+              className="vp-fit"
+              style={{ position: 'absolute', right: 16, top: 'calc(var(--toolbar-h) + 12px)' }}
+            >
               <button
                 className="btn icon"
                 data-ui-id="viewport.fit"
@@ -2742,7 +2751,7 @@ export function Workspace({
         </span>
         <span>Units: mm</span>
         {volume !== undefined && (
-          <span>
+          <span style={{ fontFamily: 'var(--mono)' }}>
             {(volume / 1000).toFixed(2)} cm³ · {((volume / 1000) * PLA_DENSITY).toFixed(1)} g PLA
           </span>
         )}

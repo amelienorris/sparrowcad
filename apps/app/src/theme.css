@@ -396,6 +396,13 @@ button[aria-disabled='true'] {
   animation: coach-pulse 0.8s ease-out 3;
 }
 
+/* Panel actions in the header keep their names only where there is room. */
+@media (max-width: 1279px) {
+  .hdr-wide {
+    display: none;
+  }
+}
+
 /* Narrow windows: side panels become drawers over the viewport. */
 .drawer {
   display: contents;
@@ -446,8 +453,7 @@ button[aria-disabled='true'] {
   }
   /* Keep the tools and Zoom to fit clear of an open Properties drawer. */
   .props-open .vp-toolbar {
-    left: calc((100% - min(312px, 100% - 48px)) / 2) !important;
-    max-width: calc(100% - min(312px, 100% - 48px) - 120px) !important;
+    right: min(312px, 100% - 48px) !important;
   }
   .props-open .vp-fit {
     right: calc(min(312px, 100% - 48px) + 16px) !important;
@@ -469,20 +475,25 @@ button[aria-disabled='true'] {
   }
 }
 
-/* Modeling toolbar: tight enough that every tool keeps its label on a laptop screen. */
-.toolbar-tool {
-  padding: 0 6px;
-  gap: 4px;
+/* Modeling toolbar: docked, icon over label. Below 1400px every tool drops its name together. */
+:root {
+  --toolbar-h: 56px;
 }
-@media (max-width: 1540px) {
+.toolbar-tool {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 46px;
+  height: 46px;
+  padding: 0 3px;
+  font-size: var(--text-xs);
+}
+@media (max-width: 1399px) {
   .toolbar-tool .toolbar-label {
     display: none;
   }
-}
-/* Less used tools give up their names first. */
-@media (max-width: 1760px) {
-  .toolbar-tool.minor .toolbar-label {
-    display: none;
+  .toolbar-tool {
+    min-width: 40px;
   }
 }
 
