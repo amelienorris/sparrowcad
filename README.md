@@ -104,6 +104,21 @@ files however the school already does; Mark work rebuilds each one on the
 teacher's computer, checks it against a challenge and downloads the marks
 as a spreadsheet.
 
+## Plugins
+
+Palette → "Plugins" installs a plugin `.js` file into this browser. A plugin
+calls `register({ name, version, description, actions })`; each action lists
+its inputs (number, text or choice, with limits) and a `run(b, input)` that
+builds features with the helpers on `b` (`sketch`, `rectangleSketch`, `draw.*`,
+`extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `hole`, `add`, `setVariable`).
+See [`examples/plugins/mounting-plate.js`](examples/plugins/mounting-plate.js).
+
+Plugins run in a fresh worker for each call, with no network, storage or other
+workers, and are stopped after five seconds. They never touch the document:
+they return commands, which the app runs as one undo step. Each action also
+shows in the palette. Sharing plugins online belongs to the hosted service,
+not this repo.
+
 ## AI assistants (MCP)
 
 `packages/mcp` is an MCP server that lets an assistant such as Claude read and

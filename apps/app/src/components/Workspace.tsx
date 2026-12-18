@@ -82,6 +82,8 @@ import { CommandPalette } from './CommandPalette';
 import { AssemblyMode } from './AssemblyMode';
 import { DrawingView } from './DrawingView';
 import { ClassroomView } from './ClassroomView';
+import { PluginsView, type PluginRun } from './PluginsView';
+import { runPlugin, usePlugins } from '../plugins/host';
 import { hasClassLink, readClassLink, useJoinedClass } from '../classroom';
 import { BranchMenu } from './BranchMenu';
 import { SkillToast } from './SkillToast';
@@ -152,6 +154,10 @@ export function Workspace({
   const [joinedClass, joinClass] = useJoinedClass();
   const [classroomOpen, setClassroomOpen] = useState(false);
   const closeClassroom = useCallback(() => setClassroomOpen(false), []);
+  // Plugins: null is closed; 'list' is the panel; a run opens one action's form.
+  const { plugins, install: installPlugin, remove: removePlugin } = usePlugins();
+  const [pluginsOpen, setPluginsOpen] = useState<null | 'list' | PluginRun>(null);
+  const closePlugins = useCallback(() => setPluginsOpen(null), []);
   const challenge = CHALLENGES.find((c) => c.id === activeId) ?? null;
   const checks = useMemo(
     () =>
@@ -972,6 +978,22 @@ export function Workspace({
         keywords: ['class', 'teacher', 'student', 'school', 'mark', 'grade', 'join', 'homework'],
         run: () => setClassroomOpen(true),
       },
+      {
+        id: 'plugins.open',
+        title: 'Plugins',
+        group: 'View',
+        keywords: ['plugin', 'add-on', 'extension', 'install', 'script', 'marketplace'],
+        run: () => setPluginsOpen('list'),
+      },
+      ...plugins.flatMap((p) =>
+        p.info.actions.map((a) => ({
+          id: `plugin:${p.info.name}:${a.id}`,
+          title: a.title,
+          group: 'Create' as const,
+          keywords: ['plugin', p.info.name],
+          run: () => setPluginsOpen({ plugin: p, action: a }),
+        })),
+      ),
       {
         id: 'learn.challenges',
         title: 'Challenges',
@@ -1863,6 +1885,27 @@ export function Workspace({
           joined={joinedClass}
           onJoin={joinClass}
           onClose={closeClassroom}
+        />
+      )}
+      {pluginsOpen && (
+        <PluginsView
+          plugins={plugins}
+          initial={pluginsOpen === 'list' ? null : pluginsOpen}
+          onInstall={async (source) => (await installPlugin(source)).name}
+          onRemove={removePlugin}
+          onRun={async ({ plugin, action }, input) => {
+            try {
+              const commands = await runPlugin(plugin, action.id, input, doc);
+              if (commands.length === 0) return 'The plugin made no changes.';
+              if (!run(commands, `${plugin.info.name}: ${action.title}`, 'script'))
+                return 'The plugin made a change the model could not take.';
+              closePlugins();
+              return null;
+            } catch (e) {
+              return e instanceof Error ? e.message : String(e);
+            }
+          }}
+          onClose={closePlugins}
         />
       )}
       {earnedNow.length > 0 && isLearner(prefs.experience) && !skillsOpen && (

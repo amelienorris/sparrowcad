@@ -93,7 +93,11 @@ export function useDocument(geometry: GeometryClient) {
    * Runs commands as one undo step. When variables are in play, the numbers
    * bound to them are brought in line in the same step.
    */
-  const run = (commands: Command | Command[], label?: string): boolean => {
+  const run = (
+    commands: Command | Command[],
+    label?: string,
+    source?: 'user' | 'agent' | 'script',
+  ): boolean => {
     try {
       let list = Array.isArray(commands) ? commands : [commands];
       if (bus.doc.part.variables || list.some((c) => c.type === 'feature.bind')) {
@@ -101,7 +105,7 @@ export function useDocument(geometry: GeometryClient) {
         for (const c of list) after = applyCommand(after, c).doc;
         list = [...list, ...settle(after, solverNow())];
       }
-      bus.execute(list, label ? { label } : {});
+      bus.execute(list, { ...(label ? { label } : {}), ...(source ? { source } : {}) });
       setError(null);
       return true;
     } catch (e) {
