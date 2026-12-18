@@ -91,6 +91,10 @@
   the face behind it (`apps/app/src/measure.ts`). The dimension line is drawn
   between the closest points of the picks' mesh pieces. Pinned measurements
   are re-measured after each rebuild and live only in the session.
+  The same screen-space picker serves the rest of the viewport: edge picking
+  takes the nearest visible edge within 10 px, and outside picking a click
+  near an edge selects it (the context bar offers Fillet and Chamfer for it)
+  while a click on a face selects the feature that made it.
 
 - **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
   (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round
