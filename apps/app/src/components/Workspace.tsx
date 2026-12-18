@@ -85,6 +85,8 @@ import {
   checkMakeable,
   DEFAULT_CNC,
   DEFAULT_PRINT,
+  variantDocument,
+  zipFiles,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -1083,6 +1085,49 @@ export function Workspace({
     }
   };
 
+  /** Every variant in one zip, each file named after its variant. */
+  const exportVariants = async (format: 'step' | 'stl' | '3mf') => {
+    setExportOpen(false);
+    const names = (doc.part.variants ?? []).map((v) => v.name);
+    if (!names.length) return;
+    setExporting(true);
+    const made: string[] = [];
+    try {
+      const solver = await getSolver();
+      const files: { name: string; data: Uint8Array | string }[] = [];
+      for (const v of names) {
+        const r = await rebuilder.rebuild(variantDocument(doc, v, solver));
+        if (!r.body || r.failed) throw new Error(`${v} doesn't build. Switch to it to see why.`);
+        const out = await geometry.request({
+          op: 'export',
+          shape: r.body.shape,
+          format: format === '3mf' ? 'stl' : format,
+        });
+        const title = `${doc.name} ${v}`;
+        files.push({
+          name: `${safeName(title)}.${format}`,
+          data: format === '3mf' ? stlTo3mf(out.data, title) : out.data,
+        });
+        made.push(v);
+      }
+      const saved = await saveFile(
+        zipFiles(files),
+        `${safeName(doc.name)} ${format.toUpperCase()}.zip`,
+        'application/zip',
+        EXPORT_TYPES.zip,
+      );
+      if (saved) {
+        setNotice(`Exported ${made.length} variants to ${saved.name}`);
+        learn(['export']);
+        setExported(true);
+      }
+    } catch (e) {
+      setError(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const keys = useRef({ save, openFile });
   keys.current = { save, openFile };
   useEffect(() => {
@@ -1447,6 +1492,14 @@ export function Workspace({
         disabledReason: needsSolid,
         run: () => void exportAs('3mf'),
       },
+      ...(['step', 'stl', '3mf'] as const).map((f) => ({
+        id: `file.export.variants.${f}`,
+        title: `Export every variant as ${f.toUpperCase()}`,
+        group: 'File' as const,
+        keywords: ['all', 'batch', 'variants', 'sizes', 'zip', 'download'],
+        disabledReason: (part.variants?.length ?? 0) > 1 ? needsSolid : 'Make two variants first',
+        run: () => void exportVariants(f),
+      })),
       {
         id: 'analysis.make',
         title: 'Can I make this?',
@@ -2168,6 +2221,29 @@ export function Workspace({
                       label="STL"
                       sub="For 3D printing, any slicer"
                     />
+                    {(part.variants?.length ?? 0) > 1 && (
+                      <div
+                        data-ui-id="export.variants"
+                        style={{ padding: '8px 10px', display: 'grid', gap: 6 }}
+                      >
+                        <span style={{ fontWeight: 600 }}>Every variant</span>
+                        <span style={{ display: 'flex', gap: 4 }}>
+                          {(['step', '3mf', 'stl'] as const).map((f) => (
+                            <button
+                              key={f}
+                              role="menuitem"
+                              className="btn ghost"
+                              data-ui-id={`export.variants.${f}`}
+                              title={`A ${f.toUpperCase()} of each variant, in one zip`}
+                              style={{ flex: 1, height: 28, border: '1px solid var(--line)' }}
+                              onClick={() => void exportVariants(f)}
+                            >
+                              {f.toUpperCase()}
+                            </button>
+                          ))}
+                        </span>
+                      </div>
+                    )}
                     <MenuItem
                       uiId="export.make"
                       onClick={() => {
