@@ -54,6 +54,18 @@ export interface FeaResult {
   iterations: number;
   /** Stress at each mesh vertex, MPa, for colouring the model. */
   vertexStress: Float32Array;
+  /** Stress in each cube, MPa (0 outside the part), for finding quiet places to cut. */
+  cellStress: StressGrid;
+}
+
+/** A value per cube of an axis-aligned grid; cube (i, j, k) is at `i + n[0] * (j + n[1] * k)`. */
+export interface StressGrid {
+  n: [number, number, number];
+  /** Cube size, mm. */
+  h: number;
+  /** Low corner of cube (0, 0, 0), mm. */
+  origin: [number, number, number];
+  values: Float32Array;
 }
 
 export class FeaError extends Error {
@@ -253,6 +265,7 @@ export function solveStatic(input: FeaInput): FeaResult {
     cells: elements.length,
     iterations,
     vertexStress,
+    cellStress: { n: [nx, ny, nz], h, origin: [grid.x0, grid.y0, grid.z0], values: stress },
   };
 }
 

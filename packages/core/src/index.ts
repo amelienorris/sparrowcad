@@ -19,3 +19,4 @@ export * from './courses.js';
 export * from './sheetmetal.js';
 export * from './fea.js';
 export * from './cam.js';
+export * from './split.js';
