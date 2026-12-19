@@ -25,6 +25,7 @@ import {
 import type { Component, Instance, Mate, Placement } from './assembly.js';
 import { cleanProperties, type PartProperties } from './properties.js';
 import type { Branches } from './branches.js';
+import { findSize } from './sizes.js';
 
 /**
  * Every change to a document is a Command: a plain, serialisable object.
@@ -551,11 +552,21 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   chamfer: ['distance', 'edges'],
   shell: ['thickness', 'faces'],
   draft: ['angle', 'plane', 'offset', 'faces'],
-  thread: ['pitch', 'faces', 'leadIn'],
+  thread: ['pitch', 'faces', 'leadIn', 'size'],
   bulge: ['height', 'faces'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
-  hole: ['kind', 'diameter', 'depth', 'through', 'flip', 'counterbore', 'countersink'],
+  hole: [
+    'kind',
+    'diameter',
+    'depth',
+    'through',
+    'flip',
+    'counterbore',
+    'countersink',
+    'size',
+    'fit',
+  ],
 };
 
 function safeUses(expr: string, name: string): boolean {
@@ -713,6 +724,10 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       if (!f.through && !positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
       if (typeof f.through !== 'boolean' || typeof f.flip !== 'boolean')
         throw new CommandError('Through and flip are on or off.');
+      if (f.size !== undefined && !findSize(f.size))
+        throw new CommandError(`${f.size} is not a size SparrowCAD knows.`);
+      if (f.fit !== undefined && f.fit !== 'clearance' && f.fit !== 'tap')
+        throw new CommandError('Fit is clearance or tap.');
       const deep = (d: number) => !f.through && d >= f.depth;
       if (f.kind === 'counterbore') {
         const cb = f.counterbore;
@@ -762,6 +777,8 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       if (!positive(f.pitch)) throw new CommandError('Pitch must be more than 0 mm.');
       if (f.leadIn !== undefined && typeof f.leadIn !== 'boolean')
         throw new CommandError('Lead-in is on or off.');
+      if (f.size !== undefined && !findSize(f.size))
+        throw new CommandError(`${f.size} is not a size SparrowCAD knows.`);
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
       return;

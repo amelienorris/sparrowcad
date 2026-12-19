@@ -1,6 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLANE_FRAMES, PLANE_NAMES, type PlaneId } from '@sparrowcad/protocol';
 import {
+  findSize,
+  holeSizeParams,
+  nearestSize,
+  sizesIn,
+  threadSizeParams,
+  type SizeSystem,
   suggestFillet,
   suggestShell,
   type Feature,
@@ -561,6 +567,11 @@ export function Properties({
               )}
               {feature.type === 'thread' && (
                 <>
+                  <SizeField
+                    key={feature.id}
+                    size={feature.size}
+                    onSize={(id) => onChange(threadSizeParams(id))}
+                  />
                   <NumberField
                     label="Pitch"
                     bind="pitch"
@@ -570,7 +581,7 @@ export function Properties({
                     max={6}
                     step={0.05}
                     onPreview={(pitch) => onPreview(pitch === null ? null : { pitch })}
-                    onCommit={(pitch) => onChange({ pitch })}
+                    onCommit={(pitch) => onChange({ pitch, size: undefined })}
                   />
                   <Check
                     label="Lead-in"
@@ -1090,6 +1101,22 @@ function HoleFields({
         ]}
         onChange={(kind) => onChange({ kind })}
       />
+      <SizeField
+        key={f.id}
+        size={f.size}
+        onSize={(id) => onChange(holeSizeParams(id, f.fit ?? 'clearance'))}
+      />
+      {f.size && (
+        <Select
+          label="Fit"
+          value={f.fit ?? 'clearance'}
+          options={[
+            ['clearance', 'Screw passes through'],
+            ['tap', 'Tap a thread'],
+          ]}
+          onChange={(fit) => onChange(holeSizeParams(f.size!, fit))}
+        />
+      )}
       <NumberField
         label="Diameter"
         bind="diameter"
@@ -1099,7 +1126,8 @@ function HoleFields({
         max={niceCeil(Math.max(20, f.diameter * 3))}
         step={0.1}
         slider
-        {...live('diameter', (v) => v)}
+        onPreview={(v) => onPreview(v === null ? null : { diameter: v })}
+        onCommit={(v) => onChange({ diameter: v, size: undefined, fit: undefined })}
       />
       <Check
         label="Through all"
@@ -1204,6 +1232,40 @@ export function Check({
       />
       {label}
     </label>
+  );
+}
+
+/**
+ * A standard screw size, metric or inch. Switching units jumps to the
+ * nearest size in the other system; Custom leaves the numbers as typed.
+ */
+function SizeField({ size, onSize }: { size?: string; onSize: (id: string) => void }) {
+  const current = findSize(size);
+  const [system, setSystem] = useState<SizeSystem>(current?.system ?? 'metric');
+  const shown = current?.system ?? system;
+  return (
+    <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-end' }}>
+      <div style={{ flex: 1 }}>
+        <Select
+          label="Size"
+          value={current?.id ?? ''}
+          options={[['', 'Custom'], ...sizesIn(shown).map((s): [string, string] => [s.id, s.id])]}
+          onChange={(id) => id && onSize(id)}
+        />
+      </div>
+      <Select
+        label="Units"
+        value={shown}
+        options={[
+          ['metric', 'Metric'],
+          ['inch', 'Inch'],
+        ]}
+        onChange={(to) => {
+          setSystem(to);
+          if (current) onSize(nearestSize(current.id, to));
+        }}
+      />
+    </div>
   );
 }
 
