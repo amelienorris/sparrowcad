@@ -369,6 +369,23 @@ export interface OffsetFeature extends FeatureBase {
 }
 
 /**
+ * Lines a picked face up with a reference: turns a flat face until it is
+ * parallel or square to a plane, or slides a round face (with the hole or
+ * boss it belongs to) onto an axis.
+ */
+export interface AlignFeature extends FeatureBase {
+  type: 'align';
+  to: 'parallel' | 'perpendicular' | 'concentric';
+  /** A second picked face, a standard plane (parallel, perpendicular) or a datum axis (concentric). */
+  reference: 'face' | PlaneId | DatumAxis;
+  /**
+   * The face that moves, then the face it lines up with when `reference` is
+   * 'face'. By generated name (never by index). Empty until picked.
+   */
+  faces: string[];
+}
+
+/**
  * Takes one body out of a part with several. The body is named by the
  * feature that started it (see `BodyInfo.id` in the rebuilder).
  */
@@ -409,6 +426,7 @@ export type Feature =
   | MirrorFeature
   | DeleteBodyFeature
   | OffsetFeature
+  | AlignFeature
   | MirrorPartFeature;
 export type FeatureType = Feature['type'];
 
@@ -474,7 +492,11 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                                       ? { plane?: PlaneId }
                                       : T extends 'offset'
                                         ? Partial<Pick<OffsetFeature, 'distance' | 'faces'>>
-                                        : never;
+                                        : T extends 'align'
+                                          ? Partial<
+                                              Pick<AlignFeature, 'to' | 'reference' | 'faces'>
+                                            >
+                                          : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -518,13 +540,14 @@ export function sketchesOf(f: Feature): Id[] {
 /** Features that work on picked faces of the body. */
 export function usesFaces(
   f: Feature,
-): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature | OffsetFeature {
+): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature | OffsetFeature | AlignFeature {
   return (
     f.type === 'shell' ||
     f.type === 'draft' ||
     f.type === 'thread' ||
     f.type === 'bulge' ||
-    f.type === 'offset'
+    f.type === 'offset' ||
+    f.type === 'align'
   );
 }
 
@@ -551,6 +574,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     deleteBody: 'Delete body',
     mirrorPart: 'Mirror part',
     offset: 'Offset face',
+    align: 'Align face',
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',

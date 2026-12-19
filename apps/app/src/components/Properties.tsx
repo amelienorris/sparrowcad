@@ -146,6 +146,7 @@ export function Properties({
                     deleteBody: 'Delete body',
                     mirrorPart: 'Mirror part',
                     offset: 'Offset face',
+                    align: 'Align face',
                     loft: 'Loft',
                     sweep: 'Sweep',
                     import: 'Import',
@@ -603,6 +604,56 @@ export function Properties({
               )}
               {feature.type === 'hole' && (
                 <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
+              )}
+              {feature.type === 'align' && (
+                <>
+                  <Select
+                    label="Make it"
+                    uiId="align-to"
+                    value={feature.to}
+                    options={[
+                      ['parallel', 'Parallel'],
+                      ['perpendicular', 'Perpendicular'],
+                      ['concentric', 'Concentric'],
+                    ]}
+                    onChange={(to) =>
+                      onChange(
+                        // Planes suit flat faces and axes round ones: keep the reference only if it fits.
+                        feature.reference === 'face' ||
+                          (to === 'concentric') === (feature.reference.length === 1)
+                          ? { to }
+                          : { to, reference: 'face' },
+                      )
+                    }
+                  />
+                  <Select
+                    label="To"
+                    uiId="align-reference"
+                    value={feature.reference}
+                    options={[
+                      ['face', 'A picked face'],
+                      ...(feature.to === 'concentric'
+                        ? (['X', 'Y', 'Z'] as const).map(
+                            (a) => [a, `${a} axis`] as [string, string],
+                          )
+                        : (Object.keys(PLANE_NAMES) as PlaneId[]).map(
+                            (p) => [p, PLANE_NAMES[p]] as [string, string],
+                          )),
+                    ]}
+                    onChange={(reference) =>
+                      onChange({ reference: reference as typeof feature.reference })
+                    }
+                  />
+                  <FacePick
+                    label={
+                      feature.reference === 'face' ? 'Face to move, then reference' : 'Face to move'
+                    }
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
               )}
               {feature.type === 'mirrorPart' && (
                 <Select

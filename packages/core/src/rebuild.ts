@@ -601,6 +601,42 @@ export class Rebuilder {
         );
         return { shape, key };
       }
+      case 'align': {
+        if (!body)
+          throw new FriendlyError('There is no solid to line up yet.', 'Add an extrude above it.');
+        const want = f.reference === 'face' ? 2 : 1;
+        if (f.faces.length < want)
+          throw new FriendlyError(
+            want === 2
+              ? 'Pick the face to move, then the face to line it up with.'
+              : 'Pick the face to move.',
+            'Use Pick faces.',
+          );
+        if (f.faces.length > want)
+          throw new FriendlyError(
+            want === 2
+              ? 'Pick just two faces: the one to move, then the reference.'
+              : 'Pick just the face to move.',
+            'Pick the faces again.',
+          );
+        const reference =
+          f.reference === 'face'
+            ? { face: f.faces[1]! }
+            : f.reference === 'X' || f.reference === 'Y' || f.reference === 'Z'
+              ? { axis: { origin: [0, 0, 0] as Vec3, direction: DATUM_DIRECTIONS[f.reference] } }
+              : { normal: PLANE_FRAMES[f.reference].normal };
+        const key = `align:${body.key}|${JSON.stringify([f.id, f.to, reference, f.faces[0]])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'align',
+            shape: body.shape,
+            face: f.faces[0]!,
+            to: f.to,
+            reference,
+          }),
+        );
+        return { shape, key };
+      }
       case 'bulge': {
         if (!body)
           throw new FriendlyError('There is no solid to bulge yet.', 'Add an extrude above it.');
@@ -1324,6 +1360,35 @@ export class Rebuilder {
           ? 'Export it as a solid from where it was made, then import it again.'
           : 'Save it again as STEP (AP203 or AP214) and import that.',
       };
+    if (e instanceof GeometryServiceError && e.code === 'BAD_REQUEST' && f.type === 'align') {
+      const m = e.message;
+      const round = f.to === 'concentric';
+      return {
+        state: 'error',
+        message: m.endsWith('is not flat')
+          ? 'Only flat faces line up parallel or perpendicular.'
+          : m.endsWith('is not round')
+            ? 'Only round faces line up concentric.'
+            : m.endsWith('point different ways')
+              ? 'These axes point different ways.'
+              : m.endsWith('move the body instead')
+                ? 'This face is the whole body.'
+                : m.endsWith('is square to the reference')
+                  ? 'This face is square to the reference, so it can\u2019t turn parallel.'
+                  : m.endsWith('is parallel to the reference')
+                    ? 'This face is parallel to the reference, so it can\u2019t turn square.'
+                    : 'This face can\u2019t line up with that.',
+        hint: m.endsWith('point different ways')
+          ? 'Pick a reference that runs the same way.'
+          : m.endsWith('move the body instead')
+            ? 'Use Move body instead.'
+            : m.endsWith('to the reference')
+              ? `Try ${f.to === 'parallel' ? 'Perpendicular' : 'Parallel'}, or another reference.`
+              : round
+                ? 'Pick round faces: a hole or a boss.'
+                : 'Pick flat faces.',
+      };
+    }
     if (e instanceof GeometryServiceError && e.code === 'BAD_REQUEST' && f.type === 'bulge')
       return {
         state: 'error',
@@ -1343,6 +1408,18 @@ export class Rebuilder {
             f.distance < 0
               ? 'Try a smaller distance: it runs past the faces around it.'
               : 'Try a smaller distance, or pick fewer faces.',
+        };
+      if (f.type === 'align')
+        return {
+          state: 'error',
+          message:
+            f.to === 'concentric'
+              ? 'This hole or boss can\u2019t move onto that axis.'
+              : 'This face can\u2019t turn that far.',
+          hint:
+            f.to === 'concentric'
+              ? 'It runs into other features there. Pick another reference.'
+              : 'It runs past the faces around it. Pick a reference closer to its angle.',
         };
       if (f.type === 'bulge')
         return {
@@ -1430,6 +1507,8 @@ export class Rebuilder {
 /** What a face-picking feature still needs, or null when it has its faces. */
 function facesToPick(f: Feature): string | null {
   if (f.type === 'hole' && f.at && !f.at.points.length) return 'Pick the points to drill.';
+  if (f.type === 'align' && f.reference === 'face' && f.faces.length === 1)
+    return 'Pick the face to line it up with.';
   if (!usesFaces(f) || f.faces.length) return null;
   return f.type === 'shell'
     ? 'Pick the faces to leave open.'
@@ -1439,7 +1518,11 @@ function facesToPick(f: Feature): string | null {
         ? 'Pick the flat faces to bulge.'
         : f.type === 'offset'
           ? 'Pick the faces to move.'
-          : 'Pick the faces to tilt.';
+          : f.type === 'align'
+            ? f.reference === 'face'
+              ? 'Pick the face to move, then the one to line it up with.'
+              : 'Pick the face to move.'
+            : 'Pick the faces to tilt.';
 }
 
 class FriendlyError extends Error {
