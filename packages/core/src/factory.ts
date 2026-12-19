@@ -233,6 +233,12 @@ export function hole(doc: SparrowDocument, sketch: SketchFeature): HoleFeature {
   };
 }
 
+/** A hole on points picked on the body, drilled square to `plane`; points still to pick. */
+export function holeOnPoints(doc: SparrowDocument, plane: PlaneId = 'XY'): HoleFeature {
+  const { sketch: _sketch, ...rest } = hole(doc, { id: '' } as SketchFeature);
+  return { ...rest, at: { plane, points: [] } };
+}
+
 /** Three in a row, 20 mm apart along the sketch's horizontal axis. */
 export function pattern(doc: SparrowDocument, seeds: Feature[]): PatternFeature {
   return {

@@ -656,6 +656,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   mirrorPart: ['plane'],
   offset: ['distance', 'faces'],
   hole: [
+    'at',
     'kind',
     'diameter',
     'depth',
@@ -735,6 +736,8 @@ function checkSeeds(doc: SparrowDocument, f: { id: Id; features: Id[] }) {
     if (!seed) throw new CommandError('A feature to repeat is missing.');
     if (!PATTERNABLE.includes(seed.type))
       throw new CommandError('Patterns and mirrors copy extrudes, cuts and holes.');
+    if (seed.type === 'hole' && !seed.sketch)
+      throw new CommandError(`${seed.name} is on picked points: patterns copy sketched holes.`);
     if (at >= 0 && i > at) throw new CommandError(`${seed.name} comes after this feature.`);
   }
 }
@@ -855,7 +858,19 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         if (deep(countersinkDepth(f.diameter, cs.diameter, cs.angle)))
           throw new CommandError('The countersink must be shallower than the hole.');
       }
-      const sketch = findFeature(doc, f.sketch);
+      if (f.at) {
+        if (f.sketch) throw new CommandError('A hole works from a sketch or from picked points.');
+        if (!['XY', 'XZ', 'YZ'].includes(f.at.plane))
+          throw new CommandError('Pick the top, front or right plane.');
+        const okAt = (a: unknown) => a === 'start' || a === 'mid' || a === 'end';
+        if (
+          !Array.isArray(f.at.points) ||
+          !f.at.points.every((p) => p && typeof p.edge === 'string' && p.edge && okAt(p.at))
+        )
+          throw new CommandError('Points are picked on edges by name.');
+        return;
+      }
+      const sketch = f.sketch ? findFeature(doc, f.sketch) : undefined;
       if (!sketch || sketch.type !== 'sketch')
         throw new CommandError('Hole needs a sketch with points to work from.');
       return;

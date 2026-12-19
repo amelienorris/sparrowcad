@@ -1,3 +1,4 @@
+import type { PointRef } from './points.js';
 import type { EdgeSelector, ExtrudeDirection, ImportUp, PlaneId } from '@sparrowcad/protocol';
 import type { Sketch, SketchId } from './sketch/model.js';
 import { createAssemblyData, type Assembly } from './assembly.js';
@@ -262,8 +263,13 @@ export type HoleKind = 'simple' | 'counterbore' | 'countersink';
  */
 export interface HoleFeature extends FeatureBase {
   type: 'hole';
-  /** The sketch whose lone points mark the hole centers. */
-  sketch: Id;
+  /** The sketch whose lone points mark the hole centers. Unset when `at` is set. */
+  sketch?: Id;
+  /**
+   * Hole centers picked on the body instead of a sketch: corners and edge
+   * middles, drilled square to `plane`. Points are empty until picked.
+   */
+  at?: { plane: PlaneId; points: PointRef[] };
   kind: HoleKind;
   diameter: number;
   depth: number;
@@ -488,12 +494,17 @@ export function createAssembly(name = 'Assembly 1'): SparrowDocument {
 export function usesSketch(
   f: Feature,
 ): f is ExtrudeFeature | RevolveFeature | CutFeature | HoleFeature {
-  return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut' || f.type === 'hole';
+  return (
+    f.type === 'extrude' ||
+    f.type === 'revolve' ||
+    f.type === 'cut' ||
+    (f.type === 'hole' && !!f.sketch)
+  );
 }
 
 /** Every sketch a feature builds from. */
 export function sketchesOf(f: Feature): Id[] {
-  if (usesSketch(f)) return [f.sketch];
+  if (usesSketch(f)) return f.sketch ? [f.sketch] : [];
   if (f.type === 'loft') return f.sketches;
   if (f.type === 'sweep') return [f.sketch, f.path];
   if (f.type === 'sheet') return [f.sketch];
