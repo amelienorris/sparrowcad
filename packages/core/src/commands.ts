@@ -616,6 +616,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
   deleteBody: ['body'],
   mirrorPart: ['plane'],
+  offset: ['distance', 'faces'],
   hole: [
     'kind',
     'diameter',
@@ -839,6 +840,12 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Pick the X, Y or Z axis.');
       return checkSeeds(doc, f);
     }
+    case 'offset':
+      if (!(typeof f.distance === 'number' && Number.isFinite(f.distance) && f.distance !== 0))
+        throw new CommandError('Distance must be a number other than 0 mm.');
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
     case 'mirrorPart':
       if (!['XY', 'XZ', 'YZ'].includes(f.plane))
         throw new CommandError('Pick the top, front or right plane.');
