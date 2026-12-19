@@ -12,6 +12,8 @@ export interface Prefs {
   experience: Experience | null;
   mouse: MousePreset;
   theme: Theme;
+  /** Show the X, Y and Z axes in the view. Off by default. */
+  axes: boolean;
 }
 
 const KEY = 'sparrowcad.prefs.v1';
@@ -20,6 +22,7 @@ function load(): Prefs {
   const fallback: Prefs = {
     experience: null,
     mouse: 'sparrow',
+    axes: false,
     theme: globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   };
   try {
