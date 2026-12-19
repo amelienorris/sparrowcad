@@ -17,6 +17,8 @@ interface Props {
   /** Sketch curves to draw as polylines, for example the selected sketch. */
   profiles: PolygonProfile[];
   theme: Theme;
+  /** Changes when the theme's colours do (dark style, accent, light viewport). */
+  skin?: string;
   mouse: MousePreset;
   /** Changes to this value re-fit the camera. */
   fitKey: number;
@@ -105,6 +107,7 @@ export function Viewport({
   mesh,
   profiles,
   theme,
+  skin,
   mouse,
   fitKey,
   picking,
@@ -301,7 +304,7 @@ export function Viewport({
     const gridMat = v.grid.material;
     gridMat.uniforms.color!.value = c('--grid');
     gridMat.uniforms.opacity!.value = theme === 'dark' ? 0.9 : 0.8;
-  }, [theme]);
+  }, [theme, skin]);
 
   // Mouse preset: which button orbits and which pans.
   useEffect(() => {
@@ -459,7 +462,7 @@ export function Viewport({
       g.add(line);
     }
     host.current.dataset.axes = axesKey;
-  }, [axesKey, mesh, theme]);
+  }, [axesKey, mesh, theme, skin]);
 
   // Edge picking: hover highlights, a click without a drag toggles.
   const pickRef = useRef(picking);

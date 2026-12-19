@@ -97,6 +97,43 @@
   color-scheme: dark;
 }
 
+/* Graphite: the dark theme in cool neutral greys instead of warm ones. */
+.dk.dk-graphite {
+  --surface: #1f2124;
+  --ground: #18191b;
+  --line: #34373b;
+  --muted: #a3a7ad;
+  --ink: #eceef0;
+  --hover: #2a2d31;
+  --soft: #25282b;
+  --soft3: #1c1e21;
+  --vp1: #26292d;
+  --vp2: #141517;
+  --chip: #42464b;
+  --grid: #2b2e32;
+  --bluetint: #1d2833;
+  --yellow: #2f3120;
+  --m1: #3f4348;
+  --m2: #313438;
+  --m4: #737880;
+  --axis: #737880;
+  --disabled: #858a91;
+  --model: #646a71;
+  --model-edge: #a2a8af;
+}
+
+/* Light viewport: dark panels around a light 3D view. Only the view's own colours change. */
+.dk.vp-light .viewport {
+  --vp1: #fbfaf8;
+  --vp2: #e9e5df;
+  --grid: #dcd6ce;
+  --model: #d2ccc4;
+  --model-edge: #4d463f;
+  --axis: #857d74;
+  --sel: var(--accent-on-light);
+  background: radial-gradient(circle at 50% 40%, var(--vp1) 0, var(--vp2) 100%);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -113,6 +150,8 @@ body {
 
 .app {
   height: 100%;
+  /* Set here too: the font choice is a variable on .app, below body. */
+  font-family: var(--font);
   display: flex;
   flex-direction: column;
   background: var(--ground);

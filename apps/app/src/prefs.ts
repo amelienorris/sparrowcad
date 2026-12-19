@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import type { AccentId, DarkStyle, FontChoice, ViewportStyle } from './themes';
 
 /**
  * Preferences stay on this device. Nothing here needs an account, and
@@ -14,6 +15,11 @@ export interface Prefs {
   theme: Theme;
   /** Show the X, Y and Z axes in the view. Off by default. */
   axes: boolean;
+  /** Appearance (themes.ts). Dark style and viewport only apply in dark mode. */
+  darkStyle: DarkStyle;
+  viewportStyle: ViewportStyle;
+  accent: AccentId;
+  font: FontChoice;
 }
 
 const KEY = 'sparrowcad.prefs.v1';
@@ -23,6 +29,10 @@ function load(): Prefs {
     experience: null,
     mouse: 'sparrow',
     axes: false,
+    darkStyle: 'warm',
+    viewportStyle: 'match',
+    accent: 'orange',
+    font: 'jakarta',
     theme: globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   };
   try {
