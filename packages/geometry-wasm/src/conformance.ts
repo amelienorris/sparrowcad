@@ -344,6 +344,8 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         const mesh = await client.request({ op: 'tessellate', shape: both.shape });
         expect(mesh.faceNames.filter((n) => n.startsWith('a:'))).toHaveLength(6);
         expect(mesh.faceNames.filter((n) => n.startsWith('b:'))).toHaveLength(6);
+        expect(m.solids).toBe(2);
+        expect((await client.request({ op: 'measure', shape })).solids).toBe(1);
       });
 
       it('projects visible and hidden lines for drawings', async () => {
