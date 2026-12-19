@@ -45,7 +45,8 @@ Variables and equations (`width = inner + 2 * wall`),
 
 **Check and fix.** [Measure](docs/guide.md#measure) distances, angles and wall
 thickness. [Fix my model](docs/guide.md#fix-my-model) offers repairs that rebuild when a
-feature breaks, and failed fillets show which edges are to blame.
+feature breaks, failed fillets show which edges are to blame, and
+zero-thickness edges are caught with a one-click gap.
 [Check strength](docs/guide.md#check-strength) runs a quick stress estimate, and
 [Can I make this?](docs/guide.md#can-i-make-this) flags problems for 3D printing or CNC.
 

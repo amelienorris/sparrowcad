@@ -114,6 +114,10 @@ a sketch, fewer pattern copies) and offers only the ones that rebuild, each as
 one undo step. A fillet or chamfer that fails shows the edges to blame in red
 and names the largest size that builds.
 
+An extrude or cut that leaves material touching only along an edge (no
+thickness there, which breaks printing and export) is flagged right away, with
+Leave a 0.01 mm gap as the fix.
+
 ### Check strength
 
 The gauge button in the header opens Check strength. Pick the faces that are
