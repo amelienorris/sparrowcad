@@ -42,7 +42,8 @@ import {
 } from './model.js';
 
 export type FeatureStatus =
-  | { state: 'ok' }
+  /** `note` says what the feature did differently to build, such as rounds it left out. */
+  | { state: 'ok'; note?: string }
   | { state: 'suppressed' }
   | { state: 'rolledBack' }
   | {
@@ -136,6 +137,8 @@ export class Rebuilder {
   /** Trial results behind size explanations, which take several kernel calls each. */
   private probes = new Map<string, unknown>();
   private measures = new Map<string, MeasureResult>();
+  /** Notes for the status of features that built in a forgiving way, by feature id. */
+  private notes = new Map<Id, string>();
   /** The top-level feature being built: it names any body it starts. */
   private at: Id = '';
 
@@ -201,8 +204,10 @@ export class Rebuilder {
       }
       try {
         this.at = f.id;
+        this.notes.delete(f.id);
         body = stamp(await this.feature(doc, f, body, status), body, f.id);
-        status.set(f.id, { state: 'ok' });
+        const note = this.notes.get(f.id);
+        status.set(f.id, note ? { state: 'ok', note } : { state: 'ok' });
       } catch (e) {
         failed = f;
         status.set(f.id, await this.explain(f, e, body));
@@ -479,17 +484,33 @@ export class Rebuilder {
           throw new FriendlyError('There is no solid to hollow yet.', 'Add an extrude above it.');
         if (!f.faces.length)
           throw new FriendlyError('Pick the faces to leave open.', 'Use Pick faces.');
-        const key = `shell:${body.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
-        const shape = await this.cached(key, () =>
-          this.geometry.request({
-            op: 'shell',
-            shape: body.shape,
-            thickness: f.thickness,
-            faces: f.faces,
-            name: f.id,
-          }),
-        );
-        return { shape, key };
+        const run = (b: Body) => {
+          const key = `shell:${b.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
+          return this.cached(key, () =>
+            this.geometry.request({
+              op: 'shell',
+              shape: b.shape,
+              thickness: f.thickness,
+              faces: f.faces,
+              name: f.id,
+            }),
+          ).then((shape): Body => ({ shape, key }));
+        };
+        try {
+          return await run(body);
+        } catch (e) {
+          const plain = await this.withoutSmallRounds(doc, f, body).catch(() => null);
+          if (!plain || !(e instanceof GeometryServiceError) || e.code !== 'CONSTRUCTION_FAILED')
+            throw e;
+          const out = await run(plain.body).catch(() => null);
+          if (!out) throw e;
+          const n = plain.faces;
+          this.notes.set(
+            f.id,
+            `Left out ${n} round${n === 1 ? '' : 's'} thinner than the wall (${plain.from.join(', ')}).`,
+          );
+          return out;
+        }
       }
       case 'thread': {
         if (!body)
@@ -765,6 +786,37 @@ export class Rebuilder {
       });
     }
     return out;
+  }
+
+  /**
+   * The body without the rounds a shell can't follow: those from fillets
+   * above `f` whose radius is under its wall thickness. Null when it has none.
+   */
+  private async withoutSmallRounds(
+    doc: SparrowDocument,
+    f: ShellFeature,
+    body: Body,
+  ): Promise<{ body: Body; faces: number; from: string[] } | null> {
+    const at = doc.part.features.findIndex((x) => x.id === f.id);
+    const small = doc.part.features
+      .slice(0, at)
+      .filter(
+        (x): x is FilletFeature => x.type === 'fillet' && !x.suppressed && x.radius < f.thickness,
+      );
+    if (!small.length) return null;
+    const open = new Set(f.faces);
+    const names = (await this.mesh(body)).faceNames.filter(
+      (n) => !open.has(n) && small.some((x) => n.startsWith(`${x.id}/`)),
+    );
+    if (!names.length) return null;
+    const from = small
+      .filter((x) => names.some((n) => n.startsWith(`${x.id}/`)))
+      .map((x) => x.name);
+    const key = `defeature:${body.key}|${JSON.stringify(names)}`;
+    const shape = await this.cached(key, () =>
+      this.geometry.request({ op: 'defeature', shape: body.shape, faces: names }),
+    );
+    return { body: { shape, key }, faces: names.length, from };
   }
 
   /** Measures a body once; bodies are measured again and again while merging. */

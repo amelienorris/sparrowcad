@@ -438,7 +438,13 @@ export function FeatureTree({
                   textOverflow: 'ellipsis',
                 }}
               >
-                {bad ? st.message : st?.state === 'skipped' ? st.message : describeFeature(f)}
+                {bad
+                  ? st.message
+                  : st?.state === 'skipped'
+                    ? st.message
+                    : st?.state === 'ok' && st.note
+                      ? st.note
+                      : describeFeature(f)}
               </span>
             </span>
           </button>

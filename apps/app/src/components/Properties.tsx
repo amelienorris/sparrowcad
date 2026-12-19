@@ -164,6 +164,22 @@ export function Properties({
               </span>
               <NameField key={feature.id} value={feature.name} onCommit={onRename} />
             </div>
+            {status?.state === 'ok' && status.note && (
+              <div
+                role="status"
+                data-ui-id="properties.note"
+                style={{
+                  margin: 'var(--space-4)',
+                  marginBottom: 0,
+                  padding: 'var(--space-3)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--soft)',
+                  fontSize: 'var(--text-md)',
+                }}
+              >
+                {status.note}
+              </div>
+            )}
             {status?.state === 'skipped' && (
               <div
                 role="status"
