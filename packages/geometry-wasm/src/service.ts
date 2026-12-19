@@ -210,6 +210,7 @@ export class OcctGeometryService {
           volume: this.k.getVolume(s),
           bbox: { min: [b.xmin, b.ymin, b.zmin], max: [b.xmax, b.ymax, b.zmax] },
           solids: this.k.subShapeCount(s, 'solid'),
+          thinEdges: this.thinEdges(s),
         };
       }
       case 'distance':
@@ -762,6 +763,14 @@ export class OcctGeometryService {
     } finally {
       for (const h of temp) this.k.release(h);
     }
+  }
+
+  /** Edges held by more than two faces: zero thickness, where material only touches. */
+  private thinEdges(s: ShapeHandle): number {
+    const { offsets } = this.k.ancestorsIndexed(s, 'edge', 'face');
+    let n = 0;
+    for (let i = 0; i + 1 < offsets.length; i++) if (offsets[i + 1]! - offsets[i]! > 2) n++;
+    return n;
   }
 
   /**

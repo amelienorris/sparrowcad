@@ -477,6 +477,24 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
 
       const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
 
+      it('counts edges where material only touches', async () => {
+        const a = await box(10, 10, 'a');
+        const b = await box(10, 10, 'b', 10);
+        expect((await client.request({ op: 'measure', shape: a.shape })).thinEdges).toBe(0);
+        // A third block on top of the second only, touching the first along one edge.
+        const up = await client.request({
+          op: 'move',
+          shape: (await box(10, 10, 'c')).shape,
+          position: [10, 0, 10],
+          rotation: [0, 0, 0, 1],
+        });
+        const both = await client.request({ op: 'fuse', shapes: [a.shape, up.shape] });
+        const m = await client.request({ op: 'measure', shape: both.shape });
+        expect(m.thinEdges).toBeGreaterThan(0);
+        const side = await client.request({ op: 'fuse', shapes: [a.shape, b.shape] });
+        expect((await client.request({ op: 'measure', shape: side.shape })).thinEdges).toBe(0);
+      });
+
       it('takes rounds out and keeps the other names', async () => {
         const { shape } = await box(40, 20);
         const round = await client.request({
