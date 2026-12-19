@@ -745,6 +745,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   revolve: ['name', 'suppressed', 'angle', 'axis'],
   loft: ['name', 'suppressed', 'sketches', 'ruled'],
   deleteBody: ['name', 'suppressed', 'body'],
+  mirrorPart: ['name', 'suppressed', 'plane'],
   sweep: ['name', 'suppressed', 'sketch', 'path'],
   sheet: ['name', 'suppressed', 'sketch', 'thickness', 'radius', 'width', 'kFactor', 'flip'],
   fillet: ['name', 'suppressed', 'radius', 'edges'],
@@ -908,6 +909,8 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       };
     case 'shell':
       return { ...common, thickness: f.thickness, faces: f.faces };
+    case 'mirrorPart':
+      return { ...common, plane: PLANE_NAMES[f.plane] };
     case 'deleteBody':
       return { ...common, body: findFeature(doc, f.body.split('#')[0]!)?.name ?? f.body };
     case 'thread':

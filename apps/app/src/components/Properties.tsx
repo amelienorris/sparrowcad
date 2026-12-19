@@ -141,6 +141,7 @@ export function Properties({
                     extrude: 'Extrude',
                     revolve: 'Revolve',
                     deleteBody: 'Delete body',
+                    mirrorPart: 'Mirror part',
                     loft: 'Loft',
                     sweep: 'Sweep',
                     sheet: 'Sheet metal',
@@ -551,6 +552,15 @@ export function Properties({
               )}
               {feature.type === 'hole' && (
                 <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
+              )}
+              {feature.type === 'mirrorPart' && (
+                <Select
+                  label="Across"
+                  uiId="across"
+                  value={feature.plane}
+                  options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [p, PLANE_NAMES[p]])}
+                  onChange={(plane) => onChange({ plane })}
+                />
               )}
               {feature.type === 'shell' && (
                 <>

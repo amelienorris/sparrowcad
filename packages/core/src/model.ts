@@ -304,6 +304,15 @@ export interface DeleteBodyFeature extends FeatureBase {
   body: string;
 }
 
+/**
+ * Turns the whole part into its opposite hand, reflected across a standard
+ * plane. Mirror part copies end their history with one.
+ */
+export interface MirrorPartFeature extends FeatureBase {
+  type: 'mirrorPart';
+  plane: PlaneId;
+}
+
 /** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
@@ -324,7 +333,8 @@ export type Feature =
   | HoleFeature
   | PatternFeature
   | MirrorFeature
-  | DeleteBodyFeature;
+  | DeleteBodyFeature
+  | MirrorPartFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -383,7 +393,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                                   >
                                 : T extends 'deleteBody'
                                   ? { body?: string }
-                                  : never;
+                                  : T extends 'mirrorPart'
+                                    ? { plane?: PlaneId }
+                                    : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -447,6 +459,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     extrude: 'Extrude',
     revolve: 'Revolve',
     deleteBody: 'Delete body',
+    mirrorPart: 'Mirror part',
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',

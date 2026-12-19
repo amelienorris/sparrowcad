@@ -29,6 +29,7 @@ const ICON: Record<Feature['type'], IconName> = {
   pattern: 'pattern',
   mirror: 'mirror',
   deleteBody: 'trash',
+  mirrorPart: 'mirror',
 };
 
 export function describeFeature(f: Feature): string {
@@ -73,6 +74,8 @@ export function describeFeature(f: Feature): string {
       return `Hole · ${f.size ? `${f.size}${f.fit === 'tap' ? ' tap' : ''}` : `⌀${fmt(f.diameter)}`} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
     case 'deleteBody':
       return 'Delete body';
+    case 'mirrorPart':
+      return `Mirror part · across ${PLANE_NAMES[f.plane]}`;
     case 'chamfer':
       return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }

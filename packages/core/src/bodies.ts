@@ -1,5 +1,6 @@
 import type { MeshData } from '@sparrowcad/protocol';
-import { deleteBody } from './factory.js';
+import type { PlaneId } from '@sparrowcad/protocol';
+import { deleteBody, mirrorPart } from './factory.js';
 import { activeFeatures, newId, type SparrowDocument } from './model.js';
 import type { BodyInfo } from './rebuild.js';
 
@@ -29,6 +30,29 @@ export function bodyAsPart(
   delete out.assembly;
   delete out.branches;
   for (const b of bodies) if (b.id !== keep) out.part.features.push(deleteBody(out, b.id));
+  return out;
+}
+
+/**
+ * The opposite-hand copy of the part as a new part: the same history, then a
+ * Mirror part across `plane`. Features past the rollback bar are left out.
+ */
+export function mirroredPart(doc: SparrowDocument, plane: PlaneId = 'YZ'): SparrowDocument {
+  const name = `${doc.name} mirrored`;
+  const out: SparrowDocument = {
+    ...structuredClone(doc),
+    id: newId(),
+    name,
+    part: {
+      id: newId(),
+      name,
+      features: structuredClone(activeFeatures(doc.part)),
+      rollback: null,
+    },
+  };
+  delete out.assembly;
+  delete out.branches;
+  out.part.features.push(mirrorPart(out, plane));
   return out;
 }
 
