@@ -969,7 +969,9 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
     case 'hole':
       return {
         ...common,
-        sketch: findFeature(doc, f.sketch)?.name ?? f.sketch,
+        ...(f.sketch
+          ? { sketch: findFeature(doc, f.sketch)?.name ?? f.sketch }
+          : { points: f.at?.points.length ?? 0 }),
         kind: f.kind,
         diameter: f.diameter,
         depth: f.through ? 'through' : f.depth,

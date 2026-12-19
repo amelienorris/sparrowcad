@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -11,6 +11,7 @@ import {
   type PolygonProfile,
   type Vec3,
 } from '@sparrowcad/protocol';
+import { pointCandidates, pointKey } from '@sparrowcad/core';
 import type { MousePreset, Theme } from '../prefs';
 import {
   choosePick,
@@ -50,9 +51,12 @@ interface Props {
   keys?: boolean;
   /** A panel that can slide over the right of the view; the context bar stays clear of it. */
   cover?: RefObject<HTMLElement | null>;
-  /** When set, edges or faces can be clicked to pick them by generated name. */
+  /**
+   * When set, edges or faces can be clicked to pick them by generated name;
+   * points are corners and edge middles, picked as `edge@start|mid|end`.
+   */
   picking?: {
-    kind: 'edges' | 'faces';
+    kind: 'edges' | 'faces' | 'points';
     picked: ReadonlySet<string>;
     onToggle: (name: string) => void;
   } | null;
@@ -178,6 +182,20 @@ export function Viewport({
   const bar = useRef<HTMLDivElement>(null);
   const triad = useRef<SVGSVGElement>(null);
   const s = useRef<Scene | null>(null);
+  // The points that can be picked, while picking points.
+  const pickingPoints = picking?.kind === 'points';
+  const spotList = useMemo(
+    () =>
+      pickingPoints && mesh
+        ? pointCandidates(mesh).map((p) => ({
+            key: pointKey(p.ref),
+            at: new THREE.Vector3(...p.at),
+          }))
+        : [],
+    [pickingPoints, mesh],
+  );
+  const spots = useRef(spotList);
+  spots.current = spotList;
   const hasFit = useRef(false);
   const coverRef = useRef(cover);
   coverRef.current = cover;
@@ -569,7 +587,15 @@ export function Viewport({
   useEffect(() => {
     const v = s.current;
     if (!v) return;
-    highlight(v, picking ?? null, null, selectedFaces ?? null, null, selectedEdge ?? null);
+    highlight(
+      v,
+      picking ?? null,
+      null,
+      selectedFaces ?? null,
+      null,
+      selectedEdge ?? null,
+      spots.current,
+    );
     host.current!.dataset.picking = picking ? 'on' : 'off';
   }, [picking, mesh, selectedFaces, selectedEdge]);
   useEffect(() => {
@@ -683,6 +709,21 @@ export function Viewport({
      * within EDGE_PICK_PX, so a short edge is as easy to hit as a long one.
      */
     const hit = (e: PointerEvent): string | null => {
+      if (pickRef.current?.kind === 'points') {
+        // The nearest point on screen, within about 10 px.
+        const r = el.getBoundingClientRect();
+        let best: string | null = null;
+        let bestD = 10;
+        for (const p of spots.current) {
+          const q = p.at.clone().project(v.camera);
+          const d = Math.hypot(
+            ((q.x + 1) / 2) * r.width - (e.clientX - r.left),
+            ((1 - q.y) / 2) * r.height - (e.clientY - r.top),
+          );
+          if (d < bestD) [best, bestD] = [p.key, d];
+        }
+        return best;
+      }
       const a = around(e);
       if (pickRef.current?.kind === 'faces' || !pickRef.current) return a.face?.name ?? null;
       return nearestEdge(a.edges)?.name ?? null;
@@ -697,10 +738,19 @@ export function Viewport({
     let down: { x: number; y: number } | null = null;
     const paint = () => {
       const p = pickRef.current;
-      highlight(v, p ?? null, p ? hovered : null, selectedRef.current ?? null);
+      highlight(
+        v,
+        p ?? null,
+        p ? hovered : null,
+        selectedRef.current ?? null,
+        null,
+        null,
+        spots.current,
+      );
       el.style.cursor = p && hovered ? 'pointer' : '';
       el.dataset.hoverEdge = p?.kind === 'edges' ? (hovered ?? '') : '';
       el.dataset.hoverFace = p?.kind === 'faces' ? (hovered ?? '') : '';
+      el.dataset.hoverPoint = p?.kind === 'points' ? (hovered ?? '') : '';
     };
     const onMove = (e: PointerEvent) => {
       if (measureRef.current && !pickRef.current) {
@@ -1027,11 +1077,12 @@ function overlay(opacity: number) {
 /** Marks the picked edges or faces and the hovered one. */
 function highlight(
   v: Scene,
-  picking: { kind: 'edges' | 'faces'; picked: ReadonlySet<string> } | null,
+  picking: { kind: 'edges' | 'faces' | 'points'; picked: ReadonlySet<string> } | null,
   hovered: string | null,
   selected: ((name: string) => boolean) | null = null,
   hoverEdge: string | null = null,
   selectedEdge: string | null = null,
+  spots: readonly { key: string; at: THREE.Vector3 }[] = [],
 ) {
   clear(v.highlights);
   if (!picking) {
@@ -1048,6 +1099,29 @@ function highlight(
   }
   if (!picking && !selected) return;
   const picked = picking?.picked ?? new Set<string>();
+  if (picking?.kind === 'points') {
+    // Every point as a dot over the body; picked ones larger, in the pick colour.
+    for (const [want, size, color] of [
+      [(k: string) => !picked.has(k) && k !== hovered, 7, v.materials.edge.color],
+      [(k: string) => k === hovered && !picked.has(k), 11, v.materials.hover.color],
+      [(k: string) => picked.has(k), 12, v.materials.picked.color],
+    ] as const) {
+      const pts = spots.filter((p) => want(p.key)).flatMap((p) => [p.at.x, p.at.y, p.at.z]);
+      if (!pts.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const mat = new THREE.PointsMaterial({
+        size,
+        sizeAttenuation: false,
+        color,
+        depthTest: false,
+      });
+      const dots = new THREE.Points(g, mat);
+      dots.renderOrder = 10;
+      v.highlights.add(dots);
+    }
+    return;
+  }
   if (!picking || picking.kind === 'faces') {
     if (!v.body) return;
     const geo = v.body.geometry;
@@ -1177,6 +1251,7 @@ function clear(g: THREE.Group) {
   for (const child of [...g.children]) {
     g.remove(child);
     (child as THREE.Mesh).geometry?.dispose();
+    if (child instanceof THREE.Points) (child.material as THREE.Material).dispose();
   }
 }
 

@@ -14,6 +14,9 @@ import {
   createAssembly,
   deleteBody,
   hideFaces,
+  holeOnPoints,
+  parsePointKey,
+  pointKey,
   mirroredPart,
   newId,
   chamfer as makeChamfer,
@@ -452,7 +455,7 @@ export function Workspace({
   /** Edge or face picking for a feature: shows the body it starts from. */
   const [picking, setPicking] = useState<{
     id: Id;
-    kind: 'edges' | 'faces';
+    kind: 'edges' | 'faces' | 'points';
     picked: Set<string>;
     mesh: MeshData | null;
   } | null>(null);
@@ -804,6 +807,18 @@ export function Workspace({
         },
       },
       {
+        id: 'holePoints',
+        icon: 'hole',
+        label: 'Hole on points',
+        enabled: hasBody,
+        act: () => {
+          const f = holeOnPoints(doc);
+          add(f);
+          // It has no sketch: the points are picked on the body straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'offset',
         icon: 'offset',
         label: 'Offset face',
@@ -907,6 +922,7 @@ export function Workspace({
                 byId('thread'),
                 byId('bulge'),
                 byId('offset'),
+                byId('holePoints'),
               ].filter((t) => t.enabled)
             : [];
   const anchor = useMemo(() => {
@@ -1901,14 +1917,23 @@ export function Workspace({
   };
 
   const startPicking = async (f: Feature) => {
-    if (!usesEdges(f) && !usesFaces(f)) return;
-    const kind = usesFaces(f) ? 'faces' : 'edges';
+    const points = f.type === 'hole' && f.at;
+    if (!usesEdges(f) && !usesFaces(f) && !points) return;
+    const kind = points ? 'points' : usesFaces(f) ? 'faces' : 'edges';
     const before = result?.before.get(f.id);
     if (!before) {
       setError(`There is no solid to pick ${kind} on yet.`);
       return;
     }
-    const picked = new Set(usesFaces(f) ? f.faces : f.edges.kind === 'names' ? f.edges.names : []);
+    const picked = new Set(
+      f.type === 'hole'
+        ? (f.at?.points ?? []).map(pointKey)
+        : usesFaces(f)
+          ? f.faces
+          : usesEdges(f) && f.edges.kind === 'names'
+            ? f.edges.names
+            : [],
+    );
     setPicking({ id: f.id, kind, picked, mesh: null });
     const mesh = await rebuilder.mesh(before);
     setPicking((p) => (p?.id === f.id ? { ...p, mesh } : p));
@@ -1930,9 +1955,16 @@ export function Workspace({
           type: 'feature.update',
           id: f.id,
           params:
-            picking.kind === 'faces'
-              ? { faces: [...picking.picked] }
-              : { edges: { kind: 'names', names: [...picking.picked] } },
+            picking.kind === 'points' && f.type === 'hole'
+              ? {
+                  at: {
+                    plane: f.at?.plane ?? 'XY',
+                    points: [...picking.picked].flatMap((k) => parsePointKey(k) ?? []),
+                  },
+                }
+              : picking.kind === 'faces'
+                ? { faces: [...picking.picked] }
+                : { edges: { kind: 'names', names: [...picking.picked] } },
         },
         `Edit ${f.name}`,
       );
@@ -2962,7 +2994,8 @@ export function Workspace({
                         t.id === 'draft' ||
                         t.id === 'thread' ||
                         t.id === 'bulge' ||
-                        t.id === 'offset'
+                        t.id === 'offset' ||
+                        t.id === 'holePoints'
                           ? 'btn ghost toolbar-tool minor'
                           : 'btn ghost toolbar-tool'
                       }
