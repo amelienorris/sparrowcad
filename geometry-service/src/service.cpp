@@ -66,7 +66,7 @@ json Service::handle(const json& envelope) {
                      {"service", "sparrowcad-geometry-native"},
                      {"kernel", "occt " + Kernel::version()},
                      {"ops", {"hello", "extrude", "revolve", "loft", "sweep", "fuse", "cut", "fillet", "chamfer", "shell", "draft", "offset", "defeature", "thread", "bulge", "hole",
-                              "compose", "move", "reflect", "project", "tessellate", "measure", "distance",
+                              "compose", "import", "move", "reflect", "project", "tessellate", "measure", "distance",
                               "thickness", "export", "release"}}});
 #else
       return ok(id, {{"protocolVersion", kProtocolVersion},
@@ -94,6 +94,7 @@ json Service::handle(const json& envelope) {
       if (op == "bulge") return ok(id, k.bulge(req));
       if (op == "hole") return ok(id, k.hole(req));
       if (op == "compose") return ok(id, k.compose(req));
+      if (op == "import") return ok(id, k.importStep(req));
       if (op == "move") return ok(id, k.move(req));
       if (op == "reflect") return ok(id, k.reflect(req));
       if (op == "project") return ok(id, k.project(req));

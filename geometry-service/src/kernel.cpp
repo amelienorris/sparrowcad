@@ -67,6 +67,8 @@
 #include <GProp_GProps.hxx>
 #include <Interface_Static.hxx>
 #include <Poly_Triangulation.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
@@ -1120,6 +1122,46 @@ json Kernel::compose(const json& req) {
     for (const auto& n : k.faces) names.push_back(prefix + n);
   }
   return {{"shape", keep(out, std::move(names))}};
+}
+
+json Kernel::importStep(const json& req) {
+  TempFile file(".step");
+  {
+    std::ofstream out(file.path, std::ios::binary);
+    out << req["data"].get<std::string>();
+  }
+  STEPControl_Reader reader;
+  if (reader.ReadFile(file.path.string().c_str()) != IFSelect_RetDone)
+    throw ServiceError("BAD_REQUEST", "could not read this STEP file");
+  reader.TransferRoots();
+  const TopoDS_Shape read = reader.OneShape();
+  const auto solids = read.IsNull() ? TopTools_IndexedMapOfShape() : subShapes(read, TopAbs_SOLID);
+  if (solids.Extent() == 0) throw ServiceError("BAD_REQUEST", "no solids in this STEP file");
+  TopoDS_Shape shape;
+  if (solids.Extent() == 1) {
+    shape = solids(1);
+  } else {
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    for (int i = 1; i <= solids.Extent(); ++i) builder.Add(all, solids(i));
+    shape = all;
+  }
+  // Bring the file's up axis to +Z: Y up turns a quarter about X, X up a quarter about -Y.
+  const std::string up = req.value("up", "Z");
+  if (up != "Z") {
+    gp_Trsf trsf;
+    if (up == "Y")
+      trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), M_PI / 2);
+    else
+      trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), -M_PI / 2);
+    shape = BRepBuilderAPI_Transform(shape, trsf, Standard_True).Shape();
+  }
+  const std::string name = req.value("name", "import");
+  const int count = subShapes(shape, TopAbs_FACE).Extent();
+  Names names;
+  for (int i = 1; i <= count; ++i) names.push_back(name + "/face:" + std::to_string(i));
+  return {{"shape", keep(shape, std::move(names))}};
 }
 
 /// A moved copy that keeps its face names.

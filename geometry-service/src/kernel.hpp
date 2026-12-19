@@ -52,6 +52,7 @@ class Kernel {
   nlohmann::json shell(const nlohmann::json& req);
   nlohmann::json hole(const nlohmann::json& req);
   nlohmann::json compose(const nlohmann::json& req);
+  nlohmann::json importStep(const nlohmann::json& req);
   nlohmann::json move(const nlohmann::json& req);
   nlohmann::json offset(const nlohmann::json& req);
   nlohmann::json defeature(const nlohmann::json& req);

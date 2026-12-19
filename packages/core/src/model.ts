@@ -1,5 +1,5 @@
 import type { PointRef } from './points.js';
-import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
+import type { EdgeSelector, ExtrudeDirection, ImportUp, PlaneId } from '@sparrowcad/protocol';
 import type { Sketch, SketchId } from './sketch/model.js';
 import { createAssemblyData, type Assembly } from './assembly.js';
 import type { Branches } from './branches.js';
@@ -239,6 +239,21 @@ export interface BulgeFeature extends FeatureBase {
   faces: string[];
 }
 
+/**
+ * A solid read from a STEP file, as a base body to build on. The file's text
+ * is kept in the part, so the part rebuilds anywhere without the file. Its
+ * faces are named `<id>/face:<n>` in the file's order.
+ */
+export interface ImportFeature extends FeatureBase {
+  type: 'import';
+  /** The file's name, as it was picked. */
+  file: string;
+  /** The STEP file's text. */
+  step: string;
+  /** Which of the file's axes points up here; Z leaves it as it is. */
+  up: ImportUp;
+}
+
 export type HoleKind = 'simple' | 'counterbore' | 'countersink';
 
 /**
@@ -384,6 +399,7 @@ export type Feature =
   | DraftFeature
   | ThreadFeature
   | BulgeFeature
+  | ImportFeature
   | HoleFeature
   | PatternFeature
   | MirrorFeature
@@ -446,13 +462,15 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                                       | 'flip'
                                     >
                                   >
-                                : T extends 'deleteBody'
-                                  ? { body?: string }
-                                  : T extends 'mirrorPart'
-                                    ? { plane?: PlaneId }
-                                    : T extends 'offset'
-                                      ? Partial<Pick<OffsetFeature, 'distance' | 'faces'>>
-                                      : never;
+                                : T extends 'import'
+                                  ? Partial<Pick<ImportFeature, 'up'>>
+                                  : T extends 'deleteBody'
+                                    ? { body?: string }
+                                    : T extends 'mirrorPart'
+                                      ? { plane?: PlaneId }
+                                      : T extends 'offset'
+                                        ? Partial<Pick<OffsetFeature, 'distance' | 'faces'>>
+                                        : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -533,6 +551,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     sweep: 'Sweep',
     sheet: 'Sheet',
     bulge: 'Bulge',
+    import: 'Import',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

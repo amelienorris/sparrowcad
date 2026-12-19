@@ -228,6 +228,14 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "draft.name must be a name without |, # or &";
     return {};
   }
+  if (op == "import") {
+    if (at(r, "format") != "step") return "import.format must be step";
+    if (!isStr(at(r, "data"))) return "import.data must be the file as text";
+    const json& up = at(r, "up");
+    if (!up.is_null() && up != "X" && up != "Y" && up != "Z") return "import.up must be X, Y or Z";
+    if (!isOptName(r, "name")) return "import.name must be a name without |, # or &";
+    return {};
+  }
   if (op == "bulge") {
     if (!isStr(at(r, "shape"))) return "bulge.shape must be a shape id";
     if (!isStr(at(r, "face"))) return "bulge.face must be a face name";

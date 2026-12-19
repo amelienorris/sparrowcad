@@ -755,6 +755,7 @@ export const PARAMETERS: Record<Feature['type'], string[]> = {
   draft: ['name', 'suppressed', 'angle', 'plane', 'offset', 'faces'],
   thread: ['name', 'suppressed', 'pitch', 'faces'],
   bulge: ['name', 'suppressed', 'height', 'faces'],
+  import: ['name', 'suppressed', 'up'],
   mirror: ['name', 'suppressed', 'features', 'across'],
   pattern: ['name', 'suppressed', 'features', 'kind', 'count', 'spacing', 'direction', 'angle'],
   hole: [
@@ -920,6 +921,9 @@ function describeParams(doc: SparrowDocument, f: Feature): Record<string, unknow
       return { ...common, pitch: f.pitch, faces: f.faces };
     case 'bulge':
       return { ...common, height: f.height, faces: f.faces };
+    case 'import':
+      // The file's own text stays out: it can be large, and it is not needed to edit the part.
+      return { ...common, file: f.file, up: f.up };
     case 'draft':
       return {
         ...common,
