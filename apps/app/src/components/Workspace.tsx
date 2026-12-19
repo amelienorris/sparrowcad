@@ -14,6 +14,9 @@ import {
   createAssembly,
   deleteBody,
   hideFaces,
+  holeOnPoints,
+  parsePointKey,
+  pointKey,
   mirroredPart,
   newId,
   chamfer as makeChamfer,
@@ -21,6 +24,7 @@ import {
   draft as makeDraft,
   thread as makeThread,
   bulge as makeBulge,
+  offsetFace as makeOffset,
   usesFaces,
   cut as makeCut,
   hole as makeHole,
@@ -93,6 +97,7 @@ import {
   zipFiles,
   densityOf,
   importDxf,
+  importStep,
   DATUM_DIRECTIONS,
   type DatumAxis,
 } from '@sparrowcad/core';
@@ -125,6 +130,7 @@ import { DrawingView } from './DrawingView';
 import { RenderView } from './RenderView';
 import { ClassroomView } from './ClassroomView';
 import { PluginsView, type PluginRun } from './PluginsView';
+import { pinnedActions, togglePin } from '../plugins/pins';
 import { TutorPanel } from './TutorPanel';
 import { IntentCards } from './IntentCards';
 import { describeScene } from '../tutor/context';
@@ -175,6 +181,10 @@ import {
 } from '../autosave';
 import type { SnapshotMeta } from '../recovery';
 import { RecoverBar } from './RecoverBar';
+import { MeasurePanel, type Pin } from './MeasurePanel';
+import { FeatureComments } from './FeatureComments';
+import { faceCentre, readPicks, samePick, type MeasurePick, type Reading } from '../measure';
+import type { MeasureLine } from './Viewport';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
@@ -182,6 +192,17 @@ import { skinKey } from '../themes';
 import { AppearanceMenu } from './AppearanceMenu';
 
 const PLA_DENSITY = 1.24; // g/cm³
+
+/**
+ * The feature that made a face. Faces are named "<feature id>/…", and the
+ * copies a pattern or mirror makes "<seed>.<feature id>.<n>/…".
+ */
+function featureOfFace(part: { features: { id: string }[] }, name: string): string | null {
+  const head = name.split('/')[0]!;
+  if (part.features.some((f) => f.id === head)) return head;
+  const copy = head.split('.')[1];
+  return copy && part.features.some((f) => f.id === copy) ? copy : null;
+}
 /** Screens this small get the viewer instead of the editor. */
 const PHONE = '(max-width: 640px)';
 
@@ -252,7 +273,17 @@ export function Workspace({
     assembly: string;
     start: Part;
   } | null>(null);
-  const [selected, setSelected] = useState<Id | null>(null);
+  const [selected, setSelectedFeature] = useState<Id | null>(null);
+  /** The face last clicked on the model, for pinning a comment to it. */
+  const [clickedFace, setClickedFace] = useState<string | null>(null);
+  /** An edge clicked on the model, for the context bar's Fillet and Chamfer. */
+  const [edgeSel, setEdgeSel] = useState<string | null>(null);
+  const setSelected = (id: Id | null) => {
+    setSelectedFeature(id);
+    setEdgeSel(null);
+  };
+  // Any edit can rename or remove the edge.
+  useEffect(() => setEdgeSel(null), [doc]);
   // Bodies hidden from the view; this is a view setting, not part of the document.
   const [hiddenBodies, setHiddenBodies] = useState<ReadonlySet<string>>(new Set());
   const [fitKey, setFitKey] = useState(0);
@@ -332,6 +363,10 @@ export function Workspace({
   // Plugins: null is closed; 'list' is the panel; a run opens one action's form.
   const { plugins, install: installPlugin, remove: removePlugin } = usePlugins();
   const [pluginsOpen, setPluginsOpen] = useState<null | 'list' | PluginRun>(null);
+  const pinnedTools = useMemo(
+    () => pinnedActions(plugins, prefs.pinned ?? []),
+    [plugins, prefs.pinned],
+  );
   const closePlugins = useCallback(() => setPluginsOpen(null), []);
   const [tutorOpen, setTutorOpen] = useState(false);
   const closeTutor = useCallback(() => setTutorOpen(false), []);
@@ -421,7 +456,7 @@ export function Workspace({
   /** Edge or face picking for a feature: shows the body it starts from. */
   const [picking, setPicking] = useState<{
     id: Id;
-    kind: 'edges' | 'faces';
+    kind: 'edges' | 'faces' | 'points';
     picked: Set<string>;
     mesh: MeshData | null;
   } | null>(null);
@@ -480,6 +515,87 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+
+  // Measure: up to two picks, measured exactly by the service; pins stay on screen.
+  const [measuring, setMeasuring] = useState(false);
+  const [measurePicks, setMeasurePicks] = useState<MeasurePick[]>([]);
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [pins, setPins] = useState<Pin[]>([]);
+  const measuredBody = result?.body ?? null;
+  useEffect(() => {
+    if (!measuredBody || !measurePicks.length) return setReading(null);
+    let live = true;
+    void readPicks(
+      (r) => geometry.request(r),
+      measuredBody.shape,
+      measuredBody.mesh,
+      measurePicks,
+    ).then((r) => live && setReading(r));
+    return () => {
+      live = false;
+    };
+  }, [geometry, measuredBody, measurePicks]);
+  // A pinned measurement follows the model: measured again after every rebuild.
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
+  useEffect(() => {
+    if (!measuredBody || !pinsRef.current.length) return;
+    let live = true;
+    const now = pinsRef.current;
+    void Promise.all(
+      now.map((p) =>
+        readPicks((r) => geometry.request(r), measuredBody.shape, measuredBody.mesh, p.picks),
+      ),
+    ).then((rs) => {
+      if (!live) return;
+      setPins((ps) =>
+        ps.map((p) => {
+          const i = now.findIndex((n) => n.key === p.key);
+          return i >= 0 ? { ...p, reading: rs[i]! } : p;
+        }),
+      );
+    });
+    return () => {
+      live = false;
+    };
+  }, [geometry, measuredBody]);
+  useEffect(() => {
+    if (!measuring) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (measurePicks.length) setMeasurePicks([]);
+      else setMeasuring(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [measuring, measurePicks]);
+  const pickMeasure = (p: MeasurePick) =>
+    setMeasurePicks((ps) =>
+      ps.some((q) => samePick(p, q))
+        ? ps.filter((q) => !samePick(p, q))
+        : ps.length >= 2
+          ? [p]
+          : [...ps, p],
+    );
+  const pinMeasure = () => {
+    if (!reading?.line) return;
+    setPins((ps) => [...ps, { key: `m${Date.now().toString(36)}`, picks: measurePicks, reading }]);
+    setMeasurePicks([]);
+  };
+  const measureLines: MeasureLine[] = [
+    ...pins.flatMap((p) =>
+      p.reading?.line ? [{ key: p.key, ...p.reading.line, pinned: true }] : [],
+    ),
+    ...(measuring && reading?.line ? [{ key: 'live', ...reading.line }] : []),
+    // Open comments pinned to faces of the selected feature.
+    ...(part.comments ?? []).flatMap((c) => {
+      if (c.resolved || !c.face || c.feature !== selected || !measuredBody) return [];
+      const at = faceCentre(measuredBody.mesh, c.face);
+      if (!at) return [];
+      const label = c.text.length > 28 ? `${c.text.slice(0, 27)}…` : c.text;
+      return [{ key: `comment-${c.id}`, from: at, to: at, label, pinned: true }];
+    }),
+  ];
   // The course under way: its progress is read from the rebuilt part, and
   // holds still while a rebuild is pending so steps don't flicker back.
   const course = COURSES.find((c) => c.id === courseId) ?? null;
@@ -692,6 +808,30 @@ export function Workspace({
         },
       },
       {
+        id: 'holePoints',
+        icon: 'hole',
+        label: 'Hole on points',
+        enabled: hasBody,
+        act: () => {
+          const f = holeOnPoints(doc);
+          add(f);
+          // It has no sketch: the points are picked on the body straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
+        id: 'offset',
+        icon: 'offset',
+        label: 'Offset face',
+        enabled: hasBody,
+        act: () => {
+          const f = makeOffset(doc);
+          add(f);
+          // Nothing moves until faces are picked, so start picking straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -728,56 +868,76 @@ export function Workspace({
   // Context bar: the few tools that make sense for what is selected, next to it.
   const byId = (id: string) => tools.find((t) => t.id === id)!;
   const context: typeof tools =
-    !feature || editing || picking || feature.suppressed || !active.includes(feature)
-      ? []
-      : feature.type === 'sketch'
-        ? [
-            {
-              id: 'editSketch',
-              icon: 'sketch',
-              label: 'Edit',
-              enabled: true,
-              act: () => setEditing(feature.id),
-            },
-            { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
-            { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
-            ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
-            ...(sweepOutline && sweepPath && (feature === sweepOutline || feature === sweepPath)
-              ? [byId('sweep')]
-              : []),
-            ...(paths.includes(feature)
-              ? [{ ...byId('sheet'), enabled: true, act: () => add(makeSheet(doc, feature)) }]
-              : []),
-            ...(hasBody
-              ? [
-                  { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
-                  ...(holeCenters(feature).length
-                    ? [{ ...byId('hole'), enabled: true, act: () => add(makeHole(doc, feature)) }]
-                    : []),
-                ]
-              : []),
-          ]
-        : PATTERNABLE.includes(feature.type) ||
-            feature.type === 'revolve' ||
-            feature.type === 'loft' ||
-            feature.type === 'sweep'
+    edgeSel && hasBody && !editing && !picking
+      ? [
+          {
+            ...byId('fillet'),
+            label: 'Fillet edge',
+            act: () => add({ ...makeFillet(doc), edges: { kind: 'names', names: [edgeSel] } }),
+          },
+          {
+            ...byId('chamfer'),
+            label: 'Chamfer edge',
+            act: () => add({ ...makeChamfer(doc), edges: { kind: 'names', names: [edgeSel] } }),
+          },
+        ]
+      : !feature || editing || picking || feature.suppressed || !active.includes(feature)
+        ? []
+        : feature.type === 'sketch'
           ? [
-              ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
-              byId('fillet'),
-              byId('chamfer'),
-              byId('shell'),
-              byId('draft'),
-              byId('thread'),
-              byId('bulge'),
-            ].filter((t) => t.enabled)
-          : [];
+              {
+                id: 'editSketch',
+                icon: 'sketch',
+                label: 'Edit',
+                enabled: true,
+                act: () => setEditing(feature.id),
+              },
+              { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
+              { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
+              ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
+              ...(sweepOutline && sweepPath && (feature === sweepOutline || feature === sweepPath)
+                ? [byId('sweep')]
+                : []),
+              ...(paths.includes(feature)
+                ? [{ ...byId('sheet'), enabled: true, act: () => add(makeSheet(doc, feature)) }]
+                : []),
+              ...(hasBody
+                ? [
+                    { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
+                    ...(holeCenters(feature).length
+                      ? [{ ...byId('hole'), enabled: true, act: () => add(makeHole(doc, feature)) }]
+                      : []),
+                  ]
+                : []),
+            ]
+          : PATTERNABLE.includes(feature.type) ||
+              feature.type === 'revolve' ||
+              feature.type === 'loft' ||
+              feature.type === 'sweep'
+            ? [
+                ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
+                byId('fillet'),
+                byId('chamfer'),
+                byId('shell'),
+                byId('draft'),
+                byId('thread'),
+                byId('bulge'),
+                byId('offset'),
+                byId('holePoints'),
+              ].filter((t) => t.enabled)
+            : [];
   const anchor = useMemo(() => {
+    if (edgeSel) {
+      // An edge is named after the two faces either side of it.
+      const sides = new Set(edgeSel.split('|'));
+      return { faces: (n: string) => sides.has(n) };
+    }
     if (!feature) return null;
     if (feature.type === 'sketch') return { sketches: true as const };
     const id = feature.id;
     // A feature's faces are named "<id>/…"; a pattern's or mirror's copies "<seed>.<id>.<n>/…".
     return { faces: (n: string) => n.startsWith(`${id}/`) || n.includes(`.${id}.`) };
-  }, [feature]);
+  }, [feature, edgeSel]);
 
   // Sketch outlines to show: the selected sketch, and sketches nothing uses yet.
   const profiles = useMemo(
@@ -1064,6 +1224,27 @@ export function Workspace({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  /** Reads a STEP file in as a base body, kept in the part. */
+  const importStepFile = async (given?: File) => {
+    if (editingIn) {
+      setError('Finish editing the part first: press Done.');
+      return;
+    }
+    try {
+      if (doc.assembly) throw new Error('STEP goes into a part. Open or make a part first.');
+      const file = given ?? (await pickFile(EXPORT_TYPES.step));
+      if (!file) return;
+      if (file.size > 50 * 1024 * 1024)
+        throw new Error(`${file.name} is over 50 MB. Simplify it, or import its parts one by one.`);
+      const f = importStep(doc, file.name, await file.text());
+      if (!run({ type: 'feature.add', feature: f }, `Import ${file.name}`)) return;
+      setSelected(f.id);
+      setFitKey((k) => k + 1);
+      setNotice(`Imported ${f.name}. On its side? Change Up.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   /** Selects the first broken feature and tries repairs for it. */
   const fixModel = async () => {
     if (!result?.failed || result.doc !== doc) return;
@@ -1266,6 +1447,14 @@ export function Workspace({
         run: () => add(makeSketch(doc, plane)),
       })),
       {
+        id: 'create.import.step',
+        title: 'Import STEP as a base body',
+        group: 'Create' as const,
+        keywords: ['step', 'stp', 'import', 'open', 'model', 'solid', 'file', 'base'],
+        disabledReason: doc.assembly ? 'Open a part first' : undefined,
+        run: () => void importStepFile(),
+      },
+      {
         id: 'create.sketch.dxf',
         title: 'Import DXF into a sketch',
         group: 'Create' as const,
@@ -1455,6 +1644,25 @@ export function Workspace({
             : 'Add a feature first',
         run: () => void copyShareLink(),
       },
+      {
+        id: 'view.measure',
+        title: measuring ? 'Stop measuring' : 'Measure',
+        group: 'View',
+        keywords: ['distance', 'ruler', 'angle', 'thickness', 'wall', 'gap', 'size', 'length'],
+        disabledReason: hasBody ? undefined : 'Make a solid first',
+        run: () => setMeasuring((m) => !m),
+      },
+      ...(pins.length
+        ? [
+            {
+              id: 'view.unpin',
+              title: 'Clear pinned measurements',
+              group: 'View' as const,
+              keywords: ['measure', 'remove', 'dimensions'],
+              run: () => setPins([]),
+            },
+          ]
+        : []),
       {
         id: 'file.recover',
         title: 'Recover an earlier autosave',
@@ -1682,7 +1890,7 @@ export function Workspace({
       },
       {
         id: 'file.drawing',
-        title: 'Make a drawing',
+        title: doc.drawing ? 'Open the drawing' : 'Make a drawing',
         group: 'File',
         keywords: ['2d', 'drawing', 'pdf', 'dxf', 'print', 'blueprint', 'views', 'sheet', 'laser'],
         disabledReason: canDraw ? undefined : doc.assembly ? 'Insert a part first' : needsSolid,
@@ -1739,14 +1947,23 @@ export function Workspace({
   };
 
   const startPicking = async (f: Feature) => {
-    if (!usesEdges(f) && !usesFaces(f)) return;
-    const kind = usesFaces(f) ? 'faces' : 'edges';
+    const points = f.type === 'hole' && f.at;
+    if (!usesEdges(f) && !usesFaces(f) && !points) return;
+    const kind = points ? 'points' : usesFaces(f) ? 'faces' : 'edges';
     const before = result?.before.get(f.id);
     if (!before) {
       setError(`There is no solid to pick ${kind} on yet.`);
       return;
     }
-    const picked = new Set(usesFaces(f) ? f.faces : f.edges.kind === 'names' ? f.edges.names : []);
+    const picked = new Set(
+      f.type === 'hole'
+        ? (f.at?.points ?? []).map(pointKey)
+        : usesFaces(f)
+          ? f.faces
+          : usesEdges(f) && f.edges.kind === 'names'
+            ? f.edges.names
+            : [],
+    );
     setPicking({ id: f.id, kind, picked, mesh: null });
     const mesh = await rebuilder.mesh(before);
     setPicking((p) => (p?.id === f.id ? { ...p, mesh } : p));
@@ -1768,9 +1985,16 @@ export function Workspace({
           type: 'feature.update',
           id: f.id,
           params:
-            picking.kind === 'faces'
-              ? { faces: [...picking.picked] }
-              : { edges: { kind: 'names', names: [...picking.picked] } },
+            picking.kind === 'points' && f.type === 'hole'
+              ? {
+                  at: {
+                    plane: f.at?.plane ?? 'XY',
+                    points: [...picking.picked].flatMap((k) => parsePointKey(k) ?? []),
+                  },
+                }
+              : picking.kind === 'faces'
+                ? { faces: [...picking.picked] }
+                : { edges: { kind: 'names', names: [...picking.picked] } },
         },
         `Edit ${f.name}`,
       );
@@ -2593,6 +2817,7 @@ export function Workspace({
               onRunVariables={(commands, label) => run(commands, label)}
               axesShown={prefs.axes}
               onToggleAxes={() => onPrefs({ axes: !prefs.axes })}
+              onRun={(commands, label) => run(commands, label)}
               onEdit={(id) => {
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
@@ -2621,10 +2846,11 @@ export function Workspace({
               if (e.dataTransfer.types.includes('Files')) e.preventDefault();
             }}
             onDrop={(e) => {
-              const file = [...e.dataTransfer.files].find((f) => /\.dxf$/i.test(f.name));
+              const file = [...e.dataTransfer.files].find((f) => /\.(dxf|step|stp)$/i.test(f.name));
               if (!file) return;
               e.preventDefault();
-              void importDxfFile(file);
+              if (/\.dxf$/i.test(file.name)) void importDxfFile(file);
+              else void importStepFile(file);
             }}
             className={
               [feature && !editingSketch && 'props-open', returning && 'returning']
@@ -2659,7 +2885,7 @@ export function Workspace({
               mouse={prefs.mouse}
               fitKey={fitKey}
               stale={building}
-              anchor={context.length ? anchor : null}
+              anchor={context.length && !measuring ? anchor : null}
               contextBar={
                 context.length > 0 && (
                   <div
@@ -2694,8 +2920,24 @@ export function Workspace({
               blamed={blamedEdges}
               axes={shownAxes}
               keys={!editingSketch && !picking}
+              measure={
+                measuring && !picking && !editingSketch
+                  ? { picks: measurePicks, onPick: pickMeasure }
+                  : null
+              }
+              lines={picking || editingSketch ? [] : measureLines}
+              onEdgeClick={(name) => {
+                setSelectedFeature(null);
+                setEdgeSel(name);
+              }}
+              onFaceClick={(name) => {
+                setSelected(featureOfFace(part, name));
+                setClickedFace(name);
+              }}
+              selectedEdge={picking ? null : edgeSel}
               onEmptyClick={() => {
                 if (picking) return;
+                if (measuring) return setMeasurePicks([]);
                 setSelected(null);
                 setTreeOpen(false);
               }}
@@ -2715,6 +2957,17 @@ export function Workspace({
                   setPreview(null);
                   setHiddenIntents((h) => new Set(h).add(feature!.id));
                 }}
+              />
+            )}
+            {measuring && !picking && !editingSketch && (
+              <MeasurePanel
+                picks={measurePicks}
+                reading={reading}
+                pins={pins}
+                onPin={pinMeasure}
+                onUnpin={(key) => setPins((ps) => ps.filter((p) => p.key !== key))}
+                onClear={() => setMeasurePicks([])}
+                onClose={() => setMeasuring(false)}
               />
             )}
             <button
@@ -2771,7 +3024,9 @@ export function Workspace({
                         t.id === 'mirror' ||
                         t.id === 'draft' ||
                         t.id === 'thread' ||
-                        t.id === 'bulge'
+                        t.id === 'bulge' ||
+                        t.id === 'offset' ||
+                        t.id === 'holePoints'
                           ? 'btn ghost toolbar-tool minor'
                           : 'btn ghost toolbar-tool'
                       }
@@ -2789,12 +3044,58 @@ export function Workspace({
                     </button>
                   </span>
                 ))}
+                {pinnedTools.length > 0 && (
+                  <span className="toolbar-sep" role="separator" aria-orientation="vertical" />
+                )}
+                {pinnedTools.map(({ plugin, action }) => (
+                  <button
+                    key={`${plugin.info.name}:${action.id}`}
+                    className="btn ghost toolbar-tool plugin-tool"
+                    data-ui-id={`toolbar.plugin:${plugin.info.name}:${action.id}`}
+                    aria-label={action.title}
+                    title={`${action.title} (${plugin.info.name})`}
+                    onClick={() => (setExplain(null), setPluginsOpen({ plugin, action }))}
+                    style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                  >
+                    <Icon name="plugin" />
+                    <span>{action.title}</span>
+                  </button>
+                ))}
               </div>
             )}
             <div
               className="vp-fit"
-              style={{ position: 'absolute', right: 16, top: 'calc(var(--toolbar-h) + 12px)' }}
+              style={{
+                position: 'absolute',
+                right: 16,
+                top: 'calc(var(--toolbar-h) + 12px)',
+                display: 'flex',
+                gap: 6,
+              }}
             >
+              <button
+                className="btn icon"
+                data-ui-id="viewport.measure"
+                aria-label="Measure"
+                aria-pressed={measuring}
+                title="Measure"
+                disabled={!hasBody}
+                onClick={() => setMeasuring((m) => !m)}
+              >
+                <Icon name="measure" />
+              </button>
+              {doc.drawing && (
+                <button
+                  className="btn icon"
+                  data-ui-id="viewport.drawing"
+                  aria-label="Open the drawing"
+                  title="Open the drawing"
+                  disabled={!canDraw}
+                  onClick={() => setDrawingOpen(true)}
+                >
+                  <Icon name="drawing" />
+                </button>
+              )}
               <button
                 className="btn icon"
                 data-ui-id="viewport.fit"
@@ -2829,6 +3130,9 @@ export function Workspace({
                 </p>
                 <p style={{ margin: '6px 0 0', fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
                   Then extrude it into a solid.
+                </p>
+                <p style={{ margin: '4px 0 0', fontSize: 'var(--text-sm)', color: 'var(--muted)' }}>
+                  Or drop a STEP or DXF file here.
                 </p>
               </div>
             )}
@@ -2907,6 +3211,43 @@ export function Workspace({
               <Icon name="close" />
             </button>
             <Properties
+              comments={
+                feature && (
+                  <FeatureComments
+                    key={feature.id}
+                    comments={(part.comments ?? []).filter((c) => c.feature === feature.id)}
+                    face={
+                      clickedFace && featureOfFace(part, clickedFace) === feature.id
+                        ? clickedFace
+                        : null
+                    }
+                    author={prefs.name ?? ''}
+                    onAdd={(text, face, author) => {
+                      if (author !== (prefs.name ?? '')) onPrefs({ name: author || undefined });
+                      const id = newId();
+                      return run(
+                        {
+                          type: 'comment.set',
+                          id,
+                          comment: {
+                            id,
+                            feature: feature.id,
+                            ...(face ? { face } : {}),
+                            text,
+                            ...(author ? { author } : {}),
+                            at: new Date().toISOString(),
+                          },
+                        },
+                        'Comment',
+                      );
+                    }}
+                    onChange={(c) => run({ type: 'comment.set', id: c.id, comment: c })}
+                    onDelete={(id) =>
+                      run({ type: 'comment.set', id, comment: null }, 'Delete comment')
+                    }
+                  />
+                )
+              }
               feature={feature}
               partPanel={
                 <PartPropsForm
@@ -3069,6 +3410,7 @@ export function Workspace({
           onClose={closeDrawing}
           onError={setError}
           onExported={() => learn(['drawing'])}
+          onSettings={(drawing) => run({ type: 'drawing.set', drawing })}
         />
       )}
       {skillsOpen && (
@@ -3212,6 +3554,8 @@ export function Workspace({
           initial={pluginsOpen === 'list' ? null : pluginsOpen}
           onInstall={async (source) => (await installPlugin(source)).name}
           onRemove={removePlugin}
+          pinned={prefs.pinned ?? []}
+          onPin={(key) => onPrefs({ pinned: togglePin(prefs.pinned ?? [], key) })}
           onRun={async ({ plugin, action }, input) => {
             try {
               const commands = await runPlugin(plugin, action.id, input, doc);

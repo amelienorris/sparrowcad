@@ -16,6 +16,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <TopExp_Explorer.hxx>
@@ -30,6 +31,9 @@
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
+#include <BRepGProp_Face.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -46,6 +50,7 @@
 #include <ShapeFix_Shell.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
@@ -62,6 +67,8 @@
 #include <GProp_GProps.hxx>
 #include <Interface_Static.hxx>
 #include <Poly_Triangulation.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
@@ -741,6 +748,80 @@ json Kernel::draft(const json& req) {
   return {{"shape", keep(result, std::move(names))}};
 }
 
+namespace {
+/// The offset maker, with each face's own distance: the public API offsets every face alike.
+struct FaceOffset : BRepOffsetAPI_MakeOffsetShape {
+  void perform(const TopoDS_Shape& s, const std::vector<std::pair<TopoDS_Face, double>>& moves) {
+    myOffsetShape.Initialize(s, 0.0, 1e-6, BRepOffset_Skin, Standard_False, Standard_False,
+                             GeomAbs_Intersection, Standard_False);
+    for (const auto& [f, d] : moves) myOffsetShape.SetOffsetOnFace(f, d);
+    myOffsetShape.MakeOffsetShape();
+    myLastUsedAlgo = OffsetAlgo_JOIN;
+    if (!myOffsetShape.IsDone()) return;
+    myShape = myOffsetShape.Shape();
+    Done();
+  }
+};
+}  // namespace
+
+/// Moves faces along their normals; faces tangent to them follow.
+json Kernel::offset(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  const double d = req["distance"].get<double>();
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  std::vector<std::pair<TopoDS_Face, double>> moves;
+  for (int i : r.positions) moves.emplace_back(TopoDS::Face(faces(i + 1)), d);
+  FaceOffset op;
+  try {
+    op.perform(src.shape, moves);
+  } catch (const Standard_Failure& e) {
+    throw ServiceError("CONSTRUCTION_FAILED", std::string("offset failed: ") + e.GetMessageString());
+  }
+  if (!op.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "offset failed: a face moved past its neighbours");
+  TopoDS_Shape result = op.Shape();
+  // A skin offset of a solid comes back as a shell or compound round one solid.
+  const auto solids = subShapes(result, TopAbs_SOLID);
+  if (solids.Extent() == 1) result = solids(1);
+  if (solids.Extent() != 1 || !BRepCheck_Analyzer(result).IsValid())
+    throw ServiceError("CONSTRUCTION_FAILED", "offset failed: the result is not a valid solid");
+  // Every face comes back, in order: the names carry over one for one.
+  if (subShapes(result, TopAbs_FACE).Extent() != static_cast<int>(src.faces.size()))
+    throw ServiceError("CONSTRUCTION_FAILED", "offset failed: a face moved past its neighbours");
+  Names names = src.faces;
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+/// Takes faces out and closes the gap from the faces around them.
+json Kernel::defeature(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  BRepAlgoAPI_Defeaturing op;
+  op.SetShape(src.shape);
+  for (int i : r.positions) op.AddFaceToRemove(faces(i + 1));
+  op.SetRunParallel(Standard_False);
+  op.SetToFillHistory(Standard_True);
+  op.Build();
+  if (!op.IsDone() || op.HasWarnings() || !BRepCheck_Analyzer(op.Shape()).IsValid())
+    throw ServiceError("CONSTRUCTION_FAILED", "defeature failed: the faces around them can't close the gap");
+  const TopoDS_Shape result = op.Shape();
+  Names names = carryNames(
+      op, result, {{src.shape, src.faces}},
+      [](const TopTools_IndexedMapOfShape&, std::vector<std::optional<std::string>>&) {}, "defeature/face");
+  return {{"shape", keep(result, std::move(names))}};
+}
+
 /// Swaps a flat face for a smooth one through its edges: fills the edges with
 /// a surface through a point `height` off the face's middle, closes it with a
 /// copy of the face, and adds or takes away that cap.
@@ -1043,6 +1124,46 @@ json Kernel::compose(const json& req) {
   return {{"shape", keep(out, std::move(names))}};
 }
 
+json Kernel::importStep(const json& req) {
+  TempFile file(".step");
+  {
+    std::ofstream out(file.path, std::ios::binary);
+    out << req["data"].get<std::string>();
+  }
+  STEPControl_Reader reader;
+  if (reader.ReadFile(file.path.string().c_str()) != IFSelect_RetDone)
+    throw ServiceError("BAD_REQUEST", "could not read this STEP file");
+  reader.TransferRoots();
+  const TopoDS_Shape read = reader.OneShape();
+  const auto solids = read.IsNull() ? TopTools_IndexedMapOfShape() : subShapes(read, TopAbs_SOLID);
+  if (solids.Extent() == 0) throw ServiceError("BAD_REQUEST", "no solids in this STEP file");
+  TopoDS_Shape shape;
+  if (solids.Extent() == 1) {
+    shape = solids(1);
+  } else {
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    for (int i = 1; i <= solids.Extent(); ++i) builder.Add(all, solids(i));
+    shape = all;
+  }
+  // Bring the file's up axis to +Z: Y up turns a quarter about X, X up a quarter about -Y.
+  const std::string up = req.value("up", "Z");
+  if (up != "Z") {
+    gp_Trsf trsf;
+    if (up == "Y")
+      trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), M_PI / 2);
+    else
+      trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), -M_PI / 2);
+    shape = BRepBuilderAPI_Transform(shape, trsf, Standard_True).Shape();
+  }
+  const std::string name = req.value("name", "import");
+  const int count = subShapes(shape, TopAbs_FACE).Extent();
+  Names names;
+  for (int i = 1; i <= count; ++i) names.push_back(name + "/face:" + std::to_string(i));
+  return {{"shape", keep(shape, std::move(names))}};
+}
+
 /// A moved copy that keeps its face names.
 json Kernel::move(const json& req) {
   const Kept& k = get(req["shape"]);
@@ -1114,6 +1235,101 @@ json Kernel::measure(const json& req) {
   return {{"volume", props.Mass()},
           {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}},
           {"solids", subShapes(k.shape, TopAbs_SOLID).Extent()}};
+}
+
+namespace {
+/// A plane by its normal or a line by its direction, for angles.
+struct Dir {
+  bool plane;
+  gp_Dir v;
+};
+
+/// Degrees from 0 to 90 between two planes or two lines, or a plane and a line.
+double angleBetween(const Dir& a, const Dir& b) {
+  const double c = std::min(1.0, std::abs(a.v.Dot(b.v)));
+  const double deg = std::acos(c) * 180.0 / M_PI;
+  return a.plane == b.plane ? deg : 90.0 - deg;
+}
+
+std::string joinMissing(const std::vector<std::string>& m) {
+  std::string list = m[0];
+  for (std::size_t i = 1; i < m.size(); ++i) list += ", " + m[i];
+  return list;
+}
+
+/// A thickness ray starts this far inside the face, so it can't hit the face it leaves.
+constexpr double kThickStart = 1e-4;
+}  // namespace
+
+json Kernel::distance(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  const auto edges = subShapes(src.shape, TopAbs_EDGE);
+  const Names edgeList = edgeNames(src.shape, src.faces);
+  struct Picked {
+    TopoDS_Shape shape;
+    std::optional<Dir> dir;
+  };
+  auto pick = [&](const json& t) -> Picked {
+    if (t.contains("point")) {
+      const gp_Pnt p(t["point"][0].get<double>(), t["point"][1].get<double>(),
+                     t["point"][2].get<double>());
+      return {BRepBuilderAPI_MakeVertex(p).Vertex(), std::nullopt};
+    }
+    if (t.contains("face")) {
+      const std::string n = t["face"];
+      const auto r = resolveEdges(src.faces, {n});
+      if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing faces: " + n);
+      const TopoDS_Face f = TopoDS::Face(faces(r.positions[0] + 1));
+      BRepAdaptor_Surface s(f);
+      if (s.GetType() == GeomAbs_Plane) return {f, Dir{true, s.Plane().Axis().Direction()}};
+      return {f, std::nullopt};
+    }
+    const std::string n = t["edge"];
+    const auto r = resolveEdges(edgeList, {n});
+    if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing edges: " + n);
+    const TopoDS_Edge e = TopoDS::Edge(edges(r.positions[0] + 1));
+    BRepAdaptor_Curve c(e);
+    if (c.GetType() == GeomAbs_Line) return {e, Dir{false, c.Line().Direction()}};
+    return {e, std::nullopt};
+  };
+  const Picked a = pick(req["a"]);
+  const Picked b = pick(req["b"]);
+  BRepExtrema_DistShapeShape d(a.shape, b.shape);
+  if (!d.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "could not measure the distance");
+  json out = {{"distance", d.Value()}};
+  if (a.dir && b.dir) out["angle"] = angleBetween(*a.dir, *b.dir);
+  return out;
+}
+
+json Kernel::thickness(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const std::string n = req["face"];
+  const auto r = resolveEdges(src.faces, {n});
+  if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing faces: " + joinMissing(r.missing));
+  const TopoDS_Face face = TopoDS::Face(subShapes(src.shape, TopAbs_FACE)(r.positions[0] + 1));
+  const gp_Pnt at(req["at"][0].get<double>(), req["at"][1].get<double>(),
+                  req["at"][2].get<double>());
+  GeomAPI_ProjectPointOnSurf proj(at, BRep_Tool::Surface(face));
+  if (!proj.IsDone() || proj.NbPoints() == 0)
+    throw ServiceError("BAD_REQUEST", "thickness.at is not on " + n);
+  double u, v;
+  proj.LowerDistanceParameters(u, v);
+  gp_Pnt p;
+  gp_Vec nv;
+  BRepGProp_Face(face).Normal(u, v, p, nv);  // follows the face's orientation: out
+  if (nv.Magnitude() < 1e-12) throw ServiceError("BAD_REQUEST", "no normal at thickness.at");
+  const gp_Dir into = gp_Dir(nv.Reversed());
+  const gp_Pnt start = at.Translated(gp_Vec(into) * kThickStart);
+  IntCurvesFace_ShapeIntersector hit;
+  hit.Load(src.shape, 1e-7);
+  hit.Perform(gp_Lin(start, into), 0, 1e6);
+  if (!hit.IsDone() || hit.NbPnt() == 0) return {{"thickness", nullptr}};
+  int best = 1;
+  for (int i = 2; i <= hit.NbPnt(); ++i)
+    if (hit.WParameter(i) < hit.WParameter(best)) best = i;
+  const gp_Pnt e = hit.Pnt(best);
+  return {{"thickness", hit.WParameter(best) + kThickStart}, {"exit", {e.X(), e.Y(), e.Z()}}};
 }
 
 json Kernel::exportShape(const json& req) {

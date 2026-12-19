@@ -58,6 +58,8 @@ interface Props {
   onExportFlat?: () => void;
   /** Shown when no feature is selected: the part's own properties. */
   partPanel?: ReactNode;
+  /** Comments on the selected feature, shown under its settings. */
+  comments?: ReactNode;
 }
 
 /** Lets number fields take expressions such as "width / 2". */
@@ -89,6 +91,7 @@ export function Properties({
   flat,
   onExportFlat,
   partPanel,
+  comments,
 }: Props) {
   return (
     <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
@@ -142,8 +145,10 @@ export function Properties({
                     revolve: 'Revolve',
                     deleteBody: 'Delete body',
                     mirrorPart: 'Mirror part',
+                    offset: 'Offset face',
                     loft: 'Loft',
                     sweep: 'Sweep',
+                    import: 'Import',
                     sheet: 'Sheet metal',
                     cut: 'Cut',
                     fillet: 'Fillet',
@@ -160,6 +165,22 @@ export function Properties({
               </span>
               <NameField key={feature.id} value={feature.name} onCommit={onRename} />
             </div>
+            {status?.state === 'ok' && status.note && (
+              <div
+                role="status"
+                data-ui-id="properties.note"
+                style={{
+                  margin: 'var(--space-4)',
+                  marginBottom: 0,
+                  padding: 'var(--space-3)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--soft)',
+                  fontSize: 'var(--text-md)',
+                }}
+              >
+                {status.note}
+              </div>
+            )}
             {status?.state === 'skipped' && (
               <div
                 role="status"
@@ -550,6 +571,28 @@ export function Properties({
                   onPreview={onPreview}
                 />
               )}
+              {feature.type === 'hole' && feature.at && (
+                <>
+                  <Select
+                    label="Drill square to"
+                    uiId="drill"
+                    value={feature.at.plane}
+                    options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [
+                      p,
+                      PLANE_NAMES[p],
+                    ])}
+                    onChange={(plane) => feature.at && onChange({ at: { ...feature.at, plane } })}
+                  />
+                  <FacePick
+                    label="Points"
+                    noun="points"
+                    count={feature.at.points.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
               {feature.type === 'hole' && (
                 <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
               )}
@@ -578,6 +621,46 @@ export function Properties({
                   />
                   <FacePick
                     label="Open faces"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
+              {feature.type === 'import' && (
+                <>
+                  <Select
+                    label="Up"
+                    value={feature.up}
+                    options={[
+                      ['Z', 'Z (as saved)'],
+                      ['Y', 'Y'],
+                      ['X', 'X'],
+                    ]}
+                    onChange={(up) => onChange({ up })}
+                  />
+                  <span style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+                    {feature.file}
+                  </span>
+                </>
+              )}
+              {feature.type === 'offset' && (
+                <>
+                  <NumberField
+                    label="Distance"
+                    bind="distance"
+                    unit="mm"
+                    value={feature.distance}
+                    min={-20}
+                    max={20}
+                    step={0.1}
+                    slider
+                    onPreview={(distance) => onPreview(distance === null ? null : { distance })}
+                    onCommit={(distance) => onChange({ distance })}
+                  />
+                  <FacePick
+                    label="Faces"
                     count={feature.faces.length}
                     picking={picking}
                     onPick={onPickEdges}
@@ -777,6 +860,7 @@ export function Properties({
                 </>
               )}
             </div>
+            {!editing && comments}
           </>
         )}
       </aside>
@@ -803,6 +887,8 @@ function SketchHelp() {
     ['Drag', 'Move a point'],
     ['Shift + click', 'Select more'],
     ['Double-click', 'Change a dimension'],
+    ['D', 'Dimension, or driven on a dimension'],
+    ['Q', 'Construction'],
     ['Wheel', 'Zoom'],
     ['Right drag', 'Pan'],
   ];
@@ -1376,12 +1462,15 @@ export function Select<T extends string>({
 /** How many faces are picked, and the buttons to pick them in the view. */
 function FacePick({
   label,
+  noun = 'faces',
   count,
   picking,
   onPick,
   onCancel,
 }: {
   label: string;
+  /** What is picked: faces, or points for holes. */
+  noun?: 'faces' | 'points';
   count: number;
   picking: number | null;
   onPick: (on: boolean) => void;
@@ -1402,7 +1491,7 @@ function FacePick({
           {picking === null
             ? `${count} picked`
             : picking === 0
-              ? 'Click faces in the view'
+              ? `Click ${noun} in the view`
               : `${picking} picked`}
         </span>
         {picking === null ? (
@@ -1412,7 +1501,7 @@ function FacePick({
             data-ui-id="properties.pickFaces"
             onClick={() => onPick(true)}
           >
-            Pick faces
+            Pick {noun}
           </button>
         ) : (
           <>

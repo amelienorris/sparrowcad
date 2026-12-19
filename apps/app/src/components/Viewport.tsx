@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -9,8 +9,29 @@ import {
   planeToWorld,
   type MeshData,
   type PolygonProfile,
+  type Vec3,
 } from '@sparrowcad/protocol';
+import { pointCandidates, pointKey } from '@sparrowcad/core';
 import type { MousePreset, Theme } from '../prefs';
+import {
+  choosePick,
+  cornersOf,
+  samePick,
+  toSegment2D,
+  EDGE_PICK_PX,
+  type Candidate,
+  type MeasurePick,
+} from '../measure';
+
+/** A dimension line drawn over the model, with its label at the middle. */
+export interface MeasureLine {
+  key: string;
+  from: readonly [number, number, number];
+  to: readonly [number, number, number];
+  label: string;
+  /** Kept on screen until removed, drawn in the brand colour. */
+  pinned?: boolean;
+}
 
 interface Props {
   mesh: MeshData | null;
@@ -30,9 +51,12 @@ interface Props {
   keys?: boolean;
   /** A panel that can slide over the right of the view; the context bar stays clear of it. */
   cover?: RefObject<HTMLElement | null>;
-  /** When set, edges or faces can be clicked to pick them by generated name. */
+  /**
+   * When set, edges or faces can be clicked to pick them by generated name;
+   * points are corners and edge middles, picked as `edge@start|mid|end`.
+   */
   picking?: {
-    kind: 'edges' | 'faces';
+    kind: 'edges' | 'faces' | 'points';
     picked: ReadonlySet<string>;
     onToggle: (name: string) => void;
   } | null;
@@ -49,6 +73,13 @@ interface Props {
   blamed?: readonly string[] | null;
   /** The part's axes to draw through the origin. */
   axes?: readonly ('X' | 'Y' | 'Z')[];
+  /**
+   * Outside picking, a click near an edge reports the edge instead of the
+   * face behind it, and edges light up as the cursor nears them.
+   */
+  onEdgeClick?: (name: string) => void;
+  /** An edge drawn as selected outside picking. */
+  selectedEdge?: string | null;
   /** Faces drawn as selected outside picking, for example one part of an assembly. */
   selectedFaces?: ((name: string) => boolean) | null;
   /** RGB per mesh vertex, 0..1, to colour the body (stress results); null for the plain look. */
@@ -57,6 +88,16 @@ interface Props {
   paths?: Float32Array | null;
   /** Cut planes to show, as quads: four xyz corners each, in order round the edge. */
   planes?: Float32Array | null;
+  /**
+   * The measure tool: faces, edges and corners can be clicked, a corner or
+   * edge near the cursor winning over the face behind it.
+   */
+  measure?: {
+    picks: readonly MeasurePick[];
+    onPick: (p: MeasurePick) => void;
+  } | null;
+  /** Dimension lines to draw, live or pinned. */
+  lines?: readonly MeasureLine[];
 }
 
 interface Scene {
@@ -84,6 +125,10 @@ interface Scene {
     faceHover: THREE.MeshBasicMaterial;
     facePicked: THREE.MeshBasicMaterial;
     faceSelected: THREE.MeshBasicMaterial;
+    corner: THREE.PointsMaterial;
+    cornerPicked: THREE.PointsMaterial;
+    dimension: LineMaterial;
+    dimensionPinned: LineMaterial;
   };
   /** Thick overlays for picked and hovered edges. */
   highlights: THREE.Group;
@@ -100,6 +145,10 @@ interface Scene {
   faceOfTriangle: string[];
   /** World box the context bar follows. */
   anchorBox: THREE.Box3 | null;
+  /** Ends of open edges, for picking corners. */
+  corners: Vec3[];
+  /** Picks, hover and dimension lines of the measure tool. */
+  measureMarks: THREE.Group;
 }
 
 /** three.js viewport. Z is up, units are mm. */
@@ -118,17 +167,35 @@ export function Viewport({
   cover,
   keys = true,
   onFaceClick,
+  onEdgeClick,
+  selectedEdge = null,
   selectedFaces,
   blamed = null,
   axes = [],
   colors = null,
   paths = null,
   planes = null,
+  measure = null,
+  lines = [],
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const triad = useRef<SVGSVGElement>(null);
   const s = useRef<Scene | null>(null);
+  // The points that can be picked, while picking points.
+  const pickingPoints = picking?.kind === 'points';
+  const spotList = useMemo(
+    () =>
+      pickingPoints && mesh
+        ? pointCandidates(mesh).map((p) => ({
+            key: pointKey(p.ref),
+            at: new THREE.Vector3(...p.at),
+          }))
+        : [],
+    [pickingPoints, mesh],
+  );
+  const spots = useRef(spotList);
+  spots.current = spotList;
   const hasFit = useRef(false);
   const coverRef = useRef(cover);
   coverRef.current = cover;
@@ -202,9 +269,19 @@ export function Viewport({
       faceHover: overlay(0.35),
       facePicked: overlay(0.6),
       faceSelected: overlay(0.22),
+      corner: new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, depthTest: false }),
+      cornerPicked: new THREE.PointsMaterial({
+        size: 12,
+        sizeAttenuation: false,
+        depthTest: false,
+      }),
+      dimension: new LineMaterial({ linewidth: 2, depthTest: false }),
+      dimensionPinned: new LineMaterial({ linewidth: 2, depthTest: false }),
     };
     const highlights = new THREE.Group();
-    scene.add(highlights);
+    const measureMarks = new THREE.Group();
+    measureMarks.renderOrder = 10;
+    scene.add(highlights, measureMarks);
     const blamedEdges = new THREE.Group();
     scene.add(blamedEdges);
     const datum = new THREE.Group();
@@ -232,6 +309,8 @@ export function Viewport({
       materials.hover.resolution.set(w, h);
       materials.picked.resolution.set(w, h);
       materials.blamed.resolution.set(w, h);
+      materials.dimension.resolution.set(w, h);
+      materials.dimensionPinned.resolution.set(w, h);
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
@@ -251,6 +330,7 @@ export function Viewport({
       controls.update();
       renderer.render(scene, camera);
       if (v) placeBar(v, bar.current, el, coverRef.current?.current ?? null);
+      if (v) placeLabels(v, labels.current, linesRef.current, el);
       drawTriad(camera, triad.current);
     };
     loop();
@@ -272,6 +352,8 @@ export function Viewport({
       datum,
       move: null,
       anchorBox: null,
+      corners: [],
+      measureMarks,
     };
     return () => {
       cancelAnimationFrame(frame);
@@ -301,6 +383,10 @@ export function Viewport({
     v.materials.faceHover.color = c('--sel');
     v.materials.facePicked.color = c('--brand');
     v.materials.faceSelected.color = c('--sel');
+    v.materials.corner.color = c('--sel');
+    v.materials.cornerPicked.color = c('--brand');
+    v.materials.dimension.color = c('--sel');
+    v.materials.dimensionPinned.color = c('--brand');
     const gridMat = v.grid.material;
     gridMat.uniforms.color!.value = c('--grid');
     gridMat.uniforms.opacity!.value = theme === 'dark' ? 0.9 : 0.8;
@@ -346,10 +432,13 @@ export function Viewport({
         v.edges.push(line);
         v.model.add(line);
       }
+      v.corners = cornersOf(mesh);
       if (!hasFit.current) {
         fit(v, v.model);
         hasFit.current = true;
       }
+    } else {
+      v.corners = [];
     }
   }, [mesh]);
 
@@ -464,6 +553,24 @@ export function Viewport({
     host.current.dataset.axes = axesKey;
   }, [axesKey, mesh, theme, skin]);
 
+  // Measure: picks and dimension lines, drawn over everything.
+  const labels = useRef<HTMLDivElement>(null);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  const measureHover = useRef<MeasurePick | null>(null);
+  const paintMeasureRef = useRef(() => {});
+  paintMeasureRef.current = () => {
+    const v = s.current;
+    if (!v) return;
+    paintMeasure(v, measureRef.current?.picks ?? [], measureHover.current, linesRef.current);
+  };
+  useEffect(() => {
+    if (!measure) measureHover.current = null;
+    paintMeasureRef.current();
+  }, [measure, lines, mesh]);
+
   // Edge picking: hover highlights, a click without a drag toggles.
   const pickRef = useRef(picking);
   pickRef.current = picking;
@@ -473,12 +580,24 @@ export function Viewport({
   faceClickRef.current = onFaceClick;
   const selectedRef = useRef(selectedFaces);
   selectedRef.current = selectedFaces;
+  const edgeClickRef = useRef(onEdgeClick);
+  edgeClickRef.current = onEdgeClick;
+  const selectedEdgeRef = useRef(selectedEdge);
+  selectedEdgeRef.current = selectedEdge;
   useEffect(() => {
     const v = s.current;
     if (!v) return;
-    highlight(v, picking ?? null, null, selectedFaces ?? null);
+    highlight(
+      v,
+      picking ?? null,
+      null,
+      selectedFaces ?? null,
+      null,
+      selectedEdge ?? null,
+      spots.current,
+    );
     host.current!.dataset.picking = picking ? 'on' : 'off';
-  }, [picking, mesh, selectedFaces]);
+  }, [picking, mesh, selectedFaces, selectedEdge]);
   useEffect(() => {
     const v = s.current;
     if (!v) return;
@@ -498,24 +617,6 @@ export function Viewport({
     const el = host.current;
     if (!v || !el) return;
     const ray = new THREE.Raycaster();
-    const hit = (e: PointerEvent): string | null => {
-      const r = el.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - r.left) / r.width) * 2 - 1,
-        -((e.clientY - r.top) / r.height) * 2 + 1,
-      );
-      ray.setFromCamera(ndc, v.camera);
-      // About 6 px of slack at the target distance.
-      const dist = v.camera.position.distanceTo(v.controls.target);
-      const px = (2 * dist * Math.tan(THREE.MathUtils.degToRad(v.camera.fov / 2))) / r.height;
-      ray.params.Line = { threshold: px * 6 };
-      if (pickRef.current?.kind === 'faces' || !pickRef.current) {
-        const h = v.body ? ray.intersectObject(v.body, false)[0] : undefined;
-        return h?.faceIndex != null ? (v.faceOfTriangle[h.faceIndex] ?? null) : null;
-      }
-      const hits = ray.intersectObjects(v.edges, false);
-      return (hits[0]?.object.userData.name as string | undefined) ?? null;
-    };
     const onBody = (e: PointerEvent) => {
       if (!v.body) return false;
       const r = el.getBoundingClientRect();
@@ -528,17 +629,156 @@ export function Viewport({
       );
       return ray.intersectObject(v.body, false).length > 0;
     };
+    /**
+     * What is at and near the cursor, in screen space: the face under it, and
+     * the visible edges and corners within reach with their pixel distance.
+     */
+    const around = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      const cursor = [e.clientX - r.left, e.clientY - r.top] as const;
+      ray.setFromCamera(
+        new THREE.Vector2((cursor[0] / r.width) * 2 - 1, -(cursor[1] / r.height) * 2 + 1),
+        v.camera,
+      );
+      const bodyHit = v.body ? ray.intersectObject(v.body, false)[0] : undefined;
+      const face: Candidate | null =
+        bodyHit?.faceIndex != null && v.faceOfTriangle[bodyHit.faceIndex]
+          ? {
+              kind: 'face',
+              name: v.faceOfTriangle[bodyHit.faceIndex],
+              at: bodyHit.point.toArray() as [number, number, number],
+              px: 0,
+            }
+          : null;
+      const screen = (p: THREE.Vector3) => {
+        const q = p.clone().project(v.camera);
+        return [((q.x + 1) / 2) * r.width, ((1 - q.y) / 2) * r.height, q.z] as const;
+      };
+      // Hidden behind the body: something else is hit first on the way to it.
+      const eye = v.camera.position;
+      const look = new THREE.Raycaster();
+      const visible = (p: THREE.Vector3) => {
+        if (!v.body) return true;
+        const d = p.distanceTo(eye);
+        look.set(eye, p.clone().sub(eye).normalize());
+        look.far = d;
+        const h = look.intersectObject(v.body, false)[0];
+        return !h || h.distance > d - Math.max(1e-3, d * 2e-3);
+      };
+      const points: Candidate[] = [];
+      for (const c of v.corners) {
+        const p = new THREE.Vector3(...c);
+        const [x, y, z] = screen(p);
+        if (z > 1) continue;
+        const px = Math.hypot(x - cursor[0], y - cursor[1]);
+        if (px < 24) points.push({ kind: 'point', at: c, px });
+      }
+      const edges: Candidate[] = [];
+      for (const line of v.edges) {
+        const pos = line.geometry.getAttribute('position');
+        let best: Candidate | null = null;
+        for (let i = 0; i + 1 < pos.count; i += 2) {
+          const a = new THREE.Vector3().fromBufferAttribute(pos, i);
+          const b = new THREE.Vector3().fromBufferAttribute(pos, i + 1);
+          const sa = screen(a);
+          const sb = screen(b);
+          if (sa[2] > 1 || sb[2] > 1) continue;
+          const { d, t } = toSegment2D(cursor, [sa[0], sa[1]], [sb[0], sb[1]]);
+          if (d < 16 && (!best || d < best.px))
+            best = {
+              kind: 'edge',
+              name: line.userData.name as string,
+              at: a.lerp(b, t).toArray() as [number, number, number],
+              px: d,
+            };
+        }
+        if (best) edges.push(best);
+      }
+      const shown = (c: Candidate) => visible(new THREE.Vector3(...c.at));
+      return { face, edges: edges.filter(shown), points: points.filter(shown) };
+    };
+    const strip = (c: Candidate | null): MeasurePick | null =>
+      c && { kind: c.kind, ...(c.name ? { name: c.name } : {}), at: c.at };
+    /** What the measure tool would pick at the cursor. */
+    const measureHit = (e: PointerEvent): MeasurePick | null => {
+      const a = around(e);
+      return strip(choosePick(a.face, a.edges, a.points));
+    };
+    /**
+     * Picking mode: the face under the cursor, or the nearest visible edge
+     * within EDGE_PICK_PX, so a short edge is as easy to hit as a long one.
+     */
+    const hit = (e: PointerEvent): string | null => {
+      if (pickRef.current?.kind === 'points') {
+        // The nearest point on screen, within about 10 px.
+        const r = el.getBoundingClientRect();
+        let best: string | null = null;
+        let bestD = 10;
+        for (const p of spots.current) {
+          const q = p.at.clone().project(v.camera);
+          const d = Math.hypot(
+            ((q.x + 1) / 2) * r.width - (e.clientX - r.left),
+            ((1 - q.y) / 2) * r.height - (e.clientY - r.top),
+          );
+          if (d < bestD) [best, bestD] = [p.key, d];
+        }
+        return best;
+      }
+      const a = around(e);
+      if (pickRef.current?.kind === 'faces' || !pickRef.current) return a.face?.name ?? null;
+      return nearestEdge(a.edges)?.name ?? null;
+    };
+    /** Outside picking: an edge near the cursor wins over the face behind it. */
+    const clickHit = (e: PointerEvent) => {
+      const a = around(e);
+      return choosePick(a.face, edgeClickRef.current ? a.edges : [], []);
+    };
     let hovered: string | null = null;
+    let hoverEdge: string | null = null;
     let down: { x: number; y: number } | null = null;
     const paint = () => {
       const p = pickRef.current;
-      highlight(v, p ?? null, p ? hovered : null, selectedRef.current ?? null);
+      highlight(
+        v,
+        p ?? null,
+        p ? hovered : null,
+        selectedRef.current ?? null,
+        null,
+        null,
+        spots.current,
+      );
       el.style.cursor = p && hovered ? 'pointer' : '';
       el.dataset.hoverEdge = p?.kind === 'edges' ? (hovered ?? '') : '';
       el.dataset.hoverFace = p?.kind === 'faces' ? (hovered ?? '') : '';
+      el.dataset.hoverPoint = p?.kind === 'points' ? (hovered ?? '') : '';
     };
     const onMove = (e: PointerEvent) => {
-      if (!pickRef.current) return;
+      if (measureRef.current && !pickRef.current) {
+        const h = measureHit(e);
+        const same =
+          h && measureHover.current
+            ? samePick(h, measureHover.current)
+            : h === measureHover.current;
+        if (!same) {
+          measureHover.current = h;
+          el.style.cursor = h ? 'crosshair' : '';
+          el.dataset.hoverMeasure = h ? `${h.kind}:${h.name ?? h.at.join(',')}` : '';
+          paintMeasureRef.current();
+        }
+        return;
+      }
+      if (!pickRef.current) {
+        if (!edgeClickRef.current) return;
+        const c = clickHit(e);
+        const h = c?.kind === 'edge' ? c.name! : null;
+        if (h !== hoverEdge) {
+          hoverEdge = h;
+          highlight(v, null, null, selectedRef.current ?? null, h, selectedEdgeRef.current);
+          el.style.cursor = h ? 'pointer' : '';
+          el.dataset.hoverEdge = h ?? '';
+        }
+        return;
+      }
       const h = hit(e);
       if (h !== hovered) {
         hovered = h;
@@ -555,9 +795,16 @@ export function Viewport({
       const p = pickRef.current;
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       down = null;
+      if (!p && measureRef.current) {
+        const h = measureHit(e);
+        if (h) measureRef.current.onPick(h);
+        else emptyRef.current?.();
+        return;
+      }
       if (!p) {
-        const face = faceClickRef.current && hit(e);
-        if (face) faceClickRef.current!(face);
+        const c = faceClickRef.current || edgeClickRef.current ? clickHit(e) : null;
+        if (c?.kind === 'edge') edgeClickRef.current?.(c.name!);
+        else if (c?.kind === 'face' && faceClickRef.current) faceClickRef.current(c.name!);
         else if (!onBody(e)) emptyRef.current?.();
         return;
       }
@@ -673,6 +920,21 @@ export function Viewport({
       className={stale ? 'viewport stale' : 'viewport'}
       style={{ position: 'absolute', inset: 0 }}
     >
+      <div
+        ref={labels}
+        aria-live="polite"
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}
+      >
+        {lines.map((l) => (
+          <div
+            key={l.key}
+            className={l.pinned ? 'measure-label pinned' : 'measure-label'}
+            data-ui-id={`viewport.measure.${l.key}`}
+          >
+            {l.label}
+          </div>
+        ))}
+      </div>
       {contextBar && (
         <div
           ref={bar}
@@ -815,13 +1077,51 @@ function overlay(opacity: number) {
 /** Marks the picked edges or faces and the hovered one. */
 function highlight(
   v: Scene,
-  picking: { kind: 'edges' | 'faces'; picked: ReadonlySet<string> } | null,
+  picking: { kind: 'edges' | 'faces' | 'points'; picked: ReadonlySet<string> } | null,
   hovered: string | null,
   selected: ((name: string) => boolean) | null = null,
+  hoverEdge: string | null = null,
+  selectedEdge: string | null = null,
+  spots: readonly { key: string; at: THREE.Vector3 }[] = [],
 ) {
   clear(v.highlights);
+  if (!picking) {
+    for (const e of v.edges) {
+      const name = e.userData.name as string;
+      if (name !== hoverEdge && name !== selectedEdge) continue;
+      const g = new LineSegmentsGeometry().setPositions(
+        e.geometry.getAttribute('position').array as Float32Array,
+      );
+      v.highlights.add(
+        new LineSegments2(g, name === selectedEdge ? v.materials.picked : v.materials.hover),
+      );
+    }
+  }
   if (!picking && !selected) return;
   const picked = picking?.picked ?? new Set<string>();
+  if (picking?.kind === 'points') {
+    // Every point as a dot over the body; picked ones larger, in the pick colour.
+    for (const [want, size, color] of [
+      [(k: string) => !picked.has(k) && k !== hovered, 7, v.materials.edge.color],
+      [(k: string) => k === hovered && !picked.has(k), 11, v.materials.hover.color],
+      [(k: string) => picked.has(k), 12, v.materials.picked.color],
+    ] as const) {
+      const pts = spots.filter((p) => want(p.key)).flatMap((p) => [p.at.x, p.at.y, p.at.z]);
+      if (!pts.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const mat = new THREE.PointsMaterial({
+        size,
+        sizeAttenuation: false,
+        color,
+        depthTest: false,
+      });
+      const dots = new THREE.Points(g, mat);
+      dots.renderOrder = 10;
+      v.highlights.add(dots);
+    }
+    return;
+  }
   if (!picking || picking.kind === 'faces') {
     if (!v.body) return;
     const geo = v.body.geometry;
@@ -859,10 +1159,99 @@ function highlight(
   }
 }
 
+/** Measure picks, the hovered pick and dimension lines. */
+function paintMeasure(
+  v: Scene,
+  picks: readonly MeasurePick[],
+  hovered: MeasurePick | null,
+  lines: readonly MeasureLine[],
+) {
+  clear(v.measureMarks);
+  const faces = (want: (n: string) => boolean, mat: THREE.Material) => {
+    if (!v.body) return;
+    const geo = v.body.geometry;
+    const index = geo.getIndex()!;
+    const pos = geo.getAttribute('position');
+    const out: number[] = [];
+    v.faceOfTriangle.forEach((n, t) => {
+      if (!want(n)) return;
+      for (let k = 0; k < 3; k++) {
+        const i = index.getX(t * 3 + k);
+        out.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      }
+    });
+    if (!out.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    v.measureMarks.add(new THREE.Mesh(g, mat));
+  };
+  const edge = (name: string, mat: LineMaterial) => {
+    for (const e of v.edges) {
+      if (e.userData.name !== name) continue;
+      const g = new LineSegmentsGeometry().setPositions(
+        e.geometry.getAttribute('position').array as Float32Array,
+      );
+      v.measureMarks.add(new LineSegments2(g, mat));
+    }
+  };
+  const point = (p: readonly number[], mat: THREE.PointsMaterial) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...p], 3));
+    v.measureMarks.add(new THREE.Points(g, mat));
+  };
+  const mark = (p: MeasurePick, isPicked: boolean) => {
+    if (p.kind === 'face')
+      faces((n) => n === p.name, isPicked ? v.materials.facePicked : v.materials.faceHover);
+    else if (p.kind === 'edge') edge(p.name!, isPicked ? v.materials.picked : v.materials.hover);
+    else point(p.at, isPicked ? v.materials.cornerPicked : v.materials.corner);
+  };
+  for (const p of picks) mark(p, true);
+  if (hovered && !picks.some((p) => samePick(p, hovered))) mark(hovered, false);
+  for (const l of lines) {
+    const g = new LineSegmentsGeometry().setPositions([...l.from, ...l.to]);
+    v.measureMarks.add(
+      new LineSegments2(g, l.pinned ? v.materials.dimensionPinned : v.materials.dimension),
+    );
+    point(l.from, l.pinned ? v.materials.cornerPicked : v.materials.corner);
+    point(l.to, l.pinned ? v.materials.cornerPicked : v.materials.corner);
+  }
+}
+
+/** Keeps each dimension label at the middle of its line. */
+function placeLabels(
+  v: Scene,
+  host: HTMLDivElement | null,
+  lines: readonly MeasureLine[],
+  el: HTMLElement,
+) {
+  if (!host) return;
+  const p = new THREE.Vector3();
+  lines.forEach((l, i) => {
+    const label = host.children[i] as HTMLElement | undefined;
+    if (!label) return;
+    p.set((l.from[0] + l.to[0]) / 2, (l.from[1] + l.to[1]) / 2, (l.from[2] + l.to[2]) / 2);
+    p.project(v.camera);
+    if (p.z > 1) {
+      label.style.visibility = 'hidden';
+      return;
+    }
+    const x = ((p.x + 1) / 2) * el.clientWidth;
+    const y = ((1 - p.y) / 2) * el.clientHeight;
+    label.style.visibility = 'visible';
+    label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
+  });
+}
+
+/** The nearest edge within EDGE_PICK_PX of the cursor. */
+function nearestEdge(edges: readonly Candidate[]): Candidate | undefined {
+  return edges.filter((c) => c.px <= EDGE_PICK_PX).sort((a, b) => a.px - b.px)[0];
+}
+
 function clear(g: THREE.Group) {
   for (const child of [...g.children]) {
     g.remove(child);
     (child as THREE.Mesh).geometry?.dispose();
+    if (child instanceof THREE.Points) (child.material as THREE.Material).dispose();
   }
 }
 

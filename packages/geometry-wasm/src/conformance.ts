@@ -10,6 +10,7 @@ import {
   type HoleCenter,
   type HoleSpec,
   type MeasureResult,
+  type MeasureTarget,
 } from '@sparrowcad/protocol';
 
 export function geometryConformance(label: string, start: () => Promise<GeometryClient>) {
@@ -476,6 +477,62 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
 
       const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
 
+      it('takes rounds out and keeps the other names', async () => {
+        const { shape } = await box(40, 20);
+        const round = await client.request({
+          op: 'fillet',
+          shape,
+          radius: 2,
+          edges: { kind: 'all' },
+          name: 'f1',
+        });
+        const names = (await mesh(round.shape)).faceNames;
+        const rounds = names.filter((n) => !n.startsWith('e1/'));
+        expect(rounds.length).toBeGreaterThan(0);
+        const plain = await client.request({ op: 'defeature', shape: round.shape, faces: rounds });
+        const m = await client.request({ op: 'measure', shape: plain.shape });
+        expect(m.volume).toBeCloseTo(8000, 3);
+        const out = await mesh(plain.shape);
+        expect([...out.faceNames].sort()).toEqual(names.filter((n) => !rounds.includes(n)).sort());
+        // The top face is still the top: all its points are at z = 10.
+        const i = out.faceNames.indexOf('e1/end:b');
+        const [first, count] = [out.faceRanges[i * 2]!, out.faceRanges[i * 2 + 1]!];
+        for (let t = first; t < first + count; t++)
+          expect(out.positions[out.indices[t]! * 3 + 2]).toBeCloseTo(10, 6);
+        await expect(
+          client.request({ op: 'defeature', shape: round.shape, faces: ['nope'] }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      });
+
+      it('offsets faces and keeps their names', async () => {
+        const { shape } = await box(40, 20);
+        const names = (await mesh(shape)).faceNames;
+        const top = 'e1/end:b';
+        expect(names).toContain(top);
+        const up = await client.request({ op: 'offset', shape, faces: [top], distance: 3 });
+        const m = await client.request({ op: 'measure', shape: up.shape });
+        expect(m.volume).toBeCloseTo(8000 * 1.3, 3);
+        const upMesh = await mesh(up.shape);
+        expect([...upMesh.faceNames].sort()).toEqual([...names].sort());
+        // The named face is the one that moved: all its points are at z = 13.
+        const i = upMesh.faceNames.indexOf(top);
+        const [first, count] = [upMesh.faceRanges[i * 2]!, upMesh.faceRanges[i * 2 + 1]!];
+        for (let t = first; t < first + count; t++)
+          expect(upMesh.positions[upMesh.indices[t]! * 3 + 2]).toBeCloseTo(13, 6);
+        const down = await client.request({ op: 'offset', shape, faces: [top], distance: -2 });
+        expect((await client.request({ op: 'measure', shape: down.shape })).volume).toBeCloseTo(
+          8000 * 0.8,
+          3,
+        );
+        // Into the solid past the far side is not a solid any more.
+        await expect(
+          client.request({ op: 'offset', shape, faces: [top], distance: -12 }),
+        ).rejects.toMatchObject({ code: 'CONSTRUCTION_FAILED' });
+        await expect(
+          client.request({ op: 'offset', shape, faces: ['nope'], distance: 1 }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      });
+
       it('reflects an opposite-hand copy that keeps its face names', async () => {
         const { shape } = await box(40, 20);
         const flipped = await client.request({ op: 'reflect', shape, plane: 'YZ' });
@@ -801,6 +858,72 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         await expect(
           client.request({ op: 'shell', shape, thickness: 2, faces: ['e1/end:x'] }),
         ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
+      });
+
+      it('measures distance and angle between faces, edges and points', async () => {
+        const { shape } = await box(40, 20);
+        const d = (a: MeasureTarget, b: MeasureTarget) =>
+          client.request({ op: 'distance', shape, a, b });
+        // Opposite sides: 40 apart, parallel.
+        const sides = await d({ face: 'e1/side:l' }, { face: 'e1/side:r' });
+        expect(sides.distance).toBeCloseTo(40, 6);
+        expect(sides.angle).toBeCloseTo(0, 6);
+        // Neighbouring sides touch at a corner, square to each other.
+        const corner = await d({ face: 'e1/side:b' }, { face: 'e1/side:r' });
+        expect(corner.distance).toBeCloseTo(0, 6);
+        expect(corner.angle).toBeCloseTo(90, 6);
+        // A vertical edge and the top: touching, line square to the plane.
+        const edge = await d({ edge: 'e1/side:b|e1/side:l' }, { face: 'e1/end:b' });
+        expect(edge.distance).toBeCloseTo(0, 6);
+        expect(edge.angle).toBeCloseTo(90, 6);
+        // Two parallel edges on the top, 20 apart.
+        const edges = await d({ edge: 'e1/end:b|e1/side:b' }, { edge: 'e1/end:b|e1/side:t' });
+        expect(edges.distance).toBeCloseTo(20, 6);
+        expect(edges.angle).toBeCloseTo(0, 6);
+        // A point above the top, 5 mm clear; no angle to a point.
+        const point = await d({ point: [10, 10, 15] }, { face: 'e1/end:b' });
+        expect(point.distance).toBeCloseTo(5, 6);
+        expect(point.angle).toBeUndefined();
+        await expect(d({ face: 'e1/end:x' }, { face: 'e1/end:b' })).rejects.toMatchObject({
+          code: 'NOT_FOUND',
+          message: 'missing faces: e1/end:x',
+        });
+        await expect(
+          client.request({
+            op: 'distance',
+            shape,
+            a: { face: 'x', edge: 'y' },
+            b: { point: [0, 0, 0] },
+          } as never),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
+      it('measures wall thickness into the material', async () => {
+        const { shape } = await box(40, 20);
+        const s = await client.request({
+          op: 'shell',
+          shape,
+          thickness: 2,
+          faces: ['e1/end:b'],
+          name: 'h1',
+        });
+        const t = (face: string, at: [number, number, number]) =>
+          client.request({ op: 'thickness', shape: s.shape, face, at });
+        const wall = await t('e1/side:l', [0, 10, 5]);
+        expect(wall.thickness).toBeCloseTo(2, 4);
+        expect(wall.exit![0]).toBeCloseTo(2, 4);
+        const inner = await t('h1/inner:e1/side:r', [38, 10, 5]);
+        expect(inner.thickness).toBeCloseTo(2, 4);
+        const floor = await t('e1/start:b', [20, 10, 0]);
+        expect(floor.thickness).toBeCloseTo(2, 4);
+        // Solid box: straight through.
+        const full = await client.request({
+          op: 'thickness',
+          shape,
+          face: 'e1/end:b',
+          at: [20, 10, 10],
+        });
+        expect(full.thickness).toBeCloseTo(10, 4);
       });
 
       it('drafts the sides of a box so it narrows upward, keeping their names', async () => {
@@ -1215,6 +1338,63 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
           edges: { kind: 'names', names: ['e1/end:b|e1/side:r'] },
         });
         expect(r.shape).toBeTruthy();
+      });
+
+      it('imports a STEP file, turned so its Y axis points up, with faces named in file order', async () => {
+        const box = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const file = await client.request({ op: 'export', shape: box.shape, format: 'step' });
+        const data = new TextDecoder().decode(file.data);
+        const asIs = await client.request({ op: 'import', format: 'step', data, name: 'imp' });
+        const m0 = await client.request({ op: 'measure', shape: asIs.shape });
+        expect(m0.volume).toBeCloseTo(8000, 3);
+        expect(m0.bbox.max).toEqual([
+          expect.closeTo(40, 4),
+          expect.closeTo(20, 4),
+          expect.closeTo(10, 4),
+        ]);
+        const turned = await client.request({
+          op: 'import',
+          format: 'step',
+          data,
+          up: 'Y',
+          name: 'imp',
+        });
+        const m1 = await client.request({ op: 'measure', shape: turned.shape });
+        // The file's y (0..20) now runs up z; its z (0..10) runs down -y.
+        expect(m1.bbox.min[1]).toBeCloseTo(-10, 4);
+        expect(m1.bbox.max[2]).toBeCloseTo(20, 4);
+        const sideways = await client.request({ op: 'import', format: 'step', data, up: 'X' });
+        expect(
+          (await client.request({ op: 'measure', shape: sideways.shape })).bbox.max[2],
+        ).toBeCloseTo(40, 4);
+        const t = await client.request({ op: 'tessellate', shape: turned.shape });
+        expect([...new Set(t.faceNames)].sort()).toEqual(
+          [1, 2, 3, 4, 5, 6].map((n) => `imp/face:${n}`).sort(),
+        );
+        // Named edges work on it like any other body.
+        const edge = t.edgeNames[0]!;
+        const r = await client.request({
+          op: 'fillet',
+          shape: turned.shape,
+          radius: 1,
+          edges: { kind: 'names', names: [edge] },
+        });
+        expect(r.shape).toBeTruthy();
+        await client.request({
+          op: 'release',
+          shapes: [box.shape, asIs.shape, turned.shape, sideways.shape, r.shape],
+        });
+      });
+
+      it('refuses a file that is not STEP', async () => {
+        await expect(
+          client.request({ op: 'import', format: 'step', data: 'hello, not a model' }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       });
     });
   });

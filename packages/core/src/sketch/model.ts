@@ -69,9 +69,13 @@ export type SketchConstraint =
     }
   /** Equal length for two lines, equal radius for two circles or arcs. */
   | { id: SketchId; kind: 'equal'; a: SketchId; b: SketchId }
-  | { id: SketchId; kind: 'length'; line: SketchId; value: number }
-  | { id: SketchId; kind: 'distance'; a: SketchId; b: SketchId; value: number }
-  | { id: SketchId; kind: 'radius'; curve: SketchId; value: number }
+  /**
+   * Dimensions. A `driven` one only reports: the solver leaves it out and
+   * writes the measured size back into `value` after each solve.
+   */
+  | { id: SketchId; kind: 'length'; line: SketchId; value: number; driven?: true }
+  | { id: SketchId; kind: 'distance'; a: SketchId; b: SketchId; value: number; driven?: true }
+  | { id: SketchId; kind: 'radius'; curve: SketchId; value: number; driven?: true }
   | { id: SketchId; kind: 'fix'; point: SketchId };
 
 export type ConstraintKind = SketchConstraint['kind'];
@@ -96,6 +100,41 @@ export function emptySketch(): Sketch {
 }
 
 export const isDimension = (c: SketchConstraint): c is Dimension => 'value' in c;
+
+/** The size a dimension's geometry has now, or undefined if it refers to nothing. */
+export function measureDimension(s: Sketch, c: Dimension): number | undefined {
+  if (c.kind === 'distance') {
+    const a = pointOf(s, c.a);
+    const b = pointOf(s, c.b);
+    return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : undefined;
+  }
+  if (c.kind === 'length') {
+    const l = geometryOf(s, c.line);
+    if (l?.kind !== 'line') return undefined;
+    const a = pointOf(s, l.a);
+    const b = pointOf(s, l.b);
+    return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : undefined;
+  }
+  const g = geometryOf(s, c.curve);
+  if (g?.kind === 'circle') return g.radius;
+  if (g?.kind !== 'arc') return undefined;
+  const o = pointOf(s, g.center);
+  const p = pointOf(s, g.start);
+  return o && p ? Math.hypot(p.x - o.x, p.y - o.y) : undefined;
+}
+
+/** Brings every driven dimension's value in line with the geometry. */
+export function updateDriven(s: Sketch): Sketch {
+  if (!s.constraints.some((c) => isDimension(c) && c.driven)) return s;
+  return {
+    ...s,
+    constraints: s.constraints.map((c) => {
+      if (!isDimension(c) || !c.driven) return c;
+      const v = measureDimension(s, c);
+      return v === undefined ? c : { ...c, value: Math.round(v * 1e6) / 1e6 };
+    }),
+  };
+}
 
 /** Looks up a point, including the implicit origin. */
 export function pointOf(s: Sketch, id: SketchId): SketchPoint | undefined {

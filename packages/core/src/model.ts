@@ -1,8 +1,10 @@
-import type { EdgeSelector, ExtrudeDirection, PlaneId } from '@sparrowcad/protocol';
+import type { PointRef } from './points.js';
+import type { EdgeSelector, ExtrudeDirection, ImportUp, PlaneId } from '@sparrowcad/protocol';
 import type { Sketch, SketchId } from './sketch/model.js';
 import { createAssemblyData, type Assembly } from './assembly.js';
 import type { Branches } from './branches.js';
 import type { PartProperties } from './properties.js';
+import type { SheetSize } from './drawing.js';
 
 /**
  * The document model. The feature history is the source of truth; geometry
@@ -27,6 +29,17 @@ export interface SparrowDocument {
   assembly?: Assembly;
   /** Other versions of the part's history. Left out until a branch is made. */
   branches?: Branches;
+  /** How the document's drawing is set up. Left out until it is first drawn. */
+  drawing?: DrawingSettings;
+}
+
+/** Saved with the document, so its drawing opens the same way each time. */
+export interface DrawingSettings {
+  size: SheetSize;
+  /** The variant to draw; left out to draw the part as it is. */
+  variant?: string;
+  /** A section through the front or right view; `at` left out cuts through the middle. */
+  section?: { view: 'front' | 'right'; at?: number };
 }
 
 export interface Part {
@@ -49,6 +62,23 @@ export interface Part {
   variant?: string;
   /** Part number, description and material. Left out when none are set. */
   properties?: PartProperties;
+  /** Tree folders. Left out when there are none. */
+  folders?: Folder[];
+  /** Review notes pinned to features. Left out when there are none. */
+  comments?: FeatureComment[];
+}
+
+/** A note pinned to a feature, and optionally to one of its faces by generated name. */
+export interface FeatureComment {
+  id: Id;
+  feature: Id;
+  face?: string;
+  text: string;
+  /** The name the writer chose to sign with, if any. */
+  author?: string;
+  /** ISO time it was written. */
+  at: string;
+  resolved?: boolean;
 }
 
 /** A named set of variable values: one size or version of the part. */
@@ -74,6 +104,14 @@ interface FeatureBase {
    * kept in line by settle().
    */
   bindings?: Record<string, string>;
+  /** The tree folder it sits in, by id. Folders only group; they change no geometry. */
+  folder?: Id;
+}
+
+/** A named group of features in the tree. */
+export interface Folder {
+  id: Id;
+  name: string;
 }
 
 export interface SketchFeature extends FeatureBase {
@@ -201,6 +239,21 @@ export interface BulgeFeature extends FeatureBase {
   faces: string[];
 }
 
+/**
+ * A solid read from a STEP file, as a base body to build on. The file's text
+ * is kept in the part, so the part rebuilds anywhere without the file. Its
+ * faces are named `<id>/face:<n>` in the file's order.
+ */
+export interface ImportFeature extends FeatureBase {
+  type: 'import';
+  /** The file's name, as it was picked. */
+  file: string;
+  /** The STEP file's text. */
+  step: string;
+  /** Which of the file's axes points up here; Z leaves it as it is. */
+  up: ImportUp;
+}
+
 export type HoleKind = 'simple' | 'counterbore' | 'countersink';
 
 /**
@@ -210,8 +263,13 @@ export type HoleKind = 'simple' | 'counterbore' | 'countersink';
  */
 export interface HoleFeature extends FeatureBase {
   type: 'hole';
-  /** The sketch whose lone points mark the hole centers. */
-  sketch: Id;
+  /** The sketch whose lone points mark the hole centers. Unset when `at` is set. */
+  sketch?: Id;
+  /**
+   * Hole centers picked on the body instead of a sketch: corners and edge
+   * middles, drilled square to `plane`. Points are empty until picked.
+   */
+  at?: { plane: PlaneId; points: PointRef[] };
   kind: HoleKind;
   diameter: number;
   depth: number;
@@ -296,6 +354,17 @@ export interface SheetFeature extends FeatureBase {
 }
 
 /**
+ * Moves picked faces along their normals: positive out of the material,
+ * negative into it. Tangent faces follow; a bore grows or shrinks.
+ */
+export interface OffsetFeature extends FeatureBase {
+  type: 'offset';
+  distance: number;
+  /** Faces to move, by generated name (never by index). Empty until picked. */
+  faces: string[];
+}
+
+/**
  * Takes one body out of a part with several. The body is named by the
  * feature that started it (see `BodyInfo.id` in the rebuilder).
  */
@@ -330,10 +399,12 @@ export type Feature =
   | DraftFeature
   | ThreadFeature
   | BulgeFeature
+  | ImportFeature
   | HoleFeature
   | PatternFeature
   | MirrorFeature
   | DeleteBodyFeature
+  | OffsetFeature
   | MirrorPartFeature;
 export type FeatureType = Feature['type'];
 
@@ -391,11 +462,15 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                                       | 'flip'
                                     >
                                   >
-                                : T extends 'deleteBody'
-                                  ? { body?: string }
-                                  : T extends 'mirrorPart'
-                                    ? { plane?: PlaneId }
-                                    : never;
+                                : T extends 'import'
+                                  ? Partial<Pick<ImportFeature, 'up'>>
+                                  : T extends 'deleteBody'
+                                    ? { body?: string }
+                                    : T extends 'mirrorPart'
+                                      ? { plane?: PlaneId }
+                                      : T extends 'offset'
+                                        ? Partial<Pick<OffsetFeature, 'distance' | 'faces'>>
+                                        : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -419,12 +494,17 @@ export function createAssembly(name = 'Assembly 1'): SparrowDocument {
 export function usesSketch(
   f: Feature,
 ): f is ExtrudeFeature | RevolveFeature | CutFeature | HoleFeature {
-  return f.type === 'extrude' || f.type === 'revolve' || f.type === 'cut' || f.type === 'hole';
+  return (
+    f.type === 'extrude' ||
+    f.type === 'revolve' ||
+    f.type === 'cut' ||
+    (f.type === 'hole' && !!f.sketch)
+  );
 }
 
 /** Every sketch a feature builds from. */
 export function sketchesOf(f: Feature): Id[] {
-  if (usesSketch(f)) return [f.sketch];
+  if (usesSketch(f)) return f.sketch ? [f.sketch] : [];
   if (f.type === 'loft') return f.sketches;
   if (f.type === 'sweep') return [f.sketch, f.path];
   if (f.type === 'sheet') return [f.sketch];
@@ -434,8 +514,14 @@ export function sketchesOf(f: Feature): Id[] {
 /** Features that work on picked faces of the body. */
 export function usesFaces(
   f: Feature,
-): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature {
-  return f.type === 'shell' || f.type === 'draft' || f.type === 'thread' || f.type === 'bulge';
+): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature | OffsetFeature {
+  return (
+    f.type === 'shell' ||
+    f.type === 'draft' ||
+    f.type === 'thread' ||
+    f.type === 'bulge' ||
+    f.type === 'offset'
+  );
 }
 
 /** Features that work on picked edges of the body. */
@@ -460,10 +546,12 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     revolve: 'Revolve',
     deleteBody: 'Delete body',
     mirrorPart: 'Mirror part',
+    offset: 'Offset face',
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',
     bulge: 'Bulge',
+    import: 'Import',
     cut: 'Cut',
     fillet: 'Fillet',
     chamfer: 'Chamfer',

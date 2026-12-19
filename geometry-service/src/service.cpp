@@ -65,8 +65,9 @@ json Service::handle(const json& envelope) {
       return ok(id, {{"protocolVersion", kProtocolVersion},
                      {"service", "sparrowcad-geometry-native"},
                      {"kernel", "occt " + Kernel::version()},
-                     {"ops", {"hello", "extrude", "revolve", "loft", "sweep", "fuse", "cut", "fillet", "chamfer", "shell", "draft", "thread", "bulge", "hole",
-                              "compose", "move", "reflect", "project", "tessellate", "measure", "export", "release"}}});
+                     {"ops", {"hello", "extrude", "revolve", "loft", "sweep", "fuse", "cut", "fillet", "chamfer", "shell", "draft", "offset", "defeature", "thread", "bulge", "hole",
+                              "compose", "import", "move", "reflect", "project", "tessellate", "measure", "distance",
+                              "thickness", "export", "release"}}});
 #else
       return ok(id, {{"protocolVersion", kProtocolVersion},
                      {"service", "sparrowcad-geometry-native"},
@@ -87,15 +88,20 @@ json Service::handle(const json& envelope) {
       if (op == "chamfer") return ok(id, k.chamfer(req));
       if (op == "shell") return ok(id, k.shell(req));
       if (op == "draft") return ok(id, k.draft(req));
+      if (op == "offset") return ok(id, k.offset(req));
+      if (op == "defeature") return ok(id, k.defeature(req));
       if (op == "thread") return ok(id, k.thread(req));
       if (op == "bulge") return ok(id, k.bulge(req));
       if (op == "hole") return ok(id, k.hole(req));
       if (op == "compose") return ok(id, k.compose(req));
+      if (op == "import") return ok(id, k.importStep(req));
       if (op == "move") return ok(id, k.move(req));
       if (op == "reflect") return ok(id, k.reflect(req));
       if (op == "project") return ok(id, k.project(req));
       if (op == "tessellate") return ok(id, k.tessellate(req));
       if (op == "measure") return ok(id, k.measure(req));
+      if (op == "distance") return ok(id, k.distance(req));
+      if (op == "thickness") return ok(id, k.thickness(req));
       if (op == "export") return ok(id, k.exportShape(req));
       if (op == "release") return ok(id, k.release(req));
     } catch (const ServiceError& e) {

@@ -103,6 +103,18 @@ export function validateRequest(req: unknown): string | null {
       if (r.offset !== undefined && !isNum(r.offset)) return 'draft.offset must be a number';
       if (!isOptName(r.name)) return 'draft.name must be a name without |, # or &';
       return null;
+    case 'defeature':
+      if (!isStr(r.shape)) return 'defeature.shape must be a shape id';
+      if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
+        return 'defeature.faces must list at least one face name';
+      return null;
+    case 'offset':
+      if (!isStr(r.shape)) return 'offset.shape must be a shape id';
+      if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
+        return 'offset.faces must list at least one face name';
+      if (!isNum(r.distance) || r.distance === 0)
+        return 'offset.distance must be a non-zero number';
+      return null;
     case 'bulge':
       if (!isStr(r.shape)) return 'bulge.shape must be a shape id';
       if (!isStr(r.face)) return 'bulge.face must be a face name';
@@ -119,6 +131,13 @@ export function validateRequest(req: unknown): string | null {
       return null;
     case 'hole':
       return checkHole(r);
+    case 'import':
+      if (r.format !== 'step') return 'import.format must be step';
+      if (!isStr(r.data)) return 'import.data must be the file as text';
+      if (r.up !== undefined && !['X', 'Y', 'Z'].includes(r.up as string))
+        return 'import.up must be X, Y or Z';
+      if (!isOptName(r.name)) return 'import.name must be a name without |, # or &';
+      return null;
     case 'compose': {
       if (!Array.isArray(r.parts) || !r.parts.length)
         return 'compose.parts must list at least one part';
@@ -177,6 +196,22 @@ export function validateRequest(req: unknown): string | null {
       return null;
     case 'measure':
       return isStr(r.shape) ? null : 'measure.shape must be a shape id';
+    case 'distance': {
+      if (!isStr(r.shape)) return 'distance.shape must be a shape id';
+      for (const k of ['a', 'b'] as const) {
+        const t = r[k];
+        const n = isObj(t) ? ['face', 'edge', 'point'].filter((f) => t[f] !== undefined) : [];
+        if (!isObj(t) || n.length !== 1)
+          return `distance.${k} must have one of face, edge or point`;
+        if (n[0] === 'point' ? !isVec3(t.point) : !isStr(t[n[0]!]))
+          return `distance.${k}.${n[0]} must be ${n[0] === 'point' ? 'three numbers' : 'a name'}`;
+      }
+      return null;
+    }
+    case 'thickness':
+      if (!isStr(r.shape)) return 'thickness.shape must be a shape id';
+      if (!isStr(r.face)) return 'thickness.face must be a face name';
+      return isVec3(r.at) ? null : 'thickness.at must be three numbers';
     case 'export':
       if (!isStr(r.shape)) return 'export.shape must be a shape id';
       return FORMATS.has(r.format as string) ? null : 'export.format must be step or stl';

@@ -57,7 +57,10 @@
   free or fixed. `sketchRegions` walks closed chains, nests holes by
   containment and sends `region` profiles to extrude. Construction geometry is
   ignored. All edits go through one `sketch.set` command, so each solved edit
-  is one undo step.
+  is one undo step. A dimension marked `driven` is left out of the solve and
+  its value is rewritten with the measured size after each solve, so it
+  reports without constraining; a dimension that would over-define the
+  sketch is added as driven.
 
 - **Headless.** `packages/cli` reads a `.spcad`, applies a variant and any
   `--set` overrides as commands (`switchVariant`, `variable.set`, `settle`)
@@ -81,6 +84,31 @@
   edits saved in the app are never overwritten. Exports land only next to the
   file.
 
+- **Measure.** `distance` and `thickness` are protocol ops, so numbers are
+  exact on both services (`BRepExtrema_DistShapeShape` and a ray into the
+  material). Picks name faces and edges by generated name and corners by
+  position; in screen space a corner within 9 px or an edge within 6 px beats
+  the face behind it (`apps/app/src/measure.ts`). The dimension line is drawn
+  between the closest points of the picks' mesh pieces. Pinned measurements
+  are re-measured after each rebuild and live only in the session.
+  The same screen-space picker serves the rest of the viewport: edge picking
+  takes the nearest visible edge within 10 px, and outside picking a click
+  near an edge selects it (the context bar offers Fillet and Chamfer for it)
+  while a click on a face selects the feature that made it.
+
+- **Tree folders.** `part.folders` lists folders and a feature's `folder`
+  names the one it sits in (`folder.set`, `feature.folder`). History order
+  never changes for a folder: the tree shows each unbroken run of a folder's
+  features under its header (`apps/app/src/tree.ts`), so a move can split a
+  folder in two. Open and closed folders, the find box and assembly sorting
+  are view choices and stay out of the file.
+
+- **Comments.** `part.comments` holds notes pinned to a feature, and
+  optionally to one of its faces by generated name, so the pin follows the
+  face through edits. One command, `comment.set`, adds, edits, resolves and
+  deletes. They travel in the `.spcad` and nowhere else; the signing name
+  is a device preference.
+
 - **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
   (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round
   edges" finds Fillet), stay listed when they can't run with the reason why,
@@ -96,6 +124,11 @@
   the plugin loads, and is ended after the call or five seconds. A plugin
   builds on a copy of the document and returns commands; the app runs them
   through the bus as one undo step with source `script`.
+  Actions pinned to the toolbar are a device preference (`prefs.pinned`,
+  `"<plugin>:<action>"`); pins for a missing plugin are skipped, not deleted.
+- **Drawings.** Views are projected fresh each time; only the setup (sheet size, variant and section) is kept, in `doc.drawing`, through `drawing.set`. It is
+  saved on the first export or any change, and the viewport then shows a
+  one-click Drawing button by the view controls.
 - **Branches.** `doc.branches` lists other versions of the part's history.
   The active one is `doc.part` as always; the others keep theirs, and each
   remembers the history it started from. One command, `branches.set`, swaps
@@ -171,6 +204,14 @@
   names it ISO style, M8×1.25 - 6g on a shaft, M6×1 - 6H in a bore (the bore's
   face is the minor diameter). A leader points at it in the view that sees
   it end on, else side on.
+
+- **STEP import.** An `import` feature keeps the STEP file's text in the part,
+  so history stays the source of truth and the part rebuilds anywhere. The
+  `import` protocol op (both services) reads the file's solids, turns the
+  chosen axis up, and names faces `<feature>/face:<n>` in file order; later
+  features pick faces and edges by those names like any other. The cache key
+  hashes the text instead of holding it. The assistant sees the file name and
+  Up, never the file.
 
 - **DXF into a sketch.** `importDxf` (`packages/core/src/sketch/dxf.ts`)
   reads ASCII DXF lines, arcs, circles, polylines with bulges, splines and

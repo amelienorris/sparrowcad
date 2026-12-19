@@ -192,6 +192,26 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "sweep.name must be a name without |, # or &";
     return {};
   }
+  if (op == "defeature") {
+    if (!isStr(at(r, "shape"))) return "defeature.shape must be a shape id";
+    const json& faces = at(r, "faces");
+    bool ok = faces.is_array() && !faces.empty();
+    if (ok)
+      for (const auto& x : faces) ok = ok && isStr(x);
+    if (!ok) return "defeature.faces must list at least one face name";
+    return {};
+  }
+  if (op == "offset") {
+    if (!isStr(at(r, "shape"))) return "offset.shape must be a shape id";
+    const json& faces = at(r, "faces");
+    bool ok = faces.is_array() && !faces.empty();
+    if (ok)
+      for (const auto& x : faces) ok = ok && isStr(x);
+    if (!ok) return "offset.faces must list at least one face name";
+    const json& d = at(r, "distance");
+    if (!isNum(d) || d.get<double>() == 0) return "offset.distance must be a non-zero number";
+    return {};
+  }
   if (op == "draft") {
     if (!isStr(at(r, "shape"))) return "draft.shape must be a shape id";
     const json& faces = at(r, "faces");
@@ -206,6 +226,14 @@ std::optional<std::string> validateRequest(const json& r) {
     if (plane != "XY" && plane != "XZ" && plane != "YZ") return "draft.plane must be XY, XZ or YZ";
     if (has(r, "offset") && !isNum(r["offset"])) return "draft.offset must be a number";
     if (!isOptName(r, "name")) return "draft.name must be a name without |, # or &";
+    return {};
+  }
+  if (op == "import") {
+    if (at(r, "format") != "step") return "import.format must be step";
+    if (!isStr(at(r, "data"))) return "import.data must be the file as text";
+    const json& up = at(r, "up");
+    if (!up.is_null() && up != "X" && up != "Y" && up != "Z") return "import.up must be X, Y or Z";
+    if (!isOptName(r, "name")) return "import.name must be a name without |, # or &";
     return {};
   }
   if (op == "bulge") {
@@ -320,6 +348,31 @@ std::optional<std::string> validateRequest(const json& r) {
   }
   if (op == "measure")
     return isStr(at(r, "shape")) ? Err{} : Err{"measure.shape must be a shape id"};
+  if (op == "distance") {
+    if (!isStr(at(r, "shape"))) return "distance.shape must be a shape id";
+    for (const char* k : {"a", "b"}) {
+      const json& t = at(r, k);
+      const std::string key = k;
+      if (!t.is_object()) return "distance." + key + " must have one of face, edge or point";
+      int n = 0;
+      std::string which;
+      for (const char* f : {"face", "edge", "point"})
+        if (t.contains(f)) {
+          ++n;
+          which = f;
+        }
+      if (n != 1) return "distance." + key + " must have one of face, edge or point";
+      if (which == "point" ? !isVec3(t["point"]) : !isStr(t[which]))
+        return "distance." + key + "." + which + " must be " +
+               (which == "point" ? "three numbers" : "a name");
+    }
+    return {};
+  }
+  if (op == "thickness") {
+    if (!isStr(at(r, "shape"))) return "thickness.shape must be a shape id";
+    if (!isStr(at(r, "face"))) return "thickness.face must be a face name";
+    return isVec3(at(r, "at")) ? Err{} : Err{"thickness.at must be three numbers"};
+  }
   if (op == "export") {
     if (!isStr(at(r, "shape"))) return "export.shape must be a shape id";
     const json& f = at(r, "format");

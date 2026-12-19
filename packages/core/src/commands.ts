@@ -18,6 +18,8 @@ import {
   sketchesOf,
   usesFaces,
   type Feature,
+  type DrawingSettings,
+  type FeatureComment,
   type Id,
   type Part,
   type SparrowDocument,
@@ -26,6 +28,7 @@ import type { Component, Instance, Mate, Placement } from './assembly.js';
 import { cleanProperties, type PartProperties } from './properties.js';
 import type { Branches } from './branches.js';
 import { findSize } from './sizes.js';
+import { SHEETS } from './drawing.js';
 
 /**
  * Every change to a document is a Command: a plain, serialisable object.
@@ -46,6 +49,15 @@ export type Command =
    */
   | { type: 'feature.move'; id: Id; to: number; rollback?: number | null }
   | { type: 'part.rollback'; position: number | null }
+  /**
+   * Adds, renames or (name null) removes a tree folder. With `features`, they
+   * become exactly its members. Removing a folder keeps its features.
+   */
+  | { type: 'folder.set'; id: Id; name: string | null; features?: Id[]; index?: number }
+  /** Adds or replaces a comment by id; null deletes it. */
+  | { type: 'comment.set'; id: Id; comment: FeatureComment | null; index?: number }
+  /** Puts a feature in a folder, or with null takes it out. */
+  | { type: 'feature.folder'; id: Id; folder: Id | null }
   /**
    * Adds or changes a variable; expr null removes it. Run settle() on the
    * result and execute its commands in the same step.
@@ -70,6 +82,8 @@ export type Command =
   /** Binds a feature setting or sketch dimension to an expression; null unbinds. */
   | { type: 'feature.bind'; id: Id; key: string; expr: string | null }
   | { type: 'document.rename'; name: string }
+  /** Saves how the drawing is set up; null forgets it. */
+  | { type: 'drawing.set'; drawing: DrawingSettings | null }
   /**
    * Sets a part's number, description and material: the document's own part,
    * or an assembly component's copy. Null clears them.
@@ -188,6 +202,76 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       if (cmd.suppressed) f.suppressed = true;
       else delete f.suppressed;
       return { doc: next, inverse: { type: 'feature.suppress', id: cmd.id, suppressed: old } };
+    }
+    case 'folder.set': {
+      const folders = (part.folders ??= []);
+      const at = folders.findIndex((f) => f.id === cmd.id);
+      const members = part.features.filter((f) => f.folder === cmd.id).map((f) => f.id);
+      const setMembers = (ids: Id[]) => {
+        for (const f of part.features) {
+          if (ids.includes(f.id)) f.folder = cmd.id;
+          else if (f.folder === cmd.id) delete f.folder;
+        }
+      };
+      if (cmd.name === null) {
+        if (at < 0) throw new CommandError('That folder no longer exists.');
+        const old = folders[at]!;
+        folders.splice(at, 1);
+        setMembers([]);
+        if (!folders.length) delete part.folders;
+        return {
+          doc: next,
+          inverse: { type: 'folder.set', id: cmd.id, name: old.name, features: members, index: at },
+        };
+      }
+      const name = cmd.name.trim();
+      if (!name) throw new CommandError('Names cannot be empty.');
+      for (const id of cmd.features ?? [])
+        if (!findFeature(next, id)) throw new CommandError('That feature no longer exists.');
+      if (at < 0) {
+        folders.splice(Math.min(cmd.index ?? folders.length, folders.length), 0, {
+          id: cmd.id,
+          name,
+        });
+        setMembers(cmd.features ?? []);
+        return { doc: next, inverse: { type: 'folder.set', id: cmd.id, name: null } };
+      }
+      const old = folders[at]!.name;
+      folders[at]!.name = name;
+      if (cmd.features) setMembers(cmd.features);
+      return {
+        doc: next,
+        inverse: { type: 'folder.set', id: cmd.id, name: old, features: members },
+      };
+    }
+    case 'comment.set': {
+      const list = (part.comments ??= []);
+      const at = list.findIndex((c) => c.id === cmd.id);
+      const old = at >= 0 ? list[at]! : null;
+      if (cmd.comment) {
+        if (cmd.comment.id !== cmd.id) throw new CommandError('Comment ids must match.');
+        if (!cmd.comment.text.trim()) throw new CommandError('Write something first.');
+        if (!findFeature(next, cmd.comment.feature))
+          throw new CommandError('That feature no longer exists.');
+        const c = structuredClone(cmd.comment);
+        if (at >= 0) list[at] = c;
+        else list.splice(Math.min(cmd.index ?? list.length, list.length), 0, c);
+      } else if (at >= 0) list.splice(at, 1);
+      if (!list.length) delete part.comments;
+      return {
+        doc: next,
+        inverse: { type: 'comment.set', id: cmd.id, comment: old, ...(old ? { index: at } : {}) },
+      };
+    }
+    case 'feature.folder': {
+      const f = findFeature(next, cmd.id);
+      if (!f) throw new CommandError('That feature no longer exists.');
+      if (cmd.folder !== null && !part.folders?.some((x) => x.id === cmd.folder))
+        throw new CommandError('That folder no longer exists.');
+      const old = f.folder ?? null;
+      if (cmd.folder === null) delete f.folder;
+      else f.folder = cmd.folder;
+      return { doc: next, inverse: { type: 'feature.folder', id: cmd.id, folder: old } };
     }
     case 'feature.move': {
       const from = part.features.findIndex((f) => f.id === cmd.id);
@@ -346,6 +430,17 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
           properties: old,
         },
       };
+    }
+    case 'drawing.set': {
+      const old = next.drawing ?? null;
+      if (cmd.drawing) {
+        if (!(cmd.drawing.size in SHEETS)) throw new CommandError('Pick a sheet size.');
+        const sec = cmd.drawing.section;
+        if (sec && sec.view !== 'front' && sec.view !== 'right')
+          throw new CommandError('Sections go through the front or right view.');
+        next.drawing = structuredClone(cmd.drawing);
+      } else delete next.drawing;
+      return { doc: next, inverse: { type: 'drawing.set', drawing: old } };
     }
     case 'assembly.insert': {
       const asm = assemblyOf(next);
@@ -554,11 +649,14 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   draft: ['angle', 'plane', 'offset', 'faces'],
   thread: ['pitch', 'faces', 'leadIn', 'size'],
   bulge: ['height', 'faces'],
+  import: ['up'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
   deleteBody: ['body'],
   mirrorPart: ['plane'],
+  offset: ['distance', 'faces'],
   hole: [
+    'at',
     'kind',
     'diameter',
     'depth',
@@ -638,6 +736,8 @@ function checkSeeds(doc: SparrowDocument, f: { id: Id; features: Id[] }) {
     if (!seed) throw new CommandError('A feature to repeat is missing.');
     if (!PATTERNABLE.includes(seed.type))
       throw new CommandError('Patterns and mirrors copy extrudes, cuts and holes.');
+    if (seed.type === 'hole' && !seed.sketch)
+      throw new CommandError(`${seed.name} is on picked points: patterns copy sketched holes.`);
     if (at >= 0 && i > at) throw new CommandError(`${seed.name} comes after this feature.`);
   }
 }
@@ -758,7 +858,19 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         if (deep(countersinkDepth(f.diameter, cs.diameter, cs.angle)))
           throw new CommandError('The countersink must be shallower than the hole.');
       }
-      const sketch = findFeature(doc, f.sketch);
+      if (f.at) {
+        if (f.sketch) throw new CommandError('A hole works from a sketch or from picked points.');
+        if (!['XY', 'XZ', 'YZ'].includes(f.at.plane))
+          throw new CommandError('Pick the top, front or right plane.');
+        const okAt = (a: unknown) => a === 'start' || a === 'mid' || a === 'end';
+        if (
+          !Array.isArray(f.at.points) ||
+          !f.at.points.every((p) => p && typeof p.edge === 'string' && p.edge && okAt(p.at))
+        )
+          throw new CommandError('Points are picked on edges by name.');
+        return;
+      }
+      const sketch = f.sketch ? findFeature(doc, f.sketch) : undefined;
       if (!sketch || sketch.type !== 'sketch')
         throw new CommandError('Hole needs a sketch with points to work from.');
       return;
@@ -781,6 +893,12 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Pick the X, Y or Z axis.');
       return checkSeeds(doc, f);
     }
+    case 'offset':
+      if (!(typeof f.distance === 'number' && Number.isFinite(f.distance) && f.distance !== 0))
+        throw new CommandError('Distance must be a number other than 0 mm.');
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
     case 'mirrorPart':
       if (!['XY', 'XZ', 'YZ'].includes(f.plane))
         throw new CommandError('Pick the top, front or right plane.');
@@ -801,6 +919,12 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError(`${f.size} is not a size SparrowCAD knows.`);
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
+      return;
+    case 'import':
+      if (typeof f.file !== 'string' || !f.file) throw new CommandError('Name the file.');
+      if (typeof f.step !== 'string' || !/^\s*ISO-10303-21/.test(f.step))
+        throw new CommandError('This is not a STEP file. Pick a .step or .stp file.');
+      if (!['X', 'Y', 'Z'].includes(f.up)) throw new CommandError('Up is X, Y or Z.');
       return;
     case 'bulge':
       if (!(typeof f.height === 'number' && Number.isFinite(f.height) && f.height !== 0))

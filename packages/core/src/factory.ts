@@ -10,10 +10,12 @@ import {
   type SheetFeature,
   type DeleteBodyFeature,
   type MirrorPartFeature,
+  type OffsetFeature,
   type ShellFeature,
   type DraftFeature,
   type ThreadFeature,
   type BulgeFeature,
+  type ImportFeature,
   type HoleFeature,
   type PatternFeature,
   type MirrorFeature,
@@ -166,6 +168,11 @@ export function deleteBody(doc: SparrowDocument, body: string): DeleteBodyFeatur
   return { id: newId(), type: 'deleteBody', name: nextName(doc, 'deleteBody'), body };
 }
 
+/** Moves faces 1 mm out of the material; faces still to pick. */
+export function offsetFace(doc: SparrowDocument, distance = 1): OffsetFeature {
+  return { id: newId(), type: 'offset', name: nextName(doc, 'offset'), distance, faces: [] };
+}
+
 /** Turns the part into its opposite hand across `plane`. */
 export function mirrorPart(doc: SparrowDocument, plane: PlaneId = 'YZ'): MirrorPartFeature {
   return { id: newId(), type: 'mirrorPart', name: nextName(doc, 'mirrorPart'), plane };
@@ -178,6 +185,17 @@ export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
 /** An M8-coarse 1.25 mm pitch thread, faces still to pick. */
 export function thread(doc: SparrowDocument, pitch = 1.25): ThreadFeature {
   return { id: newId(), type: 'thread', name: nextName(doc, 'thread'), pitch, faces: [] };
+}
+
+/** A STEP file as a base body, named after the file. */
+export function importStep(
+  doc: SparrowDocument,
+  file: string,
+  step: string,
+  up: ImportFeature['up'] = 'Z',
+): ImportFeature {
+  const name = file.replace(/\.(step|stp)$/i, '').trim() || nextName(doc, 'import');
+  return { id: newId(), type: 'import', name, file, step, up };
 }
 
 /** A 5 mm bulge, faces still to pick. */
@@ -213,6 +231,12 @@ export function hole(doc: SparrowDocument, sketch: SketchFeature): HoleFeature {
     counterbore: { diameter: 10, depth: 5.5 },
     countersink: { diameter: 11, angle: 90 },
   };
+}
+
+/** A hole on points picked on the body, drilled square to `plane`; points still to pick. */
+export function holeOnPoints(doc: SparrowDocument, plane: PlaneId = 'XY'): HoleFeature {
+  const { sketch: _sketch, ...rest } = hole(doc, { id: '' } as SketchFeature);
+  return { ...rest, at: { plane, points: [] } };
 }
 
 /** Three in a row, 20 mm apart along the sketch's horizontal axis. */

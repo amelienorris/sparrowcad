@@ -5,6 +5,8 @@ import {
   countersinkDepth,
   type HoleCenter,
   type HoleSpec,
+  type PlaneId,
+  type Vec3,
   type Axis2,
   type Profile,
   type Vec2,
@@ -17,6 +19,7 @@ import {
   type GeometryOp,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
+import { pointOnBody } from './points.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
@@ -42,7 +45,8 @@ import {
 } from './model.js';
 
 export type FeatureStatus =
-  | { state: 'ok' }
+  /** `note` says what the feature did differently to build, such as rounds it left out. */
+  | { state: 'ok'; note?: string }
   | { state: 'suppressed' }
   | { state: 'rolledBack' }
   | {
@@ -136,6 +140,8 @@ export class Rebuilder {
   /** Trial results behind size explanations, which take several kernel calls each. */
   private probes = new Map<string, unknown>();
   private measures = new Map<string, MeasureResult>();
+  /** Notes for the status of features that built in a forgiving way, by feature id. */
+  private notes = new Map<Id, string>();
   /** The top-level feature being built: it names any body it starts. */
   private at: Id = '';
 
@@ -201,8 +207,10 @@ export class Rebuilder {
       }
       try {
         this.at = f.id;
+        this.notes.delete(f.id);
         body = stamp(await this.feature(doc, f, body, status), body, f.id);
-        status.set(f.id, { state: 'ok' });
+        const note = this.notes.get(f.id);
+        status.set(f.id, note ? { state: 'ok', note } : { state: 'ok' });
       } catch (e) {
         failed = f;
         status.set(f.id, await this.explain(f, e, body));
@@ -407,15 +415,42 @@ export class Rebuilder {
       case 'hole': {
         if (!body)
           throw new FriendlyError('There is no solid to drill yet.', 'Add an extrude above it.');
-        const sketch = sketchOf(doc, f, status);
-        const centers = holeCenters(sketch);
-        if (!centers.length)
-          throw new FriendlyError(
-            `${sketch.name} has no points.`,
-            'Add a point to the sketch for each hole.',
-          );
+        let plane: PlaneId;
+        let centers: HoleCenter[];
+        // Picked points start the holes where they lie, not at the top of the body.
+        let from: number | null = null;
+        if (f.at) {
+          if (!f.at.points.length)
+            throw new FriendlyError('Pick the points to drill.', 'Use Pick points.');
+          const mesh = await this.mesh(body);
+          const pts = f.at.points.map((p) => pointOnBody(mesh, p));
+          const gone = pts.filter((p) => !p).length;
+          if (gone)
+            throw new FriendlyError(
+              `${gone} picked point${gone === 1 ? ' is' : 's are'} gone.`,
+              'Pick the points again.',
+            );
+          plane = f.at.plane;
+          const fr = PLANE_FRAMES[plane];
+          const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+          centers = (pts as Vec3[]).map((p, i) => ({
+            at: [dot(p, fr.u), dot(p, fr.v)] as const,
+            tag: `p${i}`,
+          }));
+          const along = (pts as Vec3[]).map((p) => dot(p, fr.normal));
+          from = f.flip ? Math.min(...along) : Math.max(...along);
+        } else {
+          const sketch = sketchOf(doc, { type: 'hole', sketch: f.sketch ?? '' }, status);
+          plane = sketch.plane;
+          centers = holeCenters(sketch);
+          if (!centers.length)
+            throw new FriendlyError(
+              `${sketch.name} has no points.`,
+              'Add a point to the sketch for each hole.',
+            );
+        }
         const m = await this.geometry.request({ op: 'measure', shape: body.shape });
-        const n = PLANE_FRAMES[sketch.plane].normal;
+        const n = PLANE_FRAMES[plane].normal;
         const along = [0, 1, 2].map((i) => {
           const lo = m.bbox.min[i]! * n[i]!;
           const hi = m.bbox.max[i]! * n[i]!;
@@ -441,8 +476,8 @@ export class Rebuilder {
         const req = {
           op: 'hole' as const,
           shape: body.shape,
-          plane: sketch.plane,
-          start: f.flip ? lo : hi,
+          plane,
+          start: from ?? (f.flip ? lo : hi),
           flip: f.flip,
           centers,
           hole: spec,
@@ -479,17 +514,33 @@ export class Rebuilder {
           throw new FriendlyError('There is no solid to hollow yet.', 'Add an extrude above it.');
         if (!f.faces.length)
           throw new FriendlyError('Pick the faces to leave open.', 'Use Pick faces.');
-        const key = `shell:${body.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
-        const shape = await this.cached(key, () =>
-          this.geometry.request({
-            op: 'shell',
-            shape: body.shape,
-            thickness: f.thickness,
-            faces: f.faces,
-            name: f.id,
-          }),
-        );
-        return { shape, key };
+        const run = (b: Body) => {
+          const key = `shell:${b.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
+          return this.cached(key, () =>
+            this.geometry.request({
+              op: 'shell',
+              shape: b.shape,
+              thickness: f.thickness,
+              faces: f.faces,
+              name: f.id,
+            }),
+          ).then((shape): Body => ({ shape, key }));
+        };
+        try {
+          return await run(body);
+        } catch (e) {
+          const plain = await this.withoutSmallRounds(doc, f, body).catch(() => null);
+          if (!plain || !(e instanceof GeometryServiceError) || e.code !== 'CONSTRUCTION_FAILED')
+            throw e;
+          const out = await run(plain.body).catch(() => null);
+          if (!out) throw e;
+          const n = plain.faces;
+          this.notes.set(
+            f.id,
+            `Left out ${n} round${n === 1 ? '' : 's'} thinner than the wall (${plain.from.join(', ')}).`,
+          );
+          return out;
+        }
       }
       case 'thread': {
         if (!body)
@@ -513,6 +564,39 @@ export class Rebuilder {
           out = { shape, key };
         }
         return out;
+      }
+      case 'import': {
+        const key = `import:${JSON.stringify([f.id, f.up, textKey(f.step)])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'import',
+            format: 'step',
+            data: f.step,
+            up: f.up,
+            name: f.id,
+          }),
+        );
+        if (!body) return { shape: solid, key };
+        const fusedKey = `fuse:${body.key}|${key}`;
+        const fused = await this.cached(fusedKey, () =>
+          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
+        );
+        return { shape: fused, key: fusedKey };
+      }
+      case 'offset': {
+        if (!body)
+          throw new FriendlyError('There is no solid to offset yet.', 'Add an extrude above it.');
+        if (!f.faces.length) throw new FriendlyError('Pick the faces to move.', 'Use Pick faces.');
+        const key = `offset:${body.key}|${JSON.stringify([f.id, f.distance, f.faces])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'offset',
+            shape: body.shape,
+            faces: f.faces,
+            distance: f.distance,
+          }),
+        );
+        return { shape, key };
       }
       case 'bulge': {
         if (!body)
@@ -750,6 +834,37 @@ export class Rebuilder {
       });
     }
     return out;
+  }
+
+  /**
+   * The body without the rounds a shell can't follow: those from fillets
+   * above `f` whose radius is under its wall thickness. Null when it has none.
+   */
+  private async withoutSmallRounds(
+    doc: SparrowDocument,
+    f: ShellFeature,
+    body: Body,
+  ): Promise<{ body: Body; faces: number; from: string[] } | null> {
+    const at = doc.part.features.findIndex((x) => x.id === f.id);
+    const small = doc.part.features
+      .slice(0, at)
+      .filter(
+        (x): x is FilletFeature => x.type === 'fillet' && !x.suppressed && x.radius < f.thickness,
+      );
+    if (!small.length) return null;
+    const open = new Set(f.faces);
+    const names = (await this.mesh(body)).faceNames.filter(
+      (n) => !open.has(n) && small.some((x) => n.startsWith(`${x.id}/`)),
+    );
+    if (!names.length) return null;
+    const from = small
+      .filter((x) => names.some((n) => n.startsWith(`${x.id}/`)))
+      .map((x) => x.name);
+    const key = `defeature:${body.key}|${JSON.stringify(names)}`;
+    const shape = await this.cached(key, () =>
+      this.geometry.request({ op: 'defeature', shape: body.shape, faces: names }),
+    );
+    return { body: { shape, key }, faces: names.length, from };
   }
 
   /** Measures a body once; bodies are measured again and again while merging. */
@@ -1156,6 +1271,16 @@ export class Rebuilder {
           : 'The pitch is too coarse for this face.',
         hint: e.message.endsWith('is not round') ? 'Pick the faces again.' : 'Try a finer pitch.',
       };
+    if (e instanceof GeometryServiceError && f.type === 'import')
+      return {
+        state: 'error',
+        message: e.message.includes('no solids')
+          ? `${f.file} has surfaces but no solids.`
+          : `${f.file} could not be read.`,
+        hint: e.message.includes('no solids')
+          ? 'Export it as a solid from where it was made, then import it again.'
+          : 'Save it again as STEP (AP203 or AP214) and import that.',
+      };
     if (e instanceof GeometryServiceError && e.code === 'BAD_REQUEST' && f.type === 'bulge')
       return {
         state: 'error',
@@ -1167,6 +1292,15 @@ export class Rebuilder {
           : 'Pick the faces again.',
       };
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'offset')
+        return {
+          state: 'error',
+          message: `${f.faces.length === 1 ? 'This face' : 'These faces'} can\u2019t move ${Math.abs(f.distance)} mm.`,
+          hint:
+            f.distance < 0
+              ? 'Try a smaller distance: it runs past the faces around it.'
+              : 'Try a smaller distance, or pick fewer faces.',
+        };
       if (f.type === 'bulge')
         return {
           state: 'error',
@@ -1252,6 +1386,7 @@ export class Rebuilder {
 
 /** What a face-picking feature still needs, or null when it has its faces. */
 function facesToPick(f: Feature): string | null {
+  if (f.type === 'hole' && f.at && !f.at.points.length) return 'Pick the points to drill.';
   if (!usesFaces(f) || f.faces.length) return null;
   return f.type === 'shell'
     ? 'Pick the faces to leave open.'
@@ -1259,7 +1394,9 @@ function facesToPick(f: Feature): string | null {
       ? 'Pick the round faces to thread.'
       : f.type === 'bulge'
         ? 'Pick the flat faces to bulge.'
-        : 'Pick the faces to tilt.';
+        : f.type === 'offset'
+          ? 'Pick the faces to move.'
+          : 'Pick the faces to tilt.';
 }
 
 class FriendlyError extends Error {
@@ -1427,4 +1564,16 @@ function crossesAxis(profile: Profile, axis: Axis2): boolean {
   }
   const tol = 1e-6;
   return pts.some((d) => d > tol) && pts.some((d) => d < -tol);
+}
+
+/** A short stand-in for a long text in cache keys: its length and two FNV-1a hashes. */
+function textKey(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x811c9dc5) >>> 0;
+  }
+  return `${text.length}:${a.toString(36)}:${b.toString(36)}`;
 }

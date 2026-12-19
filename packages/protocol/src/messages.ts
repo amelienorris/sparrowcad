@@ -81,6 +81,9 @@ export interface Axis2 {
 
 export type ExportFormat = 'step' | 'stl';
 
+/** Which axis of an imported file points up. */
+export type ImportUp = 'X' | 'Y' | 'Z';
+
 /** A hole's cross-section, from where it starts inward. mm and degrees. */
 export interface HoleSpec {
   diameter: number;
@@ -146,6 +149,28 @@ export type GeometryRequest =
       name?: string;
     }
   /**
+   * Moves the named faces along their normals by `distance` mm: positive out
+   * of the material, negative into it. Faces tangent to a named face move
+   * with it. A round face grows or shrinks about its axis. Faces keep their
+   * names.
+   */
+  | {
+      op: 'offset';
+      shape: ShapeId;
+      faces: readonly string[];
+      distance: number;
+    }
+  /**
+   * Takes the named faces out of a shape and closes the gap by extending the
+   * faces around them: rounds, chamfers, holes or bosses disappear. The
+   * remaining faces keep their names.
+   */
+  | {
+      op: 'defeature';
+      shape: ShapeId;
+      faces: readonly string[];
+    }
+  /**
    * Drills round holes into a shape, square to a plane. Each starts `start` mm
    * along the plane normal and runs against the normal, or with it when
    * `flip`. The drill reaches 1 mm back past the start so the entry is clean.
@@ -201,6 +226,15 @@ export type GeometryRequest =
       }[];
     }
   /**
+   * Reads a STEP file (its text) into a shape: its solids, one compound if
+   * there are several. Faces are named `<name>/face:<n>`, n from 1 in the
+   * file's own order, so names hold as long as the file is the same. `up`
+   * says which of the file's axes should point up (+Z); Z, the default,
+   * leaves it as it is. Lengths come in as mm whatever the file's units.
+   * A file with no solids is a BAD_REQUEST.
+   */
+  | { op: 'import'; format: 'step'; data: string; up?: ImportUp; name?: string }
+  /**
    * A copy of a shape moved by a placement: a position in mm and a unit
    * quaternion, x y z w, turning round the origin first. Face names stay the
    * same, so features can work on a part turned to face them.
@@ -228,6 +262,17 @@ export type GeometryRequest =
   | { op: 'project'; shape: ShapeId; toward: Vec3; right: Vec3; tolerance?: number }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
+  /**
+   * The shortest distance between two things on a shape, exact (not from the
+   * mesh). Adds the angle between them when both are flat faces or straight
+   * edges.
+   */
+  | { op: 'distance'; shape: ShapeId; a: MeasureTarget; b: MeasureTarget }
+  /**
+   * Wall thickness at a point on a face: how far a ray from `at` straight
+   * into the material travels before it leaves the solid.
+   */
+  | { op: 'thickness'; shape: ShapeId; face: string; at: Vec3 }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
   | { op: 'release'; shapes: ShapeId[] };
 
@@ -237,6 +282,9 @@ export type GeometryRequest =
  * instead (see "Generated names" in docs/protocol.md).
  */
 export type EdgeSelector = { kind: 'all' } | { kind: 'names'; names: readonly string[] };
+
+/** Something to measure from or to: a face or edge by generated name, or a point in space. */
+export type MeasureTarget = { face: string } | { edge: string } | { point: Vec3 };
 
 export type GeometryOp = GeometryRequest['op'];
 
@@ -277,6 +325,24 @@ export interface MeasureResult {
   solids?: number;
 }
 
+export interface DistanceResult {
+  /** mm */
+  distance: number;
+  /**
+   * Degrees, 0 to 90, when both targets are flat faces or straight edges:
+   * between two planes or two lines, or 90 less the angle between a plane's
+   * normal and a line.
+   */
+  angle?: number;
+}
+
+export interface ThicknessResult {
+  /** mm, or null when the ray leaves without crossing another face. */
+  thickness: number | null;
+  /** Where the ray leaves the material. */
+  exit?: Vec3;
+}
+
 /** Line segments in the view plane, four numbers each: x1 y1 x2 y2, in mm. */
 export interface ProjectResult {
   visible: Float32Array;
@@ -302,15 +368,20 @@ export interface RequestResultMap {
   chamfer: ShapeResult;
   shell: ShapeResult;
   draft: ShapeResult;
+  offset: ShapeResult;
+  defeature: ShapeResult;
   thread: ShapeResult;
   bulge: ShapeResult;
   hole: ShapeResult;
   compose: ShapeResult;
+  import: ShapeResult;
   move: ShapeResult;
   reflect: ShapeResult;
   project: ProjectResult;
   tessellate: MeshData;
   measure: MeasureResult;
+  distance: DistanceResult;
+  thickness: ThicknessResult;
   export: ExportResult;
   release: { released: number };
 }

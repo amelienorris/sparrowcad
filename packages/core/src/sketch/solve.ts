@@ -9,6 +9,7 @@ import {
   curvePoints,
   geometryOf,
   pointOf,
+  updateDriven,
   type Sketch,
   type SketchConstraint,
   type SketchId,
@@ -113,7 +114,12 @@ export class SketchSolver {
       ...gcs.get_gcs_redundant_constraints(),
     ].map(baseId);
     const dof = gcs.gcs.dof();
-    return { status, problems: [...new Set(problems)], dof, solved: readBack(sketch, gcs) };
+    return {
+      status,
+      problems: [...new Set(problems)],
+      dof,
+      solved: updateDriven(readBack(sketch, gcs)),
+    };
   }
 
   /** A coordinate is pinned if pinning it again would be redundant. */
@@ -181,7 +187,9 @@ export function toPrimitives(s: Sketch): SketchPrimitive[] {
       out.push({ id: `${g.id}:rules`, type: 'arc_rules', a_id: g.id });
     }
   }
-  for (const c of s.constraints) out.push(...constraintPrimitives(s, c));
+  // A driven dimension only reports, so the solver never sees it.
+  for (const c of s.constraints)
+    if (!('driven' in c && c.driven)) out.push(...constraintPrimitives(s, c));
   return out;
 }
 

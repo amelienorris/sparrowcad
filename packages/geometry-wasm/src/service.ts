@@ -9,7 +9,14 @@ import {
   type SurfaceData,
   type Vec3 as OcctVec3,
 } from 'occt-wasm';
-import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
+import {
+  HASH_BOUND,
+  carryNames,
+  dedupe,
+  edgeNames,
+  historyGroups,
+  resolveEdges,
+} from './naming.js';
 import {
   PROTOCOL_VERSION,
   holeOutline,
@@ -32,6 +39,7 @@ import {
   type RequestOf,
   type ShapeId,
   type Vec3,
+  type MeasureTarget,
 } from '@sparrowcad/protocol';
 
 const OPS: GeometryOp[] = [
@@ -48,13 +56,18 @@ const OPS: GeometryOp[] = [
   'chamfer',
   'shell',
   'draft',
+  'offset',
+  'defeature',
   'thread',
   'bulge',
   'hole',
   'compose',
+  'import',
   'project',
   'tessellate',
   'measure',
+  'distance',
+  'thickness',
   'export',
   'release',
 ];
@@ -153,6 +166,10 @@ export class OcctGeometryService {
         return { shape: this.shell(req) };
       case 'draft':
         return { shape: this.draft(req) };
+      case 'offset':
+        return { shape: this.offset(req) };
+      case 'defeature':
+        return { shape: this.defeature(req) };
       case 'thread':
         return { shape: this.thread(req) };
       case 'bulge':
@@ -180,6 +197,8 @@ export class OcctGeometryService {
       }
       case 'compose':
         return { shape: this.compose(req) };
+      case 'import':
+        return { shape: this.importStep(req) };
       case 'project':
         return this.project(req);
       case 'tessellate':
@@ -193,6 +212,10 @@ export class OcctGeometryService {
           solids: this.k.subShapeCount(s, 'solid'),
         };
       }
+      case 'distance':
+        return this.distance(req);
+      case 'thickness':
+        return this.thickness(req);
       case 'export': {
         const s = this.get(req.shape);
         if (req.format === 'step') {
@@ -741,6 +764,93 @@ export class OcctGeometryService {
     }
   }
 
+  /**
+   * Moves faces along their normals. The kernel keeps every face, in order,
+   * so names carry over one for one.
+   */
+  private offset(req: RequestOf<'offset'>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      let out: ShapeHandle;
+      try {
+        out = this.k.offsetFaces(
+          src,
+          positions.map((i) => faces[i]!),
+          req.distance,
+          1e-6,
+        );
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `offset failed: ${(e as Error).message}`);
+      }
+      if (this.k.subShapeCount(out, 'face') !== srcNames.length) {
+        this.k.release(out);
+        throw new ServiceError(
+          'CONSTRUCTION_FAILED',
+          'offset failed: a face moved past its neighbours',
+        );
+      }
+      return this.keep(out, [...srcNames]);
+    } finally {
+      for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /**
+   * Takes faces out and closes the gap from the faces around them. The kernel
+   * gives no history, so each face that is left is named after the input face
+   * of the same kind whose centre lies on it: the faces that grew to close the
+   * gap still pass through their old centres.
+   */
+  private defeature(req: RequestOf<'defeature'>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    const temp: ShapeHandle[] = [...faces];
+    try {
+      let out: ShapeHandle;
+      try {
+        out = this.k.defeature(
+          src,
+          positions.map((i) => faces[i]!),
+          1e-6,
+        );
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `defeature failed: ${(e as Error).message}`);
+      }
+      const gone = new Set(positions);
+      const kept = faces
+        .map((f, i) => ({ i, f }))
+        .filter(({ i }) => !gone.has(i))
+        .map(({ i, f }) => {
+          const c = this.k.getSurfaceCenterOfMass(f);
+          const v = this.k.makeVertex(c.x, c.y, c.z);
+          temp.push(v);
+          return { name: srcNames[i]!, kind: this.k.surfaceType(f), v };
+        });
+      const result = this.k.getSubShapes(out, 'face');
+      temp.push(...result);
+      const used = new Set<string>();
+      const names = result.map((r) => {
+        const kind = this.k.surfaceType(r);
+        const hit = kept.find(
+          (k) => !used.has(k.name) && k.kind === kind && this.k.distanceBetween(k.v, r) < 1e-6,
+        );
+        if (!hit) return 'defeature/face';
+        used.add(hit.name);
+        return hit.name;
+      });
+      return this.keep(out, dedupe(this.k, out, 'face', names));
+    } finally {
+      for (const h of temp) this.k.release(h);
+    }
+  }
+
   /** Tilts faces about a neutral plane. Drafted faces keep their names. */
   private draft(req: Extract<GeometryRequest, { op: 'draft' }>): ShapeId {
     const src = this.get(req.shape);
@@ -1053,6 +1163,39 @@ export class OcctGeometryService {
     return this.keep(out, names);
   }
 
+  /** A STEP file's solids, turned so the chosen axis points up, faces named in file order. */
+  private importStep(req: RequestOf<'import'>): ShapeId {
+    let read: ShapeHandle;
+    try {
+      read = this.k.importStep(req.data);
+    } catch (e) {
+      throw new ServiceError(
+        'BAD_REQUEST',
+        `could not read this STEP file: ${(e as Error).message}`,
+      );
+    }
+    const solids = this.k.getSubShapes(read, 'solid');
+    if (!solids.length) {
+      this.k.release(read);
+      throw new ServiceError('BAD_REQUEST', 'no solids in this STEP file');
+    }
+    let shape = solids.length === 1 ? solids[0]! : this.k.makeCompound(solids);
+    for (const h of solids) if (h !== shape) this.k.release(h);
+    this.k.release(read);
+    const turn = importTurn(req.up ?? 'Z');
+    if (turn) {
+      const turned = this.k.transform(shape, turn);
+      this.k.release(shape);
+      shape = turned;
+    }
+    const name = req.name ?? 'import';
+    const count = this.k.subShapeCount(shape, 'face');
+    return this.keep(
+      shape,
+      Array.from({ length: count }, (_, i) => `${name}/face:${i + 1}`),
+    );
+  }
+
   /** Hidden-line removal, then each kind of line sampled into flat segments. */
   private project(req: RequestOf<'project'>): ProjectResult {
     const unit = (v: Vec3) => xyz(scale(v, 1 / Math.hypot(...v)));
@@ -1084,6 +1227,87 @@ export class OcctGeometryService {
     };
     for (const h of Object.values(view)) if (h) this.k.release(h);
     return result;
+  }
+
+  private distance(req: RequestOf<'distance'>): RequestResultMap['distance'] {
+    const src = this.get(req.shape);
+    const made: ShapeHandle[] = [];
+    try {
+      const pick = (t: MeasureTarget) => {
+        let h: ShapeHandle;
+        if ('point' in t) h = this.k.makeVertex(...t.point);
+        else if ('face' in t) {
+          const faces = this.k.getSubShapes(src, 'face');
+          made.push(...faces);
+          const { positions, missing } = resolveEdges(this.names(req.shape), [t.face]);
+          if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${t.face}`);
+          return faces[positions[0]!]!;
+        } else {
+          const edges = this.k.getSubShapes(src, 'edge');
+          made.push(...edges);
+          const all = edgeNames(this.k, src, this.names(req.shape));
+          const { positions, missing } = resolveEdges(all, [t.edge]);
+          if (missing.length) throw new ServiceError('NOT_FOUND', `missing edges: ${t.edge}`);
+          return edges[positions[0]!]!;
+        }
+        made.push(h);
+        return h;
+      };
+      const a = pick(req.a);
+      const b = pick(req.b);
+      const distance = this.k.distanceBetween(a, b);
+      // A plane by its normal, a line by its direction.
+      const dir = (t: MeasureTarget, h: ShapeHandle) => {
+        if ('face' in t) {
+          const d = this.k.surfaceData(h);
+          return d.kind === 'plane' ? { plane: true, v: d.normal } : null;
+        }
+        if ('edge' in t) {
+          const d = this.k.curveData(h);
+          return d.kind === 'line' ? { plane: false, v: d.direction } : null;
+        }
+        return null;
+      };
+      const da = dir(req.a, a);
+      const db = dir(req.b, b);
+      if (!da || !db) return { distance };
+      return { distance, angle: angleBetween(da, db) };
+    } finally {
+      for (const h of made) this.k.release(h);
+    }
+  }
+
+  private thickness(req: RequestOf<'thickness'>): RequestResultMap['thickness'] {
+    const src = this.get(req.shape);
+    const { positions, missing } = resolveEdges(this.names(req.shape), [req.face]);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${req.face}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      const face = faces[positions[0]!]!;
+      const { u, v } = this.k.uvFromPoint(face, xyz(req.at));
+      const n = this.k.surfaceNormal(face, u, v);
+      // surfaceNormal takes the face's orientation into account: it points out.
+      const len = Math.hypot(n.x, n.y, n.z) || 1;
+      const into: Vec3 = [-n.x / len, -n.y / len, -n.z / len];
+      const start: Vec3 = [
+        req.at[0] + into[0] * THICK_START,
+        req.at[1] + into[1] * THICK_START,
+        req.at[2] + into[2] * THICK_START,
+      ];
+      const hit = this.k.castRays(src, [
+        {
+          origin: xyz(start),
+          direction: xyz([into[0] * THICK_REACH, into[1] * THICK_REACH, into[2] * THICK_REACH]),
+        },
+      ])[0];
+      if (!hit) return { thickness: null };
+      return {
+        thickness: hit.distance + THICK_START,
+        exit: [hit.point.x, hit.point.y, hit.point.z],
+      };
+    } finally {
+      for (const f of faces) this.k.release(f);
+    }
   }
 
   private tessellate(id: ShapeId, tolerance: number): MeshData {
@@ -1154,6 +1378,36 @@ export class OcctGeometryService {
 }
 
 const xyz = (p: Vec3) => ({ x: p[0], y: p[1], z: p[2] });
+
+/**
+ * The 3x4 row-major turn that brings a file's `up` axis to +Z, or null for Z.
+ * Y up: a quarter turn about X (y to z, z to -y). X up: a quarter turn about
+ * Y the other way (x to z, z to -x).
+ */
+function importTurn(up: 'X' | 'Y' | 'Z'): number[] | null {
+  if (up === 'Y') return [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
+  if (up === 'X') return [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0];
+  return null;
+}
+
+/** A thickness ray starts this far inside the face, so it can't hit the face it leaves. */
+const THICK_START = 1e-4;
+const THICK_REACH = 1e6;
+
+/**
+ * Degrees from 0 to 90 between two planes (by normal) or lines (by
+ * direction), or between a plane and a line.
+ */
+export function angleBetween(
+  a: { plane: boolean; v: OcctVec3 },
+  b: { plane: boolean; v: OcctVec3 },
+): number {
+  const la = Math.hypot(a.v.x, a.v.y, a.v.z);
+  const lb = Math.hypot(b.v.x, b.v.y, b.v.z);
+  const cos = Math.min(1, Math.abs(a.v.x * b.v.x + a.v.y * b.v.y + a.v.z * b.v.z) / (la * lb));
+  const deg = (Math.acos(cos) * 180) / Math.PI;
+  return a.plane === b.plane ? deg : 90 - deg;
+}
 
 /** A 3x4 row-major matrix from a position and a unit quaternion x y z w. */
 function placementMatrix(t: Vec3, q: readonly [number, number, number, number]): number[] {
