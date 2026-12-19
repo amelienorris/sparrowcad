@@ -477,6 +477,33 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
 
       const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
 
+      it('takes rounds out and keeps the other names', async () => {
+        const { shape } = await box(40, 20);
+        const round = await client.request({
+          op: 'fillet',
+          shape,
+          radius: 2,
+          edges: { kind: 'all' },
+          name: 'f1',
+        });
+        const names = (await mesh(round.shape)).faceNames;
+        const rounds = names.filter((n) => !n.startsWith('e1/'));
+        expect(rounds.length).toBeGreaterThan(0);
+        const plain = await client.request({ op: 'defeature', shape: round.shape, faces: rounds });
+        const m = await client.request({ op: 'measure', shape: plain.shape });
+        expect(m.volume).toBeCloseTo(8000, 3);
+        const out = await mesh(plain.shape);
+        expect([...out.faceNames].sort()).toEqual(names.filter((n) => !rounds.includes(n)).sort());
+        // The top face is still the top: all its points are at z = 10.
+        const i = out.faceNames.indexOf('e1/end:b');
+        const [first, count] = [out.faceRanges[i * 2]!, out.faceRanges[i * 2 + 1]!];
+        for (let t = first; t < first + count; t++)
+          expect(out.positions[out.indices[t]! * 3 + 2]).toBeCloseTo(10, 6);
+        await expect(
+          client.request({ op: 'defeature', shape: round.shape, faces: ['nope'] }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      });
+
       it('offsets faces and keeps their names', async () => {
         const { shape } = await box(40, 20);
         const names = (await mesh(shape)).faceNames;
