@@ -11,6 +11,7 @@ import {
   type DeleteBodyFeature,
   type MirrorPartFeature,
   type OffsetFeature,
+  type AlignFeature,
   type ShellFeature,
   type DraftFeature,
   type ThreadFeature,
@@ -171,6 +172,18 @@ export function deleteBody(doc: SparrowDocument, body: string): DeleteBodyFeatur
 /** Moves faces 1 mm out of the material; faces still to pick. */
 export function offsetFace(doc: SparrowDocument, distance = 1): OffsetFeature {
   return { id: newId(), type: 'offset', name: nextName(doc, 'offset'), distance, faces: [] };
+}
+
+/** Lines a face up with another; both faces still to pick. */
+export function alignFace(doc: SparrowDocument, to: AlignFeature['to'] = 'parallel'): AlignFeature {
+  return {
+    id: newId(),
+    type: 'align',
+    name: nextName(doc, 'align'),
+    to,
+    reference: 'face',
+    faces: [],
+  };
 }
 
 /** Turns the part into its opposite hand across `plane`. */

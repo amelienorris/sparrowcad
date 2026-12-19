@@ -241,6 +241,7 @@ export const BINDABLE: Record<Feature['type'], readonly string[]> = {
   deleteBody: [],
   mirrorPart: [],
   offset: ['distance'],
+  align: [],
   sweep: [],
   sheet: ['thickness', 'radius', 'width'],
   fillet: ['radius'],

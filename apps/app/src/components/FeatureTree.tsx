@@ -34,6 +34,7 @@ const ICON: Record<Feature['type'], IconName> = {
   deleteBody: 'trash',
   mirrorPart: 'mirror',
   offset: 'offset',
+  align: 'align',
 };
 
 export function describeFeature(f: Feature): string {
@@ -82,6 +83,8 @@ export function describeFeature(f: Feature): string {
       return 'Delete body';
     case 'offset':
       return `Offset face · ${f.distance > 0 ? '+' : ''}${fmt(f.distance)} mm · ${f.faces.length} ${f.faces.length === 1 ? 'face' : 'faces'}`;
+    case 'align':
+      return `Align face · ${f.to} to ${f.reference === 'face' ? 'a face' : f.reference === 'X' || f.reference === 'Y' || f.reference === 'Z' ? `the ${f.reference} axis` : PLANE_NAMES[f.reference]}`;
     case 'mirrorPart':
       return `Mirror part · across ${PLANE_NAMES[f.plane]}`;
     case 'chamfer':

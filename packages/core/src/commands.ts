@@ -655,6 +655,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   deleteBody: ['body'],
   mirrorPart: ['plane'],
   offset: ['distance', 'faces'],
+  align: ['to', 'reference', 'faces'],
   hole: [
     'at',
     'kind',
@@ -901,6 +902,23 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
       return;
+    case 'align': {
+      if (!['parallel', 'perpendicular', 'concentric'].includes(f.to))
+        throw new CommandError('Line up parallel, perpendicular or concentric.');
+      const round = f.to === 'concentric';
+      if (
+        f.reference !== 'face' &&
+        !(round ? ['X', 'Y', 'Z'] : ['XY', 'XZ', 'YZ']).includes(f.reference)
+      )
+        throw new CommandError(
+          round
+            ? 'Line a round face up with a face or the X, Y or Z axis.'
+            : 'Line a flat face up with a face or a plane.',
+        );
+      if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
+        throw new CommandError('Faces are picked by name.');
+      return;
+    }
     case 'mirrorPart':
       if (!['XY', 'XZ', 'YZ'].includes(f.plane))
         throw new CommandError('Pick the top, front or right plane.');

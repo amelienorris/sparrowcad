@@ -25,6 +25,7 @@ import {
   thread as makeThread,
   bulge as makeBulge,
   offsetFace as makeOffset,
+  alignFace as makeAlign,
   usesFaces,
   cut as makeCut,
   hole as makeHole,
@@ -832,6 +833,18 @@ export function Workspace({
         },
       },
       {
+        id: 'align',
+        icon: 'align',
+        label: 'Align face',
+        enabled: hasBody,
+        act: () => {
+          const f = makeAlign(doc);
+          add(f);
+          // Nothing moves until faces are picked, so start picking straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -923,6 +936,7 @@ export function Workspace({
                 byId('thread'),
                 byId('bulge'),
                 byId('offset'),
+                byId('align'),
                 byId('holePoints'),
               ].filter((t) => t.enabled)
             : [];
@@ -3026,6 +3040,7 @@ export function Workspace({
                         t.id === 'thread' ||
                         t.id === 'bulge' ||
                         t.id === 'offset' ||
+                        t.id === 'align' ||
                         t.id === 'holePoints'
                           ? 'btn ghost toolbar-tool minor'
                           : 'btn ghost toolbar-tool'
