@@ -50,6 +50,7 @@ const OPS: GeometryOp[] = [
   'bulge',
   'hole',
   'compose',
+  'import',
   'project',
   'tessellate',
   'measure',
@@ -159,6 +160,8 @@ export class OcctGeometryService {
         return { shape: this.hole(req) };
       case 'compose':
         return { shape: this.compose(req) };
+      case 'import':
+        return { shape: this.importStep(req) };
       case 'project':
         return this.project(req);
       case 'tessellate':
@@ -1031,6 +1034,39 @@ export class OcctGeometryService {
     return this.keep(out, names);
   }
 
+  /** A STEP file's solids, turned so the chosen axis points up, faces named in file order. */
+  private importStep(req: RequestOf<'import'>): ShapeId {
+    let read: ShapeHandle;
+    try {
+      read = this.k.importStep(req.data);
+    } catch (e) {
+      throw new ServiceError(
+        'BAD_REQUEST',
+        `could not read this STEP file: ${(e as Error).message}`,
+      );
+    }
+    const solids = this.k.getSubShapes(read, 'solid');
+    if (!solids.length) {
+      this.k.release(read);
+      throw new ServiceError('BAD_REQUEST', 'no solids in this STEP file');
+    }
+    let shape = solids.length === 1 ? solids[0]! : this.k.makeCompound(solids);
+    for (const h of solids) if (h !== shape) this.k.release(h);
+    this.k.release(read);
+    const turn = importTurn(req.up ?? 'Z');
+    if (turn) {
+      const turned = this.k.transform(shape, turn);
+      this.k.release(shape);
+      shape = turned;
+    }
+    const name = req.name ?? 'import';
+    const count = this.k.subShapeCount(shape, 'face');
+    return this.keep(
+      shape,
+      Array.from({ length: count }, (_, i) => `${name}/face:${i + 1}`),
+    );
+  }
+
   /** Hidden-line removal, then each kind of line sampled into flat segments. */
   private project(req: RequestOf<'project'>): ProjectResult {
     const unit = (v: Vec3) => xyz(scale(v, 1 / Math.hypot(...v)));
@@ -1132,6 +1168,17 @@ export class OcctGeometryService {
 }
 
 const xyz = (p: Vec3) => ({ x: p[0], y: p[1], z: p[2] });
+
+/**
+ * The 3x4 row-major turn that brings a file's `up` axis to +Z, or null for Z.
+ * Y up: a quarter turn about X (y to z, z to -y). X up: a quarter turn about
+ * Y the other way (x to z, z to -x).
+ */
+function importTurn(up: 'X' | 'Y' | 'Z'): number[] | null {
+  if (up === 'Y') return [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
+  if (up === 'X') return [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0];
+  return null;
+}
 
 /** A 3x4 row-major matrix from a position and a unit quaternion x y z w. */
 function placementMatrix(t: Vec3, q: readonly [number, number, number, number]): number[] {

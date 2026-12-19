@@ -52,6 +52,7 @@ class Kernel {
   nlohmann::json shell(const nlohmann::json& req);
   nlohmann::json hole(const nlohmann::json& req);
   nlohmann::json compose(const nlohmann::json& req);
+  nlohmann::json importStep(const nlohmann::json& req);
   nlohmann::json project(const nlohmann::json& req);
   nlohmann::json tessellate(const nlohmann::json& req);
   nlohmann::json measure(const nlohmann::json& req);

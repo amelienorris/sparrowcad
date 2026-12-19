@@ -1151,6 +1151,63 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         });
         expect(r.shape).toBeTruthy();
       });
+
+      it('imports a STEP file, turned so its Y axis points up, with faces named in file order', async () => {
+        const box = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const file = await client.request({ op: 'export', shape: box.shape, format: 'step' });
+        const data = new TextDecoder().decode(file.data);
+        const asIs = await client.request({ op: 'import', format: 'step', data, name: 'imp' });
+        const m0 = await client.request({ op: 'measure', shape: asIs.shape });
+        expect(m0.volume).toBeCloseTo(8000, 3);
+        expect(m0.bbox.max).toEqual([
+          expect.closeTo(40, 4),
+          expect.closeTo(20, 4),
+          expect.closeTo(10, 4),
+        ]);
+        const turned = await client.request({
+          op: 'import',
+          format: 'step',
+          data,
+          up: 'Y',
+          name: 'imp',
+        });
+        const m1 = await client.request({ op: 'measure', shape: turned.shape });
+        // The file's y (0..20) now runs up z; its z (0..10) runs down -y.
+        expect(m1.bbox.min[1]).toBeCloseTo(-10, 4);
+        expect(m1.bbox.max[2]).toBeCloseTo(20, 4);
+        const sideways = await client.request({ op: 'import', format: 'step', data, up: 'X' });
+        expect(
+          (await client.request({ op: 'measure', shape: sideways.shape })).bbox.max[2],
+        ).toBeCloseTo(40, 4);
+        const t = await client.request({ op: 'tessellate', shape: turned.shape });
+        expect([...new Set(t.faceNames)].sort()).toEqual(
+          [1, 2, 3, 4, 5, 6].map((n) => `imp/face:${n}`).sort(),
+        );
+        // Named edges work on it like any other body.
+        const edge = t.edgeNames[0]!;
+        const r = await client.request({
+          op: 'fillet',
+          shape: turned.shape,
+          radius: 1,
+          edges: { kind: 'names', names: [edge] },
+        });
+        expect(r.shape).toBeTruthy();
+        await client.request({
+          op: 'release',
+          shapes: [box.shape, asIs.shape, turned.shape, sideways.shape, r.shape],
+        });
+      });
+
+      it('refuses a file that is not STEP', async () => {
+        await expect(
+          client.request({ op: 'import', format: 'step', data: 'hello, not a model' }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
     });
   });
 }

@@ -89,6 +89,7 @@ import {
   zipFiles,
   densityOf,
   importDxf,
+  importStep,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -1021,6 +1022,27 @@ export function Workspace({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  /** Reads a STEP file in as a base body, kept in the part. */
+  const importStepFile = async (given?: File) => {
+    if (editingIn) {
+      setError('Finish editing the part first: press Done.');
+      return;
+    }
+    try {
+      if (doc.assembly) throw new Error('STEP goes into a part. Open or make a part first.');
+      const file = given ?? (await pickFile(EXPORT_TYPES.step));
+      if (!file) return;
+      if (file.size > 50 * 1024 * 1024)
+        throw new Error(`${file.name} is over 50 MB. Simplify it, or import its parts one by one.`);
+      const f = importStep(doc, file.name, await file.text());
+      if (!run({ type: 'feature.add', feature: f }, `Import ${file.name}`)) return;
+      setSelected(f.id);
+      setFitKey((k) => k + 1);
+      setNotice(`Imported ${f.name}. On its side? Change Up.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   /** Selects the first broken feature and tries repairs for it. */
   const fixModel = async () => {
     if (!result?.failed || result.doc !== doc) return;
@@ -1222,6 +1244,14 @@ export function Workspace({
         keywords: ['draw', 'plane', plane, 'rectangle', 'circle', 'line'],
         run: () => add(makeSketch(doc, plane)),
       })),
+      {
+        id: 'create.import.step',
+        title: 'Import STEP as a base body',
+        group: 'Create' as const,
+        keywords: ['step', 'stp', 'import', 'open', 'model', 'solid', 'file', 'base'],
+        disabledReason: doc.assembly ? 'Open a part first' : undefined,
+        run: () => void importStepFile(),
+      },
       {
         id: 'create.sketch.dxf',
         title: 'Import DXF into a sketch',
@@ -2523,10 +2553,11 @@ export function Workspace({
               if (e.dataTransfer.types.includes('Files')) e.preventDefault();
             }}
             onDrop={(e) => {
-              const file = [...e.dataTransfer.files].find((f) => /\.dxf$/i.test(f.name));
+              const file = [...e.dataTransfer.files].find((f) => /\.(dxf|step|stp)$/i.test(f.name));
               if (!file) return;
               e.preventDefault();
-              void importDxfFile(file);
+              if (/\.dxf$/i.test(file.name)) void importDxfFile(file);
+              else void importStepFile(file);
             }}
             className={
               [feature && !editingSketch && 'props-open', returning && 'returning']
@@ -2729,6 +2760,9 @@ export function Workspace({
                 </p>
                 <p style={{ margin: '6px 0 0', fontSize: 'var(--text-md)', color: 'var(--muted)' }}>
                   Then extrude it into a solid.
+                </p>
+                <p style={{ margin: '4px 0 0', fontSize: 'var(--text-sm)', color: 'var(--muted)' }}>
+                  Or drop a STEP or DXF file here.
                 </p>
               </div>
             )}

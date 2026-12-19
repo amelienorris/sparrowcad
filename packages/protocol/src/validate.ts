@@ -119,6 +119,13 @@ export function validateRequest(req: unknown): string | null {
       return null;
     case 'hole':
       return checkHole(r);
+    case 'import':
+      if (r.format !== 'step') return 'import.format must be step';
+      if (!isStr(r.data)) return 'import.data must be the file as text';
+      if (r.up !== undefined && !['X', 'Y', 'Z'].includes(r.up as string))
+        return 'import.up must be X, Y or Z';
+      if (!isOptName(r.name)) return 'import.name must be a name without |, # or &';
+      return null;
     case 'compose': {
       if (!Array.isArray(r.parts) || !r.parts.length)
         return 'compose.parts must list at least one part';

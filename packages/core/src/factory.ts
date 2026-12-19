@@ -12,6 +12,7 @@ import {
   type DraftFeature,
   type ThreadFeature,
   type BulgeFeature,
+  type ImportFeature,
   type HoleFeature,
   type PatternFeature,
   type MirrorFeature,
@@ -166,6 +167,17 @@ export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
 /** An M8-coarse 1.25 mm pitch thread, faces still to pick. */
 export function thread(doc: SparrowDocument, pitch = 1.25): ThreadFeature {
   return { id: newId(), type: 'thread', name: nextName(doc, 'thread'), pitch, faces: [] };
+}
+
+/** A STEP file as a base body, named after the file. */
+export function importStep(
+  doc: SparrowDocument,
+  file: string,
+  step: string,
+  up: ImportFeature['up'] = 'Z',
+): ImportFeature {
+  const name = file.replace(/\.(step|stp)$/i, '').trim() || nextName(doc, 'import');
+  return { id: newId(), type: 'import', name, file, step, up };
 }
 
 /** A 5 mm bulge, faces still to pick. */
