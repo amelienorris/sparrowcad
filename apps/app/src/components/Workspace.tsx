@@ -1874,7 +1874,7 @@ export function Workspace({
       },
       {
         id: 'file.drawing',
-        title: 'Make a drawing',
+        title: doc.drawing ? 'Open the drawing' : 'Make a drawing',
         group: 'File',
         keywords: ['2d', 'drawing', 'pdf', 'dxf', 'print', 'blueprint', 'views', 'sheet', 'laser'],
         disabledReason: canDraw ? undefined : doc.assembly ? 'Insert a part first' : needsSolid,
@@ -3051,6 +3051,18 @@ export function Workspace({
               >
                 <Icon name="measure" />
               </button>
+              {doc.drawing && (
+                <button
+                  className="btn icon"
+                  data-ui-id="viewport.drawing"
+                  aria-label="Open the drawing"
+                  title="Open the drawing"
+                  disabled={!canDraw}
+                  onClick={() => setDrawingOpen(true)}
+                >
+                  <Icon name="drawing" />
+                </button>
+              )}
               <button
                 className="btn icon"
                 data-ui-id="viewport.fit"
@@ -3365,6 +3377,7 @@ export function Workspace({
           onClose={closeDrawing}
           onError={setError}
           onExported={() => learn(['drawing'])}
+          onSettings={(drawing) => run({ type: 'drawing.set', drawing })}
         />
       )}
       {skillsOpen && (

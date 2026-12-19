@@ -19,6 +19,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `shell`      | `shape`, `thickness`, `faces` to open             | `shape`                                       |
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset`    | `shape`                                       |
 | `offset`     | `shape`, `faces`, `distance`                      | `shape` (same face names)                     |
+| `defeature`  | `shape`, `faces`                                  | `shape` (the rest keep their names)           |
 | `thread`     | `shape`, `face` (round), `pitch`, `leadIn`?       | `shape`                                       |
 | `bulge`      | `shape`, `face` (flat, no holes), `height`        | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector             | `shape`                                       |
@@ -65,6 +66,10 @@ tool and pass it to `cut`.
 `offset` moves the named faces along their normals by `distance` mm, out of
 the material when positive. Faces tangent to a named face move with it, so a
 round stays tangent; a bore grows or shrinks about its axis.
+
+`defeature` takes the named faces out and closes the gap by extending the
+faces around them, so rounds, chamfers, holes and bosses disappear. The faces
+that are left keep their names.
 
 `draft` tilts the named faces by `angle` degrees so the part pulls out of a
 mould along the normal of `plane`. Each face keeps its section where it

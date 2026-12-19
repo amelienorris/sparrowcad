@@ -9,7 +9,14 @@ import {
   type SurfaceData,
   type Vec3 as OcctVec3,
 } from 'occt-wasm';
-import { HASH_BOUND, carryNames, edgeNames, historyGroups, resolveEdges } from './naming.js';
+import {
+  HASH_BOUND,
+  carryNames,
+  dedupe,
+  edgeNames,
+  historyGroups,
+  resolveEdges,
+} from './naming.js';
 import {
   PROTOCOL_VERSION,
   holeOutline,
@@ -50,6 +57,7 @@ const OPS: GeometryOp[] = [
   'shell',
   'draft',
   'offset',
+  'defeature',
   'thread',
   'bulge',
   'hole',
@@ -160,6 +168,8 @@ export class OcctGeometryService {
         return { shape: this.draft(req) };
       case 'offset':
         return { shape: this.offset(req) };
+      case 'defeature':
+        return { shape: this.defeature(req) };
       case 'thread':
         return { shape: this.thread(req) };
       case 'bulge':
@@ -786,6 +796,58 @@ export class OcctGeometryService {
       return this.keep(out, [...srcNames]);
     } finally {
       for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /**
+   * Takes faces out and closes the gap from the faces around them. The kernel
+   * gives no history, so each face that is left is named after the input face
+   * of the same kind whose centre lies on it: the faces that grew to close the
+   * gap still pass through their old centres.
+   */
+  private defeature(req: RequestOf<'defeature'>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    const temp: ShapeHandle[] = [...faces];
+    try {
+      let out: ShapeHandle;
+      try {
+        out = this.k.defeature(
+          src,
+          positions.map((i) => faces[i]!),
+          1e-6,
+        );
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `defeature failed: ${(e as Error).message}`);
+      }
+      const gone = new Set(positions);
+      const kept = faces
+        .map((f, i) => ({ i, f }))
+        .filter(({ i }) => !gone.has(i))
+        .map(({ i, f }) => {
+          const c = this.k.getSurfaceCenterOfMass(f);
+          const v = this.k.makeVertex(c.x, c.y, c.z);
+          temp.push(v);
+          return { name: srcNames[i]!, kind: this.k.surfaceType(f), v };
+        });
+      const result = this.k.getSubShapes(out, 'face');
+      temp.push(...result);
+      const used = new Set<string>();
+      const names = result.map((r) => {
+        const kind = this.k.surfaceType(r);
+        const hit = kept.find(
+          (k) => !used.has(k.name) && k.kind === kind && this.k.distanceBetween(k.v, r) < 1e-6,
+        );
+        if (!hit) return 'defeature/face';
+        used.add(hit.name);
+        return hit.name;
+      });
+      return this.keep(out, dedupe(this.k, out, 'face', names));
+    } finally {
+      for (const h of temp) this.k.release(h);
     }
   }
 

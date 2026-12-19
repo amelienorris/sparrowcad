@@ -161,6 +161,16 @@ export type GeometryRequest =
       distance: number;
     }
   /**
+   * Takes the named faces out of a shape and closes the gap by extending the
+   * faces around them: rounds, chamfers, holes or bosses disappear. The
+   * remaining faces keep their names.
+   */
+  | {
+      op: 'defeature';
+      shape: ShapeId;
+      faces: readonly string[];
+    }
+  /**
    * Drills round holes into a shape, square to a plane. Each starts `start` mm
    * along the plane normal and runs against the normal, or with it when
    * `flip`. The drill reaches 1 mm back past the start so the entry is clean.
@@ -359,6 +369,7 @@ export interface RequestResultMap {
   shell: ShapeResult;
   draft: ShapeResult;
   offset: ShapeResult;
+  defeature: ShapeResult;
   thread: ShapeResult;
   bulge: ShapeResult;
   hole: ShapeResult;

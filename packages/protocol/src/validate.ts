@@ -103,6 +103,11 @@ export function validateRequest(req: unknown): string | null {
       if (r.offset !== undefined && !isNum(r.offset)) return 'draft.offset must be a number';
       if (!isOptName(r.name)) return 'draft.name must be a name without |, # or &';
       return null;
+    case 'defeature':
+      if (!isStr(r.shape)) return 'defeature.shape must be a shape id';
+      if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
+        return 'defeature.faces must list at least one face name';
+      return null;
     case 'offset':
       if (!isStr(r.shape)) return 'offset.shape must be a shape id';
       if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
