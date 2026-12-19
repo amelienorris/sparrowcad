@@ -224,6 +224,9 @@ interface Round {
   length: number;
   /** A hole (material outside the surface) rather than a shaft or outside round. */
   concave: boolean;
+  /** The axis point level with the face's lowest end, and with its highest. */
+  start: V3;
+  end: V3;
 }
 
 /** Cylindrical faces, read from their vertex normals: all square to one axis, meeting on it. */
@@ -275,12 +278,44 @@ function rounds(mesh: Mesh): Round[] {
       const d = len(sub(flat(mesh.p(v)), centre));
       if (Math.abs(d - radius) > 1e-2 * Math.max(1, radius)) ok = false;
     }
-    if (ok) out.push({ face, radius, axis, length: hi - lo, concave });
+    if (ok)
+      out.push({
+        face,
+        radius,
+        axis,
+        length: hi - lo,
+        concave,
+        start: add(centre, scale(axis, lo)),
+        end: add(centre, scale(axis, hi)),
+      });
   }
   return out;
 }
 
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+/** A round (cylindrical) face of a built body, by its generated name. */
+export interface RoundFace {
+  name: string;
+  radius: number;
+  axis: V3;
+  start: V3;
+  end: V3;
+  concave: boolean;
+}
+
+/** Every round face of a mesh. Faces split into patches come back once per patch. */
+export function roundFaces(meshData: MeshData): RoundFace[] {
+  return rounds(new Mesh(meshData)).map((r) => ({
+    name: r.face.name,
+    radius: r.radius,
+    axis: r.axis,
+    start: r.start,
+    end: r.end,
+    concave: r.concave,
+  }));
+}
 
 /**
  * Checks a built body for one way of making it. Findings come back grouped by

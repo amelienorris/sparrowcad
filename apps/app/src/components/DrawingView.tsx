@@ -1,10 +1,11 @@
 import {
   SHEETS,
   drawingShape,
+  drawingViews,
+  threadCallouts,
   layoutDrawing,
   partsList,
   scaleLabel,
-  projectViews,
   sheetToDxf,
   sheetToPdf,
   sheetToSvg,
@@ -12,7 +13,9 @@ import {
   variantNames,
   zipFiles,
   type Rebuilder,
+  type SectionSpec,
   type SheetSize,
+  type ThreadCallout,
   type SparrowDocument,
   type ViewLines,
   type ViewName,
@@ -38,18 +41,30 @@ const today = () => new Date().toISOString().slice(0, 10);
 const titleOf = (doc: SparrowDocument, variant: string | null) =>
   variant ? `${doc.name} ${variant}` : doc.name;
 
-/** The four views of the document, as one variant of it. */
+type SectionAsk = { view: SectionSpec['view']; at?: number } | null;
+
+interface Drawn {
+  views: Record<ViewName, ViewLines>;
+  section?: SectionSpec;
+  /** How far the part reaches across the section plane, mm. */
+  span?: [number, number];
+  callouts: ThreadCallout[];
+}
+
+/** The four views of the document, as one variant of it, with any section and thread callouts. */
 async function drawVariant(
   doc: SparrowDocument,
   variant: string | null,
   rebuilder: Rebuilder,
   geometry: GeometryClient,
-): Promise<Record<ViewName, ViewLines> | null> {
+  section: SectionAsk,
+): Promise<Drawn | null> {
   const d = variant ? variantDocument(doc, variant, await getSolver()) : doc;
   const made = await drawingShape(d, rebuilder, geometry);
   if (!made) return null;
   try {
-    return await projectViews(geometry, made.shape);
+    const r = await drawingViews(geometry, made.shape, section ?? undefined);
+    return { ...r, callouts: made.mesh ? threadCallouts(d.part, made.mesh) : [] };
   } finally {
     if (made.release.length) void geometry.request({ op: 'release', shapes: made.release });
   }
@@ -75,7 +90,10 @@ export function DrawingView({
   onExported?: () => void;
 }) {
   const [size, setSize] = useState<SheetSize>(defaultSize);
-  const [views, setViews] = useState<Record<ViewName, ViewLines> | null>(null);
+  const [drawn, setDrawn] = useState<Drawn | null>(null);
+  const [section, setSection] = useState<SectionAsk>(null);
+  // What is typed in the section position box, applied on Enter or leaving it.
+  const [atDraft, setAtDraft] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,10 +108,10 @@ export function DrawingView({
   const docRef = useRef(doc);
   useEffect(() => {
     let live = true;
-    setViews(null);
+    setDrawn(null);
     void (async () => {
       try {
-        const v = await drawVariant(docRef.current, variant, rebuilder, geometry);
+        const v = await drawVariant(docRef.current, variant, rebuilder, geometry, section);
         if (!live) return;
         if (!v) {
           onError(
@@ -104,7 +122,8 @@ export function DrawingView({
           if (!variant) onClose();
           return;
         }
-        setViews(v);
+        setDrawn(v);
+        if (v.section) setAtDraft(String(Number(v.section.at.toFixed(2))));
       } catch (e) {
         if (live) {
           onError(`Could not make the drawing: ${e instanceof Error ? e.message : String(e)}`);
@@ -116,7 +135,7 @@ export function DrawingView({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rebuilder, geometry, variant]);
+  }, [rebuilder, geometry, variant, section]);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -129,15 +148,17 @@ export function DrawingView({
 
   const sheet = useMemo(
     () =>
-      views &&
+      drawn &&
       layoutDrawing({
         title: titleOf(doc, variant),
         size,
-        views,
+        views: drawn.views,
         bom: doc.assembly ? partsList(doc.assembly) : undefined,
         date: today(),
+        section: drawn.section,
+        callouts: drawn.callouts,
       }),
-    [views, size, doc, variant],
+    [drawn, size, doc, variant],
   );
   const svg = useMemo(() => sheet && sheetToSvg(sheet), [sheet]);
   const preview = useMemo(
@@ -145,6 +166,20 @@ export function DrawingView({
     [svg],
   );
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
+
+  /** Moves the cut to the typed position, kept inside the part. */
+  const applyAt = () => {
+    if (!section || !drawn?.span) return;
+    const v = Number(atDraft);
+    const [lo, hi] = drawn.span;
+    if (!Number.isFinite(v) || atDraft.trim() === '') {
+      setAtDraft(drawn.section ? String(Number(drawn.section.at.toFixed(2))) : '');
+      return;
+    }
+    const at = Math.min(hi - 0.01, Math.max(lo + 0.01, v));
+    if (drawn.section && Math.abs(drawn.section.at - at) < 1e-9) return;
+    setSection({ view: section.view, at });
+  };
 
   const exportAs = async (format: Format) => {
     if (!sheet || !svg) return;
@@ -174,10 +209,18 @@ export function DrawingView({
     try {
       const files: { name: string; data: Uint8Array }[] = [];
       for (const v of variants) {
-        const lines = await drawVariant(doc, v, rebuilder, geometry);
-        if (!lines) throw new Error(`${v} doesn't build. Fix it, then try again.`);
+        const ask = drawn?.section ?? section;
+        const got = await drawVariant(doc, v, rebuilder, geometry, ask);
+        if (!got) throw new Error(`${v} doesn't build. Fix it, then try again.`);
         const title = titleOf(doc, v);
-        const page = layoutDrawing({ title, size, views: lines, date: today() });
+        const page = layoutDrawing({
+          title,
+          size,
+          views: got.views,
+          date: today(),
+          section: got.section,
+          callouts: got.callouts,
+        });
         files.push({ name: `${safeName(title)} drawing.pdf`, data: sheetToPdf(page) });
       }
       const done = await saveFile(
@@ -267,6 +310,43 @@ export function DrawingView({
                 </option>
               ))}
             </select>
+          </label>
+        )}
+        <label
+          style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-md)' }}
+        >
+          Section
+          <select
+            data-ui-id="drawing.section"
+            value={section?.view ?? ''}
+            onChange={(e) => {
+              const view = e.target.value as SectionSpec['view'] | '';
+              setSection(view ? { view } : null);
+            }}
+            style={{ height: 32 }}
+          >
+            <option value="">None</option>
+            <option value="front">Front view</option>
+            <option value="right">Right view</option>
+          </select>
+        </label>
+        {section && drawn?.span && (
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-md)' }}
+            title={`Where the cut crosses ${section.view === 'front' ? 'Y' : 'X'}, ${Number(drawn.span[0].toFixed(2))} to ${Number(drawn.span[1].toFixed(2))} mm`}
+          >
+            at {section.view === 'front' ? 'Y' : 'X'}
+            <input
+              data-ui-id="drawing.section.at"
+              type="number"
+              step={0.5}
+              value={atDraft}
+              onChange={(e) => setAtDraft(e.target.value)}
+              onBlur={() => applyAt()}
+              onKeyDown={(e) => e.key === 'Enter' && applyAt()}
+              style={{ width: 72, height: 32 }}
+            />
+            mm
           </label>
         )}
         {sheet && (

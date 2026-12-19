@@ -162,6 +162,16 @@
   each run on a `CommandBus.preview` and solved; one is offered only if the
   mate then holds and no mate that held breaks. Delete is the fallback.
 
+- **Sections and thread callouts.** `drawingViews` can turn the front or
+  right view into SECTION A-A: the service cuts the near side away with an
+  extruded box (`sectionShape`), the cut shape is projected without hidden
+  lines, and `sectionOutline` intersects the body's mesh with the plane for
+  45° hatching. The cutting plane is drawn on the top view. `threadCallouts`
+  reads each thread feature's crest face from the mesh (`roundFaces`) and
+  names it ISO style, M8×1.25 - 6g on a shaft, M6×1 - 6H in a bore (the bore's
+  face is the minor diameter). A leader points at it in the view that sees
+  it end on, else side on.
+
 - **DXF into a sketch.** `importDxf` (`packages/core/src/sketch/dxf.ts`)
   reads ASCII DXF lines, arcs, circles, polylines with bulges, splines and
   ellipses, scaled to mm by `$INSUNITS`. Straight pieces are chained end to
