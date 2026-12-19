@@ -16,6 +16,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <TopExp_Explorer.hxx>
@@ -791,6 +792,31 @@ json Kernel::offset(const json& req) {
   if (subShapes(result, TopAbs_FACE).Extent() != static_cast<int>(src.faces.size()))
     throw ServiceError("CONSTRUCTION_FAILED", "offset failed: a face moved past its neighbours");
   Names names = src.faces;
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+/// Takes faces out and closes the gap from the faces around them.
+json Kernel::defeature(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  BRepAlgoAPI_Defeaturing op;
+  op.SetShape(src.shape);
+  for (int i : r.positions) op.AddFaceToRemove(faces(i + 1));
+  op.SetRunParallel(Standard_False);
+  op.SetToFillHistory(Standard_True);
+  op.Build();
+  if (!op.IsDone() || op.HasWarnings() || !BRepCheck_Analyzer(op.Shape()).IsValid())
+    throw ServiceError("CONSTRUCTION_FAILED", "defeature failed: the faces around them can't close the gap");
+  const TopoDS_Shape result = op.Shape();
+  Names names = carryNames(
+      op, result, {{src.shape, src.faces}},
+      [](const TopTools_IndexedMapOfShape&, std::vector<std::optional<std::string>>&) {}, "defeature/face");
   return {{"shape", keep(result, std::move(names))}};
 }
 
