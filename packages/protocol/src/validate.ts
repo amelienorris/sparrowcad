@@ -144,6 +144,24 @@ export function validateRequest(req: unknown): string | null {
       }
       return null;
     }
+    case 'move': {
+      if (!isStr(r.shape)) return 'move.shape must be a shape id';
+      if (!isVec3(r.position)) return 'move.position must be three numbers';
+      const q = r.rotation;
+      if (
+        !Array.isArray(q) ||
+        q.length !== 4 ||
+        !q.every(isNum) ||
+        Math.abs(Math.hypot(...q) - 1) > 1e-6
+      )
+        return 'move.rotation must be a unit quaternion x y z w';
+      return null;
+    }
+    case 'reflect':
+      if (!isStr(r.shape)) return 'reflect.shape must be a shape id';
+      if (r.plane !== 'XY' && r.plane !== 'XZ' && r.plane !== 'YZ')
+        return 'reflect.plane must be XY, XZ or YZ';
+      return null;
     case 'project': {
       if (!isStr(r.shape)) return 'project.shape must be a shape id';
       if (!isVec3(r.toward) || !isVec3(r.right))
@@ -166,6 +184,22 @@ export function validateRequest(req: unknown): string | null {
       return null;
     case 'measure':
       return isStr(r.shape) ? null : 'measure.shape must be a shape id';
+    case 'distance': {
+      if (!isStr(r.shape)) return 'distance.shape must be a shape id';
+      for (const k of ['a', 'b'] as const) {
+        const t = r[k];
+        const n = isObj(t) ? ['face', 'edge', 'point'].filter((f) => t[f] !== undefined) : [];
+        if (!isObj(t) || n.length !== 1)
+          return `distance.${k} must have one of face, edge or point`;
+        if (n[0] === 'point' ? !isVec3(t.point) : !isStr(t[n[0]!]))
+          return `distance.${k}.${n[0]} must be ${n[0] === 'point' ? 'three numbers' : 'a name'}`;
+      }
+      return null;
+    }
+    case 'thickness':
+      if (!isStr(r.shape)) return 'thickness.shape must be a shape id';
+      if (!isStr(r.face)) return 'thickness.face must be a face name';
+      return isVec3(r.at) ? null : 'thickness.at must be three numbers';
     case 'export':
       if (!isStr(r.shape)) return 'export.shape must be a shape id';
       return FORMATS.has(r.format as string) ? null : 'export.format must be step or stl';

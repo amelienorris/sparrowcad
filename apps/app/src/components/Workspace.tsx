@@ -7,10 +7,14 @@ import {
   type FocusEvent,
   type MouseEvent,
 } from 'react';
-import { GeometryClient, type MeshData } from '@sparrowcad/protocol';
+import { GeometryClient, PLANE_FRAMES, type MeshData } from '@sparrowcad/protocol';
 import {
   IDENTITY,
+  bodyAsPart,
   createAssembly,
+  deleteBody,
+  hideFaces,
+  mirroredPart,
   newId,
   chamfer as makeChamfer,
   shell as makeShell,
@@ -90,6 +94,8 @@ import {
   densityOf,
   importDxf,
   importStep,
+  DATUM_DIRECTIONS,
+  type DatumAxis,
 } from '@sparrowcad/core';
 import type { PolygonProfile, Vec2 } from '@sparrowcad/protocol';
 import { getSolver } from '../solver';
@@ -109,6 +115,7 @@ import {
 import { isLearner, type Prefs } from '../prefs';
 import { CoachMark } from './CoachMark';
 import { FeatureTree } from './FeatureTree';
+import { Bodies } from './Bodies';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
 import { Logo, ThemeToggle } from './ThemeToggle';
@@ -169,9 +176,14 @@ import {
 } from '../autosave';
 import type { SnapshotMeta } from '../recovery';
 import { RecoverBar } from './RecoverBar';
+import { MeasurePanel, type Pin } from './MeasurePanel';
+import { readPicks, samePick, type MeasurePick, type Reading } from '../measure';
+import type { MeasureLine } from './Viewport';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
+import { skinKey } from '../themes';
+import { AppearanceMenu } from './AppearanceMenu';
 
 const PLA_DENSITY = 1.24; // g/cm³
 /** Screens this small get the viewer instead of the editor. */
@@ -245,6 +257,8 @@ export function Workspace({
     start: Part;
   } | null>(null);
   const [selected, setSelected] = useState<Id | null>(null);
+  // Bodies hidden from the view; this is a view setting, not part of the document.
+  const [hiddenBodies, setHiddenBodies] = useState<ReadonlySet<string>>(new Set());
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
   const unsaved = savedDoc !== doc;
@@ -470,6 +484,79 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+
+  // Measure: up to two picks, measured exactly by the service; pins stay on screen.
+  const [measuring, setMeasuring] = useState(false);
+  const [measurePicks, setMeasurePicks] = useState<MeasurePick[]>([]);
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [pins, setPins] = useState<Pin[]>([]);
+  const measuredBody = result?.body ?? null;
+  useEffect(() => {
+    if (!measuredBody || !measurePicks.length) return setReading(null);
+    let live = true;
+    void readPicks(
+      (r) => geometry.request(r),
+      measuredBody.shape,
+      measuredBody.mesh,
+      measurePicks,
+    ).then((r) => live && setReading(r));
+    return () => {
+      live = false;
+    };
+  }, [geometry, measuredBody, measurePicks]);
+  // A pinned measurement follows the model: measured again after every rebuild.
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
+  useEffect(() => {
+    if (!measuredBody || !pinsRef.current.length) return;
+    let live = true;
+    const now = pinsRef.current;
+    void Promise.all(
+      now.map((p) =>
+        readPicks((r) => geometry.request(r), measuredBody.shape, measuredBody.mesh, p.picks),
+      ),
+    ).then((rs) => {
+      if (!live) return;
+      setPins((ps) =>
+        ps.map((p) => {
+          const i = now.findIndex((n) => n.key === p.key);
+          return i >= 0 ? { ...p, reading: rs[i]! } : p;
+        }),
+      );
+    });
+    return () => {
+      live = false;
+    };
+  }, [geometry, measuredBody]);
+  useEffect(() => {
+    if (!measuring) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (measurePicks.length) setMeasurePicks([]);
+      else setMeasuring(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [measuring, measurePicks]);
+  const pickMeasure = (p: MeasurePick) =>
+    setMeasurePicks((ps) =>
+      ps.some((q) => samePick(p, q))
+        ? ps.filter((q) => !samePick(p, q))
+        : ps.length >= 2
+          ? [p]
+          : [...ps, p],
+    );
+  const pinMeasure = () => {
+    if (!reading?.line) return;
+    setPins((ps) => [...ps, { key: `m${Date.now().toString(36)}`, picks: measurePicks, reading }]);
+    setMeasurePicks([]);
+  };
+  const measureLines: MeasureLine[] = [
+    ...pins.flatMap((p) =>
+      p.reading?.line ? [{ key: p.key, ...p.reading.line, pinned: true }] : [],
+    ),
+    ...(measuring && reading?.line ? [{ key: 'live', ...reading.line }] : []),
+  ];
   // The course under way: its progress is read from the rebuilt part, and
   // holds still while a rebuild is pending so steps don't flicker back.
   const course = COURSES.find((c) => c.id === courseId) ?? null;
@@ -519,6 +606,29 @@ export function Workspace({
             : [],
         )
       : [];
+
+  // The part's axes a revolve can turn round: those in its sketch's plane.
+  const datumAxes: DatumAxis[] =
+    revolveSketch?.type === 'sketch' && !revolveSketch.offset
+      ? (['X', 'Y', 'Z'] as const).filter(
+          (a) =>
+            Math.abs(
+              DATUM_DIRECTIONS[a].reduce(
+                (s, v, i) => s + v * PLANE_FRAMES[revolveSketch.plane].normal[i]!,
+                0,
+              ),
+            ) < 1e-9,
+        )
+      : [];
+
+  // Axes in the view: all three when switched on, else the one the selected feature turns round.
+  const usedAxis =
+    feature?.type === 'revolve' && feature.axis.kind === 'datum'
+      ? feature.axis.axis
+      : feature?.type === 'pattern' && feature.kind === 'circular'
+        ? feature.axis
+        : undefined;
+  const shownAxes: DatumAxis[] = prefs.axes ? ['X', 'Y', 'Z'] : usedAxis ? [usedAxis] : [];
 
   // A pattern repeats the selected feature, or else the last one it can repeat.
   const seed =
@@ -920,6 +1030,15 @@ export function Workspace({
       fileHandle.current = r.handle;
       setSavedDoc(doc);
       setOnDisk(true);
+    } catch (e) {
+      setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  /** Saves the part's opposite hand as a new part; this part stays as it is. */
+  const saveMirrored = async () => {
+    try {
+      const r = await saveDocument(mirroredPart(doc), [], null);
+      if (r) setNotice(`Saved ${r.name}`);
     } catch (e) {
       setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -1361,6 +1480,17 @@ export function Workspace({
         keywords: ['download', 'spcad', 'keep'],
         run: () => void save(),
       },
+      ...(!doc.assembly && hasBody
+        ? [
+            {
+              id: 'file.mirrorPart',
+              title: 'Save a mirrored copy',
+              group: 'File' as const,
+              keywords: ['mirror part', 'opposite hand', 'left', 'right', 'handed', 'flip'],
+              run: () => void saveMirrored(),
+            },
+          ]
+        : []),
       ...(doc.assembly
         ? [
             {
@@ -1431,6 +1561,25 @@ export function Workspace({
             : 'Add a feature first',
         run: () => void copyShareLink(),
       },
+      {
+        id: 'view.measure',
+        title: measuring ? 'Stop measuring' : 'Measure',
+        group: 'View',
+        keywords: ['distance', 'ruler', 'angle', 'thickness', 'wall', 'gap', 'size', 'length'],
+        disabledReason: hasBody ? undefined : 'Make a solid first',
+        run: () => setMeasuring((m) => !m),
+      },
+      ...(pins.length
+        ? [
+            {
+              id: 'view.unpin',
+              title: 'Clear pinned measurements',
+              group: 'View' as const,
+              keywords: ['measure', 'remove', 'dimensions'],
+              run: () => setPins([]),
+            },
+          ]
+        : []),
       {
         id: 'file.recover',
         title: 'Recover an earlier autosave',
@@ -1690,6 +1839,13 @@ export function Workspace({
         run: () => onPrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' }),
       },
       {
+        id: 'view.axes',
+        title: prefs.axes ? 'Hide the X, Y and Z axes' : 'Show the X, Y and Z axes',
+        group: 'View',
+        keywords: ['datum', 'axis', 'origin', 'revolve round', 'pattern round'],
+        run: () => onPrefs({ axes: !prefs.axes }),
+      },
+      {
         id: 'view.settings',
         title: 'Experience settings',
         group: 'View',
@@ -1748,6 +1904,22 @@ export function Workspace({
   useEffect(() => {
     if (picking && picking.id !== selected && !picking.id.startsWith('strength:')) setPicking(null);
   }, [picking, selected]);
+  const bodyList = useMemo(() => result?.bodies ?? [], [result]);
+  // The body as shown: without the faces of hidden bodies.
+  const shownMesh = useMemo(() => {
+    const m = result?.body?.mesh;
+    if (!m) return null;
+    const off = bodyList.filter((b) => hiddenBodies.has(b.id)).flatMap((b) => b.faces);
+    return hideFaces(m, new Set(off));
+  }, [result, bodyList, hiddenBodies]);
+  const saveBody = async (id: string) => {
+    try {
+      const r = await saveDocument(bodyAsPart(doc, bodyList, id), [], null);
+      if (r) setNotice(`Saved ${r.name}`);
+    } catch (e) {
+      setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   // A new body makes the last strength result stale.
   const bodyMesh = result?.body?.mesh ?? null;
   useEffect(() => {
@@ -2144,6 +2316,7 @@ export function Workspace({
             mesh={result?.body?.mesh ?? null}
             profiles={[]}
             theme={prefs.theme}
+            skin={skinKey(prefs)}
             mouse={prefs.mouse}
             fitKey={fitKey}
             stale={building}
@@ -2506,6 +2679,7 @@ export function Workspace({
           >
             <Icon name="settings" />
           </button>
+          <AppearanceMenu prefs={prefs} onPrefs={onPrefs} />
           <ThemeToggle theme={prefs.theme} onChange={(theme) => onPrefs({ theme })} />
         </div>
       </header>
@@ -2542,11 +2716,30 @@ export function Workspace({
               onRename={(id, name) => run({ type: 'feature.rename', id, name })}
               onSetVariable={(name, expr) => run({ type: 'variable.set', name, expr })}
               onRunVariables={(commands, label) => run(commands, label)}
+              axesShown={prefs.axes}
+              onToggleAxes={() => onPrefs({ axes: !prefs.axes })}
               onEdit={(id) => {
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
               }}
-            />
+            >
+              <Bodies
+                bodies={bodyList}
+                hidden={hiddenBodies}
+                onToggle={(id) =>
+                  setHiddenBodies((s) => {
+                    const n = new Set(s);
+                    if (!n.delete(id)) n.add(id);
+                    return n;
+                  })
+                }
+                onDelete={(id) => {
+                  const f = deleteBody(doc, id);
+                  run({ type: 'feature.add', feature: f }, `Add ${f.name}`);
+                }}
+                onSave={(id) => void saveBody(id)}
+              />
+            </FeatureTree>
           </div>
           <main
             onDragOver={(e) => {
@@ -2572,7 +2765,7 @@ export function Workspace({
             }}
           >
             <Viewport
-              mesh={picking?.mesh ?? result?.body?.mesh ?? null}
+              mesh={picking?.mesh ?? shownMesh}
               picking={
                 picking && {
                   kind: picking.kind,
@@ -2588,10 +2781,11 @@ export function Workspace({
               }
               profiles={profiles}
               theme={prefs.theme}
+              skin={skinKey(prefs)}
               mouse={prefs.mouse}
               fitKey={fitKey}
               stale={building}
-              anchor={context.length ? anchor : null}
+              anchor={context.length && !measuring ? anchor : null}
               contextBar={
                 context.length > 0 && (
                   <div
@@ -2624,9 +2818,17 @@ export function Workspace({
               paths={cncOpen && !picking ? (cam.result?.cuts ?? null) : null}
               planes={splitOpen && !picking ? splitPlanes : null}
               blamed={blamedEdges}
+              axes={shownAxes}
               keys={!editingSketch && !picking}
+              measure={
+                measuring && !picking && !editingSketch
+                  ? { picks: measurePicks, onPick: pickMeasure }
+                  : null
+              }
+              lines={picking || editingSketch ? [] : measureLines}
               onEmptyClick={() => {
                 if (picking) return;
+                if (measuring) return setMeasurePicks([]);
                 setSelected(null);
                 setTreeOpen(false);
               }}
@@ -2646,6 +2848,17 @@ export function Workspace({
                   setPreview(null);
                   setHiddenIntents((h) => new Set(h).add(feature!.id));
                 }}
+              />
+            )}
+            {measuring && !picking && !editingSketch && (
+              <MeasurePanel
+                picks={measurePicks}
+                reading={reading}
+                pins={pins}
+                onPin={pinMeasure}
+                onUnpin={(key) => setPins((ps) => ps.filter((p) => p.key !== key))}
+                onClear={() => setMeasurePicks([])}
+                onClose={() => setMeasuring(false)}
               />
             )}
             <button
@@ -2724,8 +2937,25 @@ export function Workspace({
             )}
             <div
               className="vp-fit"
-              style={{ position: 'absolute', right: 16, top: 'calc(var(--toolbar-h) + 12px)' }}
+              style={{
+                position: 'absolute',
+                right: 16,
+                top: 'calc(var(--toolbar-h) + 12px)',
+                display: 'flex',
+                gap: 6,
+              }}
             >
+              <button
+                className="btn icon"
+                data-ui-id="viewport.measure"
+                aria-label="Measure"
+                aria-pressed={measuring}
+                title="Measure"
+                disabled={!hasBody}
+                onClick={() => setMeasuring((m) => !m)}
+              >
+                <Icon name="measure" />
+              </button>
               <button
                 className="btn icon"
                 data-ui-id="viewport.fit"
@@ -2882,6 +3112,7 @@ export function Workspace({
               flat={sheetFlat}
               onExportFlat={() => void exportFlat()}
               axisLines={axisLines}
+              datumAxes={datumAxes}
               sketchNames={part.features
                 .slice(
                   0,

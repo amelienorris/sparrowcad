@@ -32,10 +32,13 @@ import {
   type RequestOf,
   type ShapeId,
   type Vec3,
+  type MeasureTarget,
 } from '@sparrowcad/protocol';
 
 const OPS: GeometryOp[] = [
   'hello',
+  'move',
+  'reflect',
   'extrude',
   'revolve',
   'loft',
@@ -54,6 +57,8 @@ const OPS: GeometryOp[] = [
   'project',
   'tessellate',
   'measure',
+  'distance',
+  'thickness',
   'export',
   'release',
 ];
@@ -158,6 +163,25 @@ export class OcctGeometryService {
         return { shape: this.bulge(req) };
       case 'hole':
         return { shape: this.hole(req) };
+      case 'move':
+        return {
+          shape: this.keep(
+            this.k.located(this.get(req.shape), placementMatrix(req.position, req.rotation)),
+            [...this.names(req.shape)],
+          ),
+        };
+      case 'reflect': {
+        const n = {
+          x: req.plane === 'YZ' ? 1 : 0,
+          y: req.plane === 'XZ' ? 1 : 0,
+          z: req.plane === 'XY' ? 1 : 0,
+        };
+        return {
+          shape: this.keep(this.k.mirror(this.get(req.shape), { x: 0, y: 0, z: 0 }, n), [
+            ...this.names(req.shape),
+          ]),
+        };
+      }
       case 'compose':
         return { shape: this.compose(req) };
       case 'import':
@@ -172,8 +196,13 @@ export class OcctGeometryService {
         return {
           volume: this.k.getVolume(s),
           bbox: { min: [b.xmin, b.ymin, b.zmin], max: [b.xmax, b.ymax, b.zmax] },
+          solids: this.k.subShapeCount(s, 'solid'),
         };
       }
+      case 'distance':
+        return this.distance(req);
+      case 'thickness':
+        return this.thickness(req);
       case 'export': {
         const s = this.get(req.shape);
         if (req.format === 'step') {
@@ -1100,6 +1129,87 @@ export class OcctGeometryService {
     return result;
   }
 
+  private distance(req: RequestOf<'distance'>): RequestResultMap['distance'] {
+    const src = this.get(req.shape);
+    const made: ShapeHandle[] = [];
+    try {
+      const pick = (t: MeasureTarget) => {
+        let h: ShapeHandle;
+        if ('point' in t) h = this.k.makeVertex(...t.point);
+        else if ('face' in t) {
+          const faces = this.k.getSubShapes(src, 'face');
+          made.push(...faces);
+          const { positions, missing } = resolveEdges(this.names(req.shape), [t.face]);
+          if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${t.face}`);
+          return faces[positions[0]!]!;
+        } else {
+          const edges = this.k.getSubShapes(src, 'edge');
+          made.push(...edges);
+          const all = edgeNames(this.k, src, this.names(req.shape));
+          const { positions, missing } = resolveEdges(all, [t.edge]);
+          if (missing.length) throw new ServiceError('NOT_FOUND', `missing edges: ${t.edge}`);
+          return edges[positions[0]!]!;
+        }
+        made.push(h);
+        return h;
+      };
+      const a = pick(req.a);
+      const b = pick(req.b);
+      const distance = this.k.distanceBetween(a, b);
+      // A plane by its normal, a line by its direction.
+      const dir = (t: MeasureTarget, h: ShapeHandle) => {
+        if ('face' in t) {
+          const d = this.k.surfaceData(h);
+          return d.kind === 'plane' ? { plane: true, v: d.normal } : null;
+        }
+        if ('edge' in t) {
+          const d = this.k.curveData(h);
+          return d.kind === 'line' ? { plane: false, v: d.direction } : null;
+        }
+        return null;
+      };
+      const da = dir(req.a, a);
+      const db = dir(req.b, b);
+      if (!da || !db) return { distance };
+      return { distance, angle: angleBetween(da, db) };
+    } finally {
+      for (const h of made) this.k.release(h);
+    }
+  }
+
+  private thickness(req: RequestOf<'thickness'>): RequestResultMap['thickness'] {
+    const src = this.get(req.shape);
+    const { positions, missing } = resolveEdges(this.names(req.shape), [req.face]);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${req.face}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      const face = faces[positions[0]!]!;
+      const { u, v } = this.k.uvFromPoint(face, xyz(req.at));
+      const n = this.k.surfaceNormal(face, u, v);
+      // surfaceNormal takes the face's orientation into account: it points out.
+      const len = Math.hypot(n.x, n.y, n.z) || 1;
+      const into: Vec3 = [-n.x / len, -n.y / len, -n.z / len];
+      const start: Vec3 = [
+        req.at[0] + into[0] * THICK_START,
+        req.at[1] + into[1] * THICK_START,
+        req.at[2] + into[2] * THICK_START,
+      ];
+      const hit = this.k.castRays(src, [
+        {
+          origin: xyz(start),
+          direction: xyz([into[0] * THICK_REACH, into[1] * THICK_REACH, into[2] * THICK_REACH]),
+        },
+      ])[0];
+      if (!hit) return { thickness: null };
+      return {
+        thickness: hit.distance + THICK_START,
+        exit: [hit.point.x, hit.point.y, hit.point.z],
+      };
+    } finally {
+      for (const f of faces) this.k.release(f);
+    }
+  }
+
   private tessellate(id: ShapeId, tolerance: number): MeshData {
     const s = this.get(id);
     const faces = this.names(id);
@@ -1178,6 +1288,25 @@ function importTurn(up: 'X' | 'Y' | 'Z'): number[] | null {
   if (up === 'Y') return [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
   if (up === 'X') return [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0];
   return null;
+}
+
+/** A thickness ray starts this far inside the face, so it can't hit the face it leaves. */
+const THICK_START = 1e-4;
+const THICK_REACH = 1e6;
+
+/**
+ * Degrees from 0 to 90 between two planes (by normal) or lines (by
+ * direction), or between a plane and a line.
+ */
+export function angleBetween(
+  a: { plane: boolean; v: OcctVec3 },
+  b: { plane: boolean; v: OcctVec3 },
+): number {
+  const la = Math.hypot(a.v.x, a.v.y, a.v.z);
+  const lb = Math.hypot(b.v.x, b.v.y, b.v.z);
+  const cos = Math.min(1, Math.abs(a.v.x * b.v.x + a.v.y * b.v.y + a.v.z * b.v.z) / (la * lb));
+  const deg = (Math.acos(cos) * 180) / Math.PI;
+  return a.plane === b.plane ? deg : 90 - deg;
 }
 
 /** A 3x4 row-major matrix from a position and a unit quaternion x y z w. */

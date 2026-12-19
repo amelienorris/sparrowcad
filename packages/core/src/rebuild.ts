@@ -14,6 +14,7 @@ import {
   type ShapeId,
   type EdgeSelector,
   type GeometryRequest,
+  type GeometryOp,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
@@ -22,6 +23,8 @@ import {
   activeFeatures,
   type ChamferFeature,
   type CutFeature,
+  DATUM_DIRECTIONS,
+  type DatumAxis,
   type ExtrudeFeature,
   type FilletFeature,
   type ShellFeature,
@@ -67,14 +70,56 @@ export interface RebuildResult {
   failed: Id | null;
   /** The body each feature started from, for picking its edges. */
   before: Map<Id, BodyRef>;
+  /** Every body of the part, in the order they were started. */
+  bodies: BodyInfo[];
   ms: number;
 }
 
 export interface BodyRef {
   shape: ShapeId;
   key: string;
+  /**
+   * The separate bodies, when the part has more than one; `shape` then holds
+   * them all side by side. Features that add or remove material work on each
+   * body by itself, so bodies that overlap never get mixed up.
+   */
+  parts?: BodyRef[];
+  /** The feature that started this body; it names the body. */
+  from?: Id;
 }
 type Body = BodyRef;
+
+/** One body of the part, for the bodies list. */
+export interface BodyInfo {
+  /** The feature that started it, then `#2`, `#3` when one feature started several. */
+  id: string;
+  name: string;
+  /** Generated names of its faces, to show or hide it in the full mesh. */
+  faces: string[];
+  volume: number;
+}
+
+/** Each body's id: the feature that started it, then `#2`, `#3` for more from the same one. */
+function bodyIds(parts: Body[]): string[] {
+  const seen = new Map<string, number>();
+  return parts.map((p) => {
+    const from = p.from ?? '';
+    const n = (seen.get(from) ?? 0) + 1;
+    seen.set(from, n);
+    return n > 1 ? `${from}#${n}` : from;
+  });
+}
+
+/** Names every body in `out` that has no name yet: new ones after `fid`, the rest after what they came from. */
+function stamp(out: Body | null, prev: Body | null, fid: Id): Body | null {
+  if (!out) return out;
+  if (out.parts) {
+    if (out.parts.every((p) => p.from)) return out;
+    return { ...out, parts: out.parts.map((p) => (p.from ? p : { ...p, from: fid })) };
+  }
+  if (out.from) return out;
+  return { ...out, from: prev?.from ?? prev?.parts?.[0]?.from ?? fid };
+}
 
 /**
  * Rebuilds a document's geometry through the geometry service.
@@ -90,6 +135,9 @@ export class Rebuilder {
   private queue: Promise<unknown> = Promise.resolve();
   /** Trial results behind size explanations, which take several kernel calls each. */
   private probes = new Map<string, unknown>();
+  private measures = new Map<string, MeasureResult>();
+  /** The top-level feature being built: it names any body it starts. */
+  private at: Id = '';
 
   constructor(
     private readonly geometry: GeometryClient,
@@ -152,7 +200,8 @@ export class Rebuilder {
         continue;
       }
       try {
-        body = await this.feature(doc, f, body, status);
+        this.at = f.id;
+        body = stamp(await this.feature(doc, f, body, status), body, f.id);
         status.set(f.id, { state: 'ok' });
       } catch (e) {
         failed = f;
@@ -173,6 +222,7 @@ export class Rebuilder {
       }
       out = { shape: body.shape, ...cached };
     }
+    const bodies = body ? await this.bodyList(doc, body) : [];
     await this.trim();
     return {
       doc,
@@ -180,6 +230,7 @@ export class Rebuilder {
       body: out,
       failed: failed?.id ?? null,
       before,
+      bodies,
       ms: performance.now() - t0,
     };
   }
@@ -190,6 +241,7 @@ export class Rebuilder {
     body: Body | null,
     status: Map<Id, FeatureStatus>,
   ): Promise<Body | null> {
+    if (body?.parts && (usesEdges(f) || usesFaces(f))) return this.perPart(doc, f, body, status);
     switch (f.type) {
       case 'sketch':
         return body;
@@ -201,12 +253,7 @@ export class Rebuilder {
             out = { shape: solid, key };
             continue;
           }
-          const prev: Body = out;
-          const fusedKey = `fuse:${prev.key}|${key}`;
-          const fused = await this.cached(fusedKey, () =>
-            this.geometry.request({ op: 'fuse', shapes: [prev.shape, solid] }),
-          );
-          out = { shape: fused, key: fusedKey };
+          out = await this.join(out, { shape: solid, key }, f.merge !== false);
         }
         return out;
       }
@@ -225,12 +272,7 @@ export class Rebuilder {
         const solid = await this.cached(key, () =>
           this.geometry.request({ op: 'loft', profiles, ruled: f.ruled, name: f.id }),
         );
-        if (!body) return { shape: solid, key };
-        const fusedKey = `fuse:${body.key}|${key}`;
-        const fused = await this.cached(fusedKey, () =>
-          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
-        );
-        return { shape: fused, key: fusedKey };
+        return this.join(body, { shape: solid, key }, true);
       }
       case 'sweep': {
         const outline = sketchOf(doc, { type: 'sweep', sketch: f.sketch }, status);
@@ -257,12 +299,7 @@ export class Rebuilder {
         const solid = await this.cached(key, () =>
           this.geometry.request({ op: 'sweep', profile, path, name: f.id }),
         );
-        if (!body) return { shape: solid, key };
-        const fusedKey = `fuse:${body.key}|${key}`;
-        const fused = await this.cached(fusedKey, () =>
-          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
-        );
-        return { shape: fused, key: fusedKey };
+        return this.join(body, { shape: solid, key }, true);
       }
       case 'sheet': {
         const side = sketchOf(doc, { type: 'sheet', sketch: f.sketch }, status);
@@ -296,17 +333,20 @@ export class Rebuilder {
             name: f.id,
           }),
         );
-        if (!body) return { shape: solid, key };
-        const fusedKey = `fuse:${body.key}|${key}`;
-        const fused = await this.cached(fusedKey, () =>
-          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
-        );
-        return { shape: fused, key: fusedKey };
+        return this.join(body, { shape: solid, key }, true);
       }
       case 'cut': {
         if (!body)
           throw new FriendlyError('There is no solid to cut yet.', 'Add an extrude above it.');
         const tools = await this.tools(doc, f, status);
+        if (body.parts)
+          return this.removeFromParts(
+            body,
+            (p) => `cut:${p.key}|${tools.map((t) => t.key).join('|')}`,
+            (p) => ({ op: 'cut', shape: p.shape, tools: tools.map((t) => t.solid) }),
+            CUT_SAYS,
+            !!f.keep,
+          );
         const key = `cut:${body.key}|${tools.map((t) => t.key).join('|')}`;
         const shape = await this.cached(key, () =>
           this.cut(
@@ -314,7 +354,40 @@ export class Rebuilder {
             tools.map((t) => t.solid),
           ),
         );
-        return { shape, key };
+        if (!f.keep) return { shape, key, from: body.from };
+        // What the cut took off is the body less what is left.
+        const pieceKey = `piece:${key}`;
+        const piece = await this.cached(pieceKey, () =>
+          this.geometry.request({ op: 'cut', shape: body.shape, tools: [shape] }),
+        );
+        return this.bodies([
+          { shape, key, from: body.from },
+          { shape: piece, key: pieceKey, from: f.id },
+        ]);
+      }
+      case 'mirrorPart': {
+        if (!body)
+          throw new FriendlyError('There is no solid to mirror yet.', 'Add an extrude above it.');
+        const flip = async (b: Body): Promise<Body> => {
+          if (b.parts) return this.bodies(await Promise.all(b.parts.map(flip)));
+          const key = `reflect:${b.key}|${f.plane}`;
+          const shape = await this.cached(key, () =>
+            this.geometry.request({ op: 'reflect', shape: b.shape, plane: f.plane }),
+          );
+          return { shape, key, from: b.from };
+        };
+        return flip(body);
+      }
+      case 'deleteBody': {
+        if (!body)
+          throw new FriendlyError('There is no body to delete yet.', 'Add an extrude above it.');
+        const parts = body.parts ?? [body];
+        const i = bodyIds(parts).indexOf(f.body);
+        if (i < 0)
+          throw new FriendlyError('That body is gone.', `Pick another body, or delete ${f.name}.`);
+        if (parts.length === 1)
+          throw new FriendlyError('A part needs at least one body.', `Delete ${f.name}.`);
+        return this.bodies(parts.filter((_, j) => j !== i));
       }
       case 'fillet': {
         if (!body)
@@ -375,18 +448,24 @@ export class Rebuilder {
           hole: spec,
           name: f.id,
         };
-        const key = `hole:${body.key}|${JSON.stringify({ ...req, shape: undefined })}`;
+        const spec2 = JSON.stringify({ ...req, shape: undefined });
+        if (body.parts)
+          return this.removeFromParts(
+            body,
+            (p) => `hole:${p.key}|${spec2}`,
+            (p) => ({ ...req, shape: p.shape }),
+            HOLE_SAYS,
+          );
+        const key = `hole:${body.key}|${spec2}`;
         const shape = await this.cached(key, () =>
-          this.checkRemoval(body.shape, this.geometry.request(req), {
-            all: ['The holes remove the whole body.', 'Make them smaller.'],
-            none: ['The hole misses the body.', 'Move the points over the body, or flip it.'],
-          }),
+          this.checkRemoval(body.shape, this.geometry.request(req), HOLE_SAYS),
         );
         return { shape, key };
       }
       case 'pattern': {
         if (!body)
           throw new FriendlyError('There is nothing to repeat yet.', 'Add an extrude above it.');
+        if (f.kind === 'circular' && f.axis) return this.turnedCopies(doc, f, f.axis, body, status);
         const moves = Array.from({ length: f.count - 1 }, (_, i) => patternMove(f, i + 1));
         return this.copies(doc, f, moves, body, status, (i) => `Copy ${i + 2}: `);
       }
@@ -526,15 +605,7 @@ export class Rebuilder {
     let out: Body | null = body;
     for (const [i, move] of moves.entries()) {
       for (const id of f.features) {
-        const seed = doc.part.features.find((x) => x.id === id);
-        if (!seed || !usesSketch(seed) || seed.type === 'revolve')
-          throw new FriendlyError('A repeated feature is gone.', 'Pick the features again.');
-        const st = status.get(seed.id);
-        if (st?.state !== 'ok')
-          throw new FriendlyError(
-            `${seed.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'not built'}.`,
-            `Fix or unsuppress ${seed.name}.`,
-          );
+        const seed = this.seed(doc, id, status);
         const sketch = doc.part.features.find((x) => x.id === seed.sketch);
         if (sketch?.type !== 'sketch')
           throw new FriendlyError('Its sketch is missing.', `Fix ${seed.name}.`);
@@ -558,6 +629,67 @@ export class Rebuilder {
       }
     }
     return out;
+  }
+
+  /**
+   * A circular pattern round one of the part's axes. Each copy turns the
+   * body back by its angle, adds the seed features as drawn, and turns the
+   * result forward again, so holes and cuts work the same as anywhere else.
+   */
+  private async turnedCopies(
+    doc: SparrowDocument,
+    f: PatternFeature,
+    axis: DatumAxis,
+    body: Body,
+    status: Map<Id, FeatureStatus>,
+  ): Promise<Body | null> {
+    const step = f.angle >= 360 ? 360 / f.count : f.angle / (f.count - 1);
+    let out: Body = body;
+    for (let n = 1; n < f.count; n++) {
+      const turn = async (from: Body, deg: number): Promise<Body> => {
+        if (from.parts) return this.bodies(await Promise.all(from.parts.map((p) => turn(p, deg))));
+        const key = `move:${from.key}|${axis}|${deg}`;
+        const t = (deg * Math.PI) / 180 / 2;
+        const [x, y, z] = DATUM_DIRECTIONS[axis];
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'move',
+            shape: from.shape,
+            position: [0, 0, 0],
+            rotation: [x * Math.sin(t), y * Math.sin(t), z * Math.sin(t), Math.cos(t)],
+          }),
+        );
+        return { shape, key, from: from.from };
+      };
+      let turned: Body | null = await turn(out, -step * n);
+      for (const id of f.features) {
+        const seed = this.seed(doc, id, status);
+        const copy = { ...seed, id: `${seed.id}.${f.id}.${n}` } as Feature;
+        try {
+          turned = await this.feature(doc, copy, turned, status);
+        } catch (e) {
+          if (e instanceof FriendlyError)
+            throw new FriendlyError(`Copy ${n + 1}: ` + e.message, e.hint);
+          throw e;
+        }
+      }
+      out = await turn(turned!, step * n);
+    }
+    return out;
+  }
+
+  /** A feature a pattern or mirror repeats, checked to be built. */
+  private seed(doc: SparrowDocument, id: Id, status: Map<Id, FeatureStatus>) {
+    const seed = doc.part.features.find((x) => x.id === id);
+    if (!seed || !usesSketch(seed) || seed.type === 'revolve')
+      throw new FriendlyError('A repeated feature is gone.', 'Pick the features again.');
+    const st = status.get(seed.id);
+    if (st?.state !== 'ok')
+      throw new FriendlyError(
+        `${seed.name} is ${st?.state === 'suppressed' ? 'suppressed' : 'not built'}.`,
+        `Fix or unsuppress ${seed.name}.`,
+      );
+    return seed;
   }
 
   /** Extrudes each closed region of a feature's sketch, named after the feature. */
@@ -618,11 +750,178 @@ export class Rebuilder {
    * Cuts the tools out of a body. A cut that removes nothing or everything
    * fails, so the person hears about it instead of seeing no change.
    */
+  /** The part's bodies, named after the features that started them. */
+  private async bodyList(doc: SparrowDocument, body: Body): Promise<BodyInfo[]> {
+    const names = new Map(doc.part.features.map((f) => [f.id, f.name]));
+    const parts = body.parts ?? [body];
+    const ids = bodyIds(parts);
+    const out: BodyInfo[] = [];
+    for (const [i, p] of parts.entries()) {
+      const [mesh, measure] = await Promise.all([this.mesh(p), this.measureOf(p)]);
+      const [from, n] = ids[i]!.split('#') as [string, string | undefined];
+      const name = names.get(from) ?? 'Body';
+      out.push({
+        id: ids[i]!,
+        name: n ? `${name} (${n})` : name,
+        faces: mesh.faceNames,
+        volume: measure.volume,
+      });
+    }
+    return out;
+  }
+
+  /** Measures a body once; bodies are measured again and again while merging. */
+  private async measureOf(b: Body): Promise<MeasureResult> {
+    const hit = this.meshCache.get(b.key)?.measure ?? this.measures.get(b.key);
+    if (hit) return hit;
+    const m = await this.geometry.request({ op: 'measure', shape: b.shape });
+    if (this.measures.size >= 256) this.measures.delete(this.measures.keys().next().value!);
+    this.measures.set(b.key, m);
+    return m;
+  }
+
+  /** Bodies side by side in one part, each kept whole: nothing is fused. */
+  private async bodies(list: Body[]): Promise<Body> {
+    const flat = list.flatMap((b) => b.parts ?? [b]);
+    if (flat.length === 1) return flat[0]!;
+    const key = `bodies:${flat.map((b) => b.key).join('|')}`;
+    const at = { position: [0, 0, 0] as const, rotation: [0, 0, 0, 1] as const };
+    const shape = await this.cached(key, () =>
+      this.geometry.request({ op: 'compose', parts: flat.map((b) => ({ shape: b.shape, ...at })) }),
+    );
+    return { shape, key, parts: flat };
+  }
+
+  /**
+   * Adds new material to the part. Merged, it fuses into every body it
+   * touches, and those become one; otherwise it is a body of its own.
+   */
+  private async join(body: Body | null, add: Body, merge: boolean): Promise<Body> {
+    if (!body) return add;
+    if (!merge) return this.bodies([body, add]);
+    const fuse = async (a: Body, b: Body): Promise<Body> => {
+      const key = `fuse:${a.key}|${b.key}`;
+      const shape = await this.cached(key, () =>
+        this.geometry.request({ op: 'fuse', shapes: [a.shape, b.shape] }),
+      );
+      // Merged, the body keeps the name of the one it joined.
+      return { shape, key, from: a.from ?? b.from };
+    };
+    if (!body.parts) return fuse(body, add);
+    const solids = async (b: Body) => (await this.measureOf(b)).solids ?? 1;
+    let acc = add;
+    const apart: Body[] = [];
+    for (const p of body.parts) {
+      const both = await fuse(p, acc);
+      // Fewer solids than the two had: they touched and are one body now.
+      if ((await solids(both)) < (await solids(p)) + (await solids(acc)))
+        acc = { ...both, from: acc === add ? p.from : acc.from };
+      else apart.push(p);
+    }
+    return this.bodies([...apart, acc]);
+  }
+
+  /**
+   * Takes material away from each body by itself: a cut or holes. A body the
+   * tool misses stays as it is; one it removes whole is gone. With `keep`,
+   * what came off each body becomes a body of its own.
+   */
+  private async removeFromParts(
+    body: Body,
+    keyOf: (p: Body) => string,
+    run: (p: Body) => GeometryRequest,
+    say: Says,
+    keep = false,
+  ): Promise<Body> {
+    const out: Body[] = [];
+    let changed = false;
+    for (const p of body.parts!) {
+      const key = keyOf(p);
+      const shape = await this.cached(
+        key,
+        () => this.geometry.request(run(p)) as Promise<{ shape: ShapeId }>,
+      );
+      const before = (await this.measureOf(p)).volume;
+      const after = await this.measureOf({ shape, key }).catch(() => null);
+      if (!after || after.volume < 1e-9) {
+        changed = true;
+        if (keep) out.push(p);
+        continue;
+      }
+      if (Math.abs(before - after.volume) <= 1e-9 * Math.max(1, before)) {
+        out.push(p);
+        continue;
+      }
+      changed = true;
+      out.push({ shape, key, from: p.from });
+      if (keep) {
+        const pieceKey = `piece:${key}`;
+        const piece = await this.cached(pieceKey, () =>
+          this.geometry.request({ op: 'cut', shape: p.shape, tools: [shape] }),
+        );
+        out.push({ shape: piece, key: pieceKey, from: this.at });
+      }
+    }
+    if (!changed) throw new FriendlyError(...say.none);
+    if (!out.length) throw new FriendlyError(...say.all);
+    return this.bodies(out);
+  }
+
+  /**
+   * An edge or face feature on a part with several bodies: each body gets
+   * the picks that are on it. Picks on no body are reported as missing.
+   */
+  private async perPart(
+    doc: SparrowDocument,
+    f: Feature,
+    body: Body,
+    status: Map<Id, FeatureStatus>,
+  ): Promise<Body> {
+    const out: Body[] = [];
+    const found = new Set<string>();
+    for (const p of body.parts!) {
+      const mesh = await this.mesh(p);
+      let mine: Feature = f;
+      if (usesEdges(f) && f.edges.kind === 'names') {
+        const has = new Set(mesh.edgeNames);
+        const names = f.edges.names.filter((n) => has.has(n));
+        names.forEach((n) => found.add(n));
+        mine = { ...f, edges: { kind: 'names', names } };
+        if (!names.length) {
+          out.push(p);
+          continue;
+        }
+      } else if (usesFaces(f)) {
+        const has = new Set(mesh.faceNames);
+        const faces = f.faces.filter((n) => has.has(n));
+        faces.forEach((n) => found.add(n));
+        mine = { ...f, faces };
+        if (!faces.length) {
+          out.push(p);
+          continue;
+        }
+      }
+      out.push({ ...(await this.feature(doc, mine, p, status))!, from: p.from });
+    }
+    const picked = usesEdges(f)
+      ? f.edges.kind === 'names'
+        ? f.edges.names
+        : []
+      : usesFaces(f)
+        ? f.faces
+        : [];
+    const missing = picked.filter((n) => !found.has(n));
+    if (missing.length)
+      throw new GeometryServiceError(
+        'NOT_FOUND',
+        `missing ${usesEdges(f) ? 'edges' : 'faces'}: ${missing.join(', ')}`,
+        f.type as GeometryOp,
+      );
+    return this.bodies(out);
+  }
+
   private cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
-    return this.checkRemoval(shape, this.geometry.request({ op: 'cut', shape, tools }), {
-      all: ['The cut removes the whole body.', 'Make the sketch smaller.'],
-      none: ['The cut misses the body.', 'Flip the direction or move the sketch over the body.'],
-    });
+    return this.checkRemoval(shape, this.geometry.request({ op: 'cut', shape, tools }), CUT_SAYS);
   }
 
   /** Fails when an operation that removes material removed none, or all of it. */
@@ -1078,6 +1377,16 @@ export function holeCenters(sketch: SketchFeature): HoleCenter[] {
     .map((p) => ({ at: [p.x, p.y], tag: p.id }));
 }
 
+type Says = { all: [string, string]; none: [string, string] };
+const CUT_SAYS: Says = {
+  all: ['The cut removes the whole body.', 'Make the sketch smaller.'],
+  none: ['The cut misses the body.', 'Flip the direction or move the sketch over the body.'],
+};
+const HOLE_SAYS: Says = {
+  all: ['The holes remove the whole body.', 'Make them smaller.'],
+  none: ['The hole misses the body.', 'Move the points over the body, or flip it.'],
+};
+
 /** Trials of one edge at a time stop past this many edges. */
 const MAX_EDGE_TRIALS = 40;
 
@@ -1103,6 +1412,17 @@ export function suggestFillet(m: MeasureResult): number {
 
 /** The axis a revolve turns round, in sketch coordinates. */
 function revolveAxis(sketch: SketchFeature, axis: RevolveAxis): Axis2 {
+  if (axis.kind === 'datum') {
+    const d = DATUM_DIRECTIONS[axis.axis];
+    const { u, v, normal } = PLANE_FRAMES[sketch.plane];
+    const dot = (a: readonly number[]) => a[0]! * d[0] + a[1]! * d[1] + a[2]! * d[2];
+    if (Math.abs(dot(normal)) > 1e-9 || Math.abs(sketch.offset ?? 0) > 1e-9)
+      throw new FriendlyError(
+        `The ${axis.axis} axis is not in ${sketch.name}'s plane.`,
+        'Pick an axis that lies in the sketch plane.',
+      );
+    return { origin: [0, 0], direction: [dot(u), dot(v)] };
+  }
   if (axis.kind === 'horizontal') return { origin: [0, 0], direction: [1, 0] };
   if (axis.kind === 'vertical') return { origin: [0, 0], direction: [0, 1] };
   const line = sketch.sketch.geometry.find((g) => g.id === axis.line);

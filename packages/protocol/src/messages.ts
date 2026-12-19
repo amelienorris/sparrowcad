@@ -213,6 +213,26 @@ export type GeometryRequest =
    */
   | { op: 'import'; format: 'step'; data: string; up?: ImportUp; name?: string }
   /**
+   * A copy of a shape moved by a placement: a position in mm and a unit
+   * quaternion, x y z w, turning round the origin first. Face names stay the
+   * same, so features can work on a part turned to face them.
+   */
+  | {
+      op: 'move';
+      shape: ShapeId;
+      position: Vec3;
+      rotation: readonly [number, number, number, number];
+    }
+  /**
+   * The opposite-hand copy of a shape: reflected across a standard plane
+   * through the origin. Face names stay the same.
+   */
+  | {
+      op: 'reflect';
+      shape: ShapeId;
+      plane: PlaneId;
+    }
+  /**
    * A hidden-line view of a shape, for drawings. `toward` points from the
    * model to the viewer and `right` is the view's x axis, square to it. Lines
    * come back flat: x along `right`, y along `toward` × `right`.
@@ -220,6 +240,17 @@ export type GeometryRequest =
   | { op: 'project'; shape: ShapeId; toward: Vec3; right: Vec3; tolerance?: number }
   | { op: 'tessellate'; shape: ShapeId; tolerance?: number }
   | { op: 'measure'; shape: ShapeId }
+  /**
+   * The shortest distance between two things on a shape, exact (not from the
+   * mesh). Adds the angle between them when both are flat faces or straight
+   * edges.
+   */
+  | { op: 'distance'; shape: ShapeId; a: MeasureTarget; b: MeasureTarget }
+  /**
+   * Wall thickness at a point on a face: how far a ray from `at` straight
+   * into the material travels before it leaves the solid.
+   */
+  | { op: 'thickness'; shape: ShapeId; face: string; at: Vec3 }
   | { op: 'export'; shape: ShapeId; format: ExportFormat }
   | { op: 'release'; shapes: ShapeId[] };
 
@@ -229,6 +260,9 @@ export type GeometryRequest =
  * instead (see "Generated names" in docs/protocol.md).
  */
 export type EdgeSelector = { kind: 'all' } | { kind: 'names'; names: readonly string[] };
+
+/** Something to measure from or to: a face or edge by generated name, or a point in space. */
+export type MeasureTarget = { face: string } | { edge: string } | { point: Vec3 };
 
 export type GeometryOp = GeometryRequest['op'];
 
@@ -265,6 +299,26 @@ export interface MeasureResult {
   volume: number;
   /** mm, axis-aligned */
   bbox: { min: Vec3; max: Vec3 };
+  /** How many separate solids (bodies) the shape holds. Older services leave it out. */
+  solids?: number;
+}
+
+export interface DistanceResult {
+  /** mm */
+  distance: number;
+  /**
+   * Degrees, 0 to 90, when both targets are flat faces or straight edges:
+   * between two planes or two lines, or 90 less the angle between a plane's
+   * normal and a line.
+   */
+  angle?: number;
+}
+
+export interface ThicknessResult {
+  /** mm, or null when the ray leaves without crossing another face. */
+  thickness: number | null;
+  /** Where the ray leaves the material. */
+  exit?: Vec3;
 }
 
 /** Line segments in the view plane, four numbers each: x1 y1 x2 y2, in mm. */
@@ -297,9 +351,13 @@ export interface RequestResultMap {
   hole: ShapeResult;
   compose: ShapeResult;
   import: ShapeResult;
+  move: ShapeResult;
+  reflect: ShapeResult;
   project: ProjectResult;
   tessellate: MeshData;
   measure: MeasureResult;
+  distance: DistanceResult;
+  thickness: ThicknessResult;
   export: ExportResult;
   release: { released: number };
 }

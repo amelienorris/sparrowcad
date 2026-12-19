@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLANE_NAMES, type EdgeSelector } from '@sparrowcad/protocol';
 import {
   holeCenters,
@@ -29,6 +29,8 @@ const ICON: Record<Feature['type'], IconName> = {
   hole: 'hole',
   pattern: 'pattern',
   mirror: 'mirror',
+  deleteBody: 'trash',
+  mirrorPart: 'mirror',
 };
 
 export function describeFeature(f: Feature): string {
@@ -70,9 +72,13 @@ export function describeFeature(f: Feature): string {
     case 'mirror':
       return `Mirror · across ${f.across}`;
     case 'pattern':
-      return `Pattern · ${f.count} ${f.kind === 'linear' ? 'in a row' : 'round'}`;
+      return `Pattern · ${f.count} ${f.kind === 'linear' ? 'in a row' : f.axis ? `round ${f.axis}` : 'round'}`;
     case 'hole':
       return `Hole · ${f.size ? `${f.size}${f.fit === 'tap' ? ' tap' : ''}` : `⌀${fmt(f.diameter)}`} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
+    case 'deleteBody':
+      return 'Delete body';
+    case 'mirrorPart':
+      return `Mirror part · across ${PLANE_NAMES[f.plane]}`;
     case 'chamfer':
       return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }
@@ -99,6 +105,11 @@ interface Props {
   /** Adds, changes or (with null) deletes a variable. */
   onSetVariable: (name: string, expr: string | null) => boolean;
   onRunVariables: (commands: Command[], label: string) => boolean;
+  /** Whether the X, Y and Z axes show in the view, and the switch for it. */
+  axesShown?: boolean;
+  onToggleAxes?: () => void;
+  /** Shown under the features, above the variables: the bodies list. */
+  children?: ReactNode;
 }
 
 export function FeatureTree({
@@ -114,6 +125,9 @@ export function FeatureTree({
   onRename,
   onSetVariable,
   onRunVariables,
+  axesShown = false,
+  onToggleAxes,
+  children,
 }: Props) {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
@@ -213,7 +227,20 @@ export function FeatureTree({
           }}
         >
           <Icon name="plane" size={18} />
-          Origin and planes
+          <span style={{ flex: 1 }}>Origin and planes</span>
+          {onToggleAxes && (
+            <button
+              type="button"
+              className="btn ghost"
+              data-ui-id="tree.axes"
+              aria-pressed={axesShown}
+              title={axesShown ? 'Hide the X, Y and Z axes' : 'Show the X, Y and Z axes'}
+              onClick={onToggleAxes}
+              style={{ height: 26, padding: '0 8px', fontSize: 'var(--text-sm)' }}
+            >
+              {axesShown ? 'Hide axes' : 'Axes'}
+            </button>
+          )}
         </div>
         {gap(0)}
         {part.features.map((f, i) => {
@@ -435,6 +462,7 @@ export function FeatureTree({
             />
           );
         })()}
+      {children}
       <Variables part={part} onSet={onSetVariable} onRun={onRunVariables} />
     </aside>
   );

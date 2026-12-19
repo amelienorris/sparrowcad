@@ -90,6 +90,8 @@ export interface ExtrudeFeature extends FeatureBase {
   sketch: Id;
   depth: number;
   direction: ExtrudeDirection;
+  /** false: a new body of its own instead of joining the part. Left out means true. */
+  merge?: boolean;
 }
 
 /** Removes material: the sketch's profile, extruded, is cut out of the body. */
@@ -99,6 +101,8 @@ export interface CutFeature extends FeatureBase {
   sketch: Id;
   depth: number;
   direction: ExtrudeDirection;
+  /** Keep what the cut takes off as a body of its own, like a lid cut from a box. */
+  keep?: boolean;
 }
 
 export interface FilletFeature extends FeatureBase {
@@ -113,7 +117,19 @@ export interface FilletFeature extends FeatureBase {
  * axis through its origin, or a line drawn in the sketch (usually construction).
  */
 export type RevolveAxis =
-  { kind: 'horizontal' } | { kind: 'vertical' } | { kind: 'line'; line: SketchId };
+  | { kind: 'horizontal' }
+  | { kind: 'vertical' }
+  | { kind: 'line'; line: SketchId }
+  | { kind: 'datum'; axis: DatumAxis };
+
+/** The part's own X, Y and Z axes, through the origin. Z is up. */
+export type DatumAxis = 'X' | 'Y' | 'Z';
+
+export const DATUM_DIRECTIONS: Record<DatumAxis, readonly [number, number, number]> = {
+  X: [1, 0, 0],
+  Y: [0, 1, 0],
+  Z: [0, 0, 1],
+};
 
 /** Adds material by turning the sketch's profile round an axis. */
 export interface RevolveFeature extends FeatureBase {
@@ -122,6 +138,8 @@ export interface RevolveFeature extends FeatureBase {
   axis: RevolveAxis;
   /** Degrees, more than 0 and at most 360. */
   angle: number;
+  /** false: a new body of its own instead of joining the part. Left out means true. */
+  merge?: boolean;
 }
 
 /** Bevels edges by an equal setback on both faces. */
@@ -240,6 +258,11 @@ export interface PatternFeature extends FeatureBase {
   direction: number;
   /** Circular: degrees the copies spread over; 360 spaces them evenly round. */
   angle: number;
+  /**
+   * Circular: turn round this axis of the part instead of round the sketch
+   * origin. Left out for the sketch origin.
+   */
+  axis?: DatumAxis;
 }
 
 /** Copies sketch-based features (extrude, cut, hole) reflected across a sketch axis. */
@@ -287,6 +310,24 @@ export interface SheetFeature extends FeatureBase {
   flip: boolean;
 }
 
+/**
+ * Takes one body out of a part with several. The body is named by the
+ * feature that started it (see `BodyInfo.id` in the rebuilder).
+ */
+export interface DeleteBodyFeature extends FeatureBase {
+  type: 'deleteBody';
+  body: string;
+}
+
+/**
+ * Turns the whole part into its opposite hand, reflected across a standard
+ * plane. Mirror part copies end their history with one.
+ */
+export interface MirrorPartFeature extends FeatureBase {
+  type: 'mirrorPart';
+  plane: PlaneId;
+}
+
 /** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
@@ -307,53 +348,72 @@ export type Feature =
   | ImportFeature
   | HoleFeature
   | PatternFeature
-  | MirrorFeature;
+  | MirrorFeature
+  | DeleteBodyFeature
+  | MirrorPartFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
 export type FeatureParams<T extends FeatureType> = T extends 'sketch'
   ? { plane?: PlaneId; offset?: number }
-  : T extends 'extrude' | 'cut'
-    ? { depth?: number; direction?: ExtrudeDirection }
-    : T extends 'revolve'
-      ? { axis?: RevolveAxis; angle?: number }
-      : T extends 'fillet'
-        ? { radius?: number; edges?: EdgeSelector }
-        : T extends 'chamfer'
-          ? { distance?: number; edges?: EdgeSelector }
-          : T extends 'shell'
-            ? { thickness?: number; faces?: string[] }
-            : T extends 'thread'
-              ? Partial<Pick<ThreadFeature, 'pitch' | 'faces' | 'leadIn' | 'size'>>
-              : T extends 'bulge'
-                ? Partial<Pick<BulgeFeature, 'height' | 'faces'>>
-                : T extends 'draft'
-                  ? Partial<Pick<DraftFeature, 'angle' | 'plane' | 'offset' | 'faces'>>
-                  : T extends 'hole'
-                    ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
-                    : T extends 'pattern'
-                      ? Partial<
-                          Pick<
-                            PatternFeature,
-                            'features' | 'kind' | 'count' | 'spacing' | 'direction' | 'angle'
+  : T extends 'extrude'
+    ? { depth?: number; direction?: ExtrudeDirection; merge?: boolean }
+    : T extends 'cut'
+      ? { depth?: number; direction?: ExtrudeDirection; keep?: boolean }
+      : T extends 'revolve'
+        ? { axis?: RevolveAxis; angle?: number; merge?: boolean }
+        : T extends 'fillet'
+          ? { radius?: number; edges?: EdgeSelector }
+          : T extends 'chamfer'
+            ? { distance?: number; edges?: EdgeSelector }
+            : T extends 'shell'
+              ? { thickness?: number; faces?: string[] }
+              : T extends 'thread'
+                ? Partial<Pick<ThreadFeature, 'pitch' | 'faces' | 'leadIn' | 'size'>>
+                : T extends 'bulge'
+                  ? Partial<Pick<BulgeFeature, 'height' | 'faces'>>
+                  : T extends 'draft'
+                    ? Partial<Pick<DraftFeature, 'angle' | 'plane' | 'offset' | 'faces'>>
+                    : T extends 'hole'
+                      ? Partial<Omit<HoleFeature, 'id' | 'type' | 'name' | 'sketch' | 'suppressed'>>
+                      : T extends 'pattern'
+                        ? Partial<
+                            Pick<
+                              PatternFeature,
+                              | 'features'
+                              | 'kind'
+                              | 'count'
+                              | 'spacing'
+                              | 'direction'
+                              | 'angle'
+                              | 'axis'
+                            >
                           >
-                        >
-                      : T extends 'mirror'
-                        ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
-                        : T extends 'loft'
-                          ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
-                          : T extends 'sweep'
-                            ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
-                            : T extends 'sheet'
-                              ? Partial<
-                                  Pick<
-                                    SheetFeature,
-                                    'sketch' | 'thickness' | 'radius' | 'width' | 'kFactor' | 'flip'
+                        : T extends 'mirror'
+                          ? Partial<Pick<MirrorFeature, 'features' | 'across'>>
+                          : T extends 'loft'
+                            ? Partial<Pick<LoftFeature, 'sketches' | 'ruled'>>
+                            : T extends 'sweep'
+                              ? Partial<Pick<SweepFeature, 'sketch' | 'path'>>
+                              : T extends 'sheet'
+                                ? Partial<
+                                    Pick<
+                                      SheetFeature,
+                                      | 'sketch'
+                                      | 'thickness'
+                                      | 'radius'
+                                      | 'width'
+                                      | 'kFactor'
+                                      | 'flip'
+                                    >
                                   >
-                                >
-                              : T extends 'import'
-                                ? Partial<Pick<ImportFeature, 'up'>>
-                                : never;
+                                : T extends 'import'
+                                  ? Partial<Pick<ImportFeature, 'up'>>
+                                  : T extends 'deleteBody'
+                                    ? { body?: string }
+                                    : T extends 'mirrorPart'
+                                      ? { plane?: PlaneId }
+                                      : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -416,6 +476,8 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     sketch: 'Sketch',
     extrude: 'Extrude',
     revolve: 'Revolve',
+    deleteBody: 'Delete body',
+    mirrorPart: 'Mirror part',
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',

@@ -43,6 +43,7 @@ import { Icon, type IconName } from './Icon';
 import { Check, NumberField, Select } from './Properties';
 import { Viewport } from './Viewport';
 import { BomPanel } from './PartProperties';
+import { skinKey } from '../themes';
 
 /** Joins an instance id and a face name into one name for the combined mesh. */
 const SEP = '|';
@@ -362,6 +363,7 @@ export function AssemblyMode({
           mesh={world.mesh}
           profiles={[]}
           theme={prefs.theme}
+          skin={skinKey(prefs)}
           mouse={prefs.mouse}
           fitKey={fitKey}
           stale={building}

@@ -28,3 +28,4 @@ export * from './makeable.js';
 export * from './configure.js';
 export * from './properties.js';
 export * from './fixassembly.js';
+export * from './bodies.js';

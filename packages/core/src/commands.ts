@@ -542,9 +542,9 @@ function checkMate(instances: Instance[], m: Mate) {
 
 const EDITABLE: Record<Feature['type'], string[]> = {
   sketch: ['plane', 'offset'],
-  extrude: ['depth', 'direction'],
-  cut: ['depth', 'direction'],
-  revolve: ['axis', 'angle'],
+  extrude: ['depth', 'direction', 'merge'],
+  cut: ['depth', 'direction', 'keep'],
+  revolve: ['axis', 'angle', 'merge'],
   loft: ['sketches', 'ruled'],
   sweep: ['sketch', 'path'],
   sheet: ['sketch', 'thickness', 'radius', 'width', 'kFactor', 'flip'],
@@ -556,7 +556,9 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   bulge: ['height', 'faces'],
   import: ['up'],
   mirror: ['features', 'across'],
-  pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle'],
+  pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
+  deleteBody: ['body'],
+  mirrorPart: ['plane'],
   hole: [
     'kind',
     'diameter',
@@ -661,6 +663,10 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
       if (!positive(f.depth)) throw new CommandError('Depth must be more than 0 mm.');
       if (!['one', 'symmetric', 'reverse'].includes(f.direction))
         throw new CommandError('Direction must be one way, both ways, or reversed.');
+      if (f.type === 'extrude' && f.merge !== undefined && typeof f.merge !== 'boolean')
+        throw new CommandError('Merge is on or off.');
+      if (f.type === 'cut' && f.keep !== undefined && typeof f.keep !== 'boolean')
+        throw new CommandError('Keep is on or off.');
       const sketch = findFeature(doc, f.sketch);
       if (!sketch || sketch.type !== 'sketch')
         throw new CommandError(
@@ -671,6 +677,8 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
     case 'revolve': {
       if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
         throw new CommandError('Angle must be more than 0° and at most 360°.');
+      if (f.merge !== undefined && typeof f.merge !== 'boolean')
+        throw new CommandError('Merge is on or off.');
       const sketch = findFeature(doc, f.sketch);
       if (!sketch || sketch.type !== 'sketch')
         throw new CommandError('Revolve needs a sketch to work from.');
@@ -679,6 +687,9 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         const line = sketch.sketch.geometry.find((g) => g.id === axis.line);
         if (!line || line.kind !== 'line')
           throw new CommandError(`Pick a line in ${sketch.name} as the axis.`);
+      } else if (axis?.kind === 'datum') {
+        const a = (axis as { axis?: unknown }).axis;
+        if (a !== 'X' && a !== 'Y' && a !== 'Z') throw new CommandError('Pick the X, Y or Z axis.');
       } else if (axis?.kind !== 'horizontal' && axis?.kind !== 'vertical')
         throw new CommandError('Pick the horizontal axis, the vertical axis or a line.');
       return;
@@ -767,8 +778,17 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Direction is an angle in degrees.');
       if (!(typeof f.angle === 'number' && f.angle > 0 && f.angle <= 360))
         throw new CommandError('Angle must be more than 0° and at most 360°.');
+      if (f.axis !== undefined && f.axis !== 'X' && f.axis !== 'Y' && f.axis !== 'Z')
+        throw new CommandError('Pick the X, Y or Z axis.');
       return checkSeeds(doc, f);
     }
+    case 'mirrorPart':
+      if (!['XY', 'XZ', 'YZ'].includes(f.plane))
+        throw new CommandError('Pick the top, front or right plane.');
+      return;
+    case 'deleteBody':
+      if (typeof f.body !== 'string' || !f.body) throw new CommandError('Pick a body to delete.');
+      return;
     case 'shell':
       if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))

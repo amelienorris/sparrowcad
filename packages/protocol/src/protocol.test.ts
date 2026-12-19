@@ -14,6 +14,20 @@ import {
 } from './index.js';
 
 describe('validateRequest', () => {
+  it('checks measure targets', () => {
+    const d = (a: unknown, b: unknown) => validateRequest({ op: 'distance', shape: 's1', a, b });
+    expect(d({ face: 'f' }, { point: [0, 0, 1] })).toBeNull();
+    expect(d({ edge: 'a|b' }, { face: 'f' })).toBeNull();
+    expect(d({ face: 'f', edge: 'e' }, { face: 'f' })).toBe(
+      'distance.a must have one of face, edge or point',
+    );
+    expect(d({ face: 'f' }, { point: [0, 0] })).toBe('distance.b.point must be three numbers');
+    expect(validateRequest({ op: 'thickness', shape: 's1', face: 'f', at: [1, 2, 3] })).toBeNull();
+    expect(validateRequest({ op: 'thickness', shape: 's1', face: 'f' })).toBe(
+      'thickness.at must be three numbers',
+    );
+  });
+
   it('accepts a well formed extrude', () => {
     expect(
       validateRequest({
@@ -227,6 +241,13 @@ describe('validateRequest', () => {
     expect(
       validateRequest({ op: 'compose', parts: [{ ...part, rotation: [0, 0, 0, 2] }] }),
     ).toMatch(/unit quaternion/);
+    expect(validateRequest({ op: 'move', ...part })).toBeNull();
+    expect(validateRequest({ op: 'move', ...part, rotation: [1, 1, 0, 0] })).toMatch(
+      /move.rotation/,
+    );
+    expect(validateRequest({ op: 'move', ...part, position: [0, 0] })).toMatch(/move.position/);
+    expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'YZ' })).toBeNull();
+    expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'XX' })).toMatch(/reflect.plane/);
     const view = { op: 'project', shape: 's1', toward: [0, -1, 0], right: [1, 0, 0] };
     expect(validateRequest(view)).toBeNull();
     expect(validateRequest({ ...view, right: [0, 1, 0] })).toMatch(/square/);

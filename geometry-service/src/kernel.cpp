@@ -26,9 +26,13 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
+#include <BRepGProp_Face.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -1084,6 +1088,31 @@ json Kernel::importStep(const json& req) {
   return {{"shape", keep(shape, std::move(names))}};
 }
 
+/// A moved copy that keeps its face names.
+json Kernel::move(const json& req) {
+  const Kept& k = get(req["shape"]);
+  const json& q = req["rotation"];
+  const json& t = req["position"];
+  gp_Trsf trsf;
+  trsf.SetRotation(
+      gp_Quaternion(q[0].get<double>(), q[1].get<double>(), q[2].get<double>(), q[3].get<double>()));
+  trsf.SetTranslationPart(gp_Vec(t[0].get<double>(), t[1].get<double>(), t[2].get<double>()));
+  Names names = k.faces;
+  return {{"shape", keep(k.shape.Moved(TopLoc_Location(trsf)), std::move(names))}};
+}
+
+json Kernel::reflect(const json& req) {
+  const Kept& k = get(req["shape"]);
+  const std::string plane = req["plane"];
+  const gp_Dir normal = plane == "XY" ? gp_Dir(0, 0, 1) : plane == "XZ" ? gp_Dir(0, 1, 0) : gp_Dir(1, 0, 0);
+  gp_Trsf trsf;
+  trsf.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), normal));
+  // A real copy: a mirrored location would leave the solid inside out.
+  BRepBuilderAPI_Transform copy(k.shape, trsf, true);
+  Names names = k.faces;
+  return {{"shape", keep(copy.Shape(), std::move(names))}};
+}
+
 json Kernel::project(const json& req) {
   const Kept& k = get(req["shape"]);
   const json& t = req["toward"];
@@ -1127,7 +1156,104 @@ json Kernel::measure(const json& req) {
   BRepBndLib::AddOptimal(k.shape, box, Standard_False, Standard_False);
   double x0, y0, z0, x1, y1, z1;
   box.Get(x0, y0, z0, x1, y1, z1);
-  return {{"volume", props.Mass()}, {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}}};
+  return {{"volume", props.Mass()},
+          {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}},
+          {"solids", subShapes(k.shape, TopAbs_SOLID).Extent()}};
+}
+
+namespace {
+/// A plane by its normal or a line by its direction, for angles.
+struct Dir {
+  bool plane;
+  gp_Dir v;
+};
+
+/// Degrees from 0 to 90 between two planes or two lines, or a plane and a line.
+double angleBetween(const Dir& a, const Dir& b) {
+  const double c = std::min(1.0, std::abs(a.v.Dot(b.v)));
+  const double deg = std::acos(c) * 180.0 / M_PI;
+  return a.plane == b.plane ? deg : 90.0 - deg;
+}
+
+std::string joinMissing(const std::vector<std::string>& m) {
+  std::string list = m[0];
+  for (std::size_t i = 1; i < m.size(); ++i) list += ", " + m[i];
+  return list;
+}
+
+/// A thickness ray starts this far inside the face, so it can't hit the face it leaves.
+constexpr double kThickStart = 1e-4;
+}  // namespace
+
+json Kernel::distance(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  const auto edges = subShapes(src.shape, TopAbs_EDGE);
+  const Names edgeList = edgeNames(src.shape, src.faces);
+  struct Picked {
+    TopoDS_Shape shape;
+    std::optional<Dir> dir;
+  };
+  auto pick = [&](const json& t) -> Picked {
+    if (t.contains("point")) {
+      const gp_Pnt p(t["point"][0].get<double>(), t["point"][1].get<double>(),
+                     t["point"][2].get<double>());
+      return {BRepBuilderAPI_MakeVertex(p).Vertex(), std::nullopt};
+    }
+    if (t.contains("face")) {
+      const std::string n = t["face"];
+      const auto r = resolveEdges(src.faces, {n});
+      if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing faces: " + n);
+      const TopoDS_Face f = TopoDS::Face(faces(r.positions[0] + 1));
+      BRepAdaptor_Surface s(f);
+      if (s.GetType() == GeomAbs_Plane) return {f, Dir{true, s.Plane().Axis().Direction()}};
+      return {f, std::nullopt};
+    }
+    const std::string n = t["edge"];
+    const auto r = resolveEdges(edgeList, {n});
+    if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing edges: " + n);
+    const TopoDS_Edge e = TopoDS::Edge(edges(r.positions[0] + 1));
+    BRepAdaptor_Curve c(e);
+    if (c.GetType() == GeomAbs_Line) return {e, Dir{false, c.Line().Direction()}};
+    return {e, std::nullopt};
+  };
+  const Picked a = pick(req["a"]);
+  const Picked b = pick(req["b"]);
+  BRepExtrema_DistShapeShape d(a.shape, b.shape);
+  if (!d.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "could not measure the distance");
+  json out = {{"distance", d.Value()}};
+  if (a.dir && b.dir) out["angle"] = angleBetween(*a.dir, *b.dir);
+  return out;
+}
+
+json Kernel::thickness(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const std::string n = req["face"];
+  const auto r = resolveEdges(src.faces, {n});
+  if (!r.missing.empty()) throw ServiceError("NOT_FOUND", "missing faces: " + joinMissing(r.missing));
+  const TopoDS_Face face = TopoDS::Face(subShapes(src.shape, TopAbs_FACE)(r.positions[0] + 1));
+  const gp_Pnt at(req["at"][0].get<double>(), req["at"][1].get<double>(),
+                  req["at"][2].get<double>());
+  GeomAPI_ProjectPointOnSurf proj(at, BRep_Tool::Surface(face));
+  if (!proj.IsDone() || proj.NbPoints() == 0)
+    throw ServiceError("BAD_REQUEST", "thickness.at is not on " + n);
+  double u, v;
+  proj.LowerDistanceParameters(u, v);
+  gp_Pnt p;
+  gp_Vec nv;
+  BRepGProp_Face(face).Normal(u, v, p, nv);  // follows the face's orientation: out
+  if (nv.Magnitude() < 1e-12) throw ServiceError("BAD_REQUEST", "no normal at thickness.at");
+  const gp_Dir into = gp_Dir(nv.Reversed());
+  const gp_Pnt start = at.Translated(gp_Vec(into) * kThickStart);
+  IntCurvesFace_ShapeIntersector hit;
+  hit.Load(src.shape, 1e-7);
+  hit.Perform(gp_Lin(start, into), 0, 1e6);
+  if (!hit.IsDone() || hit.NbPnt() == 0) return {{"thickness", nullptr}};
+  int best = 1;
+  for (int i = 2; i <= hit.NbPnt(); ++i)
+    if (hit.WParameter(i) < hit.WParameter(best)) best = i;
+  const gp_Pnt e = hit.Pnt(best);
+  return {{"thickness", hit.WParameter(best) + kThickStart}, {"exit", {e.X(), e.Y(), e.Z()}}};
 }
 
 json Kernel::exportShape(const json& req) {

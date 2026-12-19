@@ -97,6 +97,43 @@
   color-scheme: dark;
 }
 
+/* Graphite: the dark theme in cool neutral greys instead of warm ones. */
+.dk.dk-graphite {
+  --surface: #1f2124;
+  --ground: #18191b;
+  --line: #34373b;
+  --muted: #a3a7ad;
+  --ink: #eceef0;
+  --hover: #2a2d31;
+  --soft: #25282b;
+  --soft3: #1c1e21;
+  --vp1: #26292d;
+  --vp2: #141517;
+  --chip: #42464b;
+  --grid: #2b2e32;
+  --bluetint: #1d2833;
+  --yellow: #2f3120;
+  --m1: #3f4348;
+  --m2: #313438;
+  --m4: #737880;
+  --axis: #737880;
+  --disabled: #858a91;
+  --model: #646a71;
+  --model-edge: #a2a8af;
+}
+
+/* Light viewport: dark panels around a light 3D view. Only the view's own colours change. */
+.dk.vp-light .viewport {
+  --vp1: #fbfaf8;
+  --vp2: #e9e5df;
+  --grid: #dcd6ce;
+  --model: #d2ccc4;
+  --model-edge: #4d463f;
+  --axis: #857d74;
+  --sel: var(--accent-on-light);
+  background: radial-gradient(circle at 50% 40%, var(--vp1) 0, var(--vp2) 100%);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -113,6 +150,8 @@ body {
 
 .app {
   height: 100%;
+  /* Set here too: the font choice is a variable on .app, below body. */
+  font-family: var(--font);
   display: flex;
   flex-direction: column;
   background: var(--ground);
@@ -678,4 +717,78 @@ button[aria-disabled='true'] {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* Measure tool: a card in the corner of the view and labels on dimension lines. */
+.measure-panel {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 3;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(22, 33, 58, 0.14);
+  font-size: var(--text-md);
+}
+.measure-rows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.measure-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.measure-rows dt {
+  color: var(--muted);
+}
+.measure-rows dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.measure-pins {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-sm);
+}
+.measure-pins li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.measure-pins li span {
+  flex: 1;
+}
+.measure-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--sel);
+  color: var(--surface);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.measure-label.pinned {
+  background: var(--brand-strong);
+}
+.btn.icon[aria-pressed='true'] {
+  color: var(--brand-strong);
+  border-color: var(--brand-strong);
 }
