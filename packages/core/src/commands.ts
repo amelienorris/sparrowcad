@@ -47,6 +47,13 @@ export type Command =
   | { type: 'feature.move'; id: Id; to: number; rollback?: number | null }
   | { type: 'part.rollback'; position: number | null }
   /**
+   * Adds, renames or (name null) removes a tree folder. With `features`, they
+   * become exactly its members. Removing a folder keeps its features.
+   */
+  | { type: 'folder.set'; id: Id; name: string | null; features?: Id[]; index?: number }
+  /** Puts a feature in a folder, or with null takes it out. */
+  | { type: 'feature.folder'; id: Id; folder: Id | null }
+  /**
    * Adds or changes a variable; expr null removes it. Run settle() on the
    * result and execute its commands in the same step.
    */
@@ -188,6 +195,57 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       if (cmd.suppressed) f.suppressed = true;
       else delete f.suppressed;
       return { doc: next, inverse: { type: 'feature.suppress', id: cmd.id, suppressed: old } };
+    }
+    case 'folder.set': {
+      const folders = (part.folders ??= []);
+      const at = folders.findIndex((f) => f.id === cmd.id);
+      const members = part.features.filter((f) => f.folder === cmd.id).map((f) => f.id);
+      const setMembers = (ids: Id[]) => {
+        for (const f of part.features) {
+          if (ids.includes(f.id)) f.folder = cmd.id;
+          else if (f.folder === cmd.id) delete f.folder;
+        }
+      };
+      if (cmd.name === null) {
+        if (at < 0) throw new CommandError('That folder no longer exists.');
+        const old = folders[at]!;
+        folders.splice(at, 1);
+        setMembers([]);
+        if (!folders.length) delete part.folders;
+        return {
+          doc: next,
+          inverse: { type: 'folder.set', id: cmd.id, name: old.name, features: members, index: at },
+        };
+      }
+      const name = cmd.name.trim();
+      if (!name) throw new CommandError('Names cannot be empty.');
+      for (const id of cmd.features ?? [])
+        if (!findFeature(next, id)) throw new CommandError('That feature no longer exists.');
+      if (at < 0) {
+        folders.splice(Math.min(cmd.index ?? folders.length, folders.length), 0, {
+          id: cmd.id,
+          name,
+        });
+        setMembers(cmd.features ?? []);
+        return { doc: next, inverse: { type: 'folder.set', id: cmd.id, name: null } };
+      }
+      const old = folders[at]!.name;
+      folders[at]!.name = name;
+      if (cmd.features) setMembers(cmd.features);
+      return {
+        doc: next,
+        inverse: { type: 'folder.set', id: cmd.id, name: old, features: members },
+      };
+    }
+    case 'feature.folder': {
+      const f = findFeature(next, cmd.id);
+      if (!f) throw new CommandError('That feature no longer exists.');
+      if (cmd.folder !== null && !part.folders?.some((x) => x.id === cmd.folder))
+        throw new CommandError('That folder no longer exists.');
+      const old = f.folder ?? null;
+      if (cmd.folder === null) delete f.folder;
+      else f.folder = cmd.folder;
+      return { doc: next, inverse: { type: 'feature.folder', id: cmd.id, folder: old } };
     }
     case 'feature.move': {
       const from = part.features.findIndex((f) => f.id === cmd.id);

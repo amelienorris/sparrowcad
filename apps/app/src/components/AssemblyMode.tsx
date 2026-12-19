@@ -934,6 +934,14 @@ function AssemblyTree({
   onFix: (id: Id, fixed: boolean) => void;
   onRemoveMate: (id: Id) => void;
 }) {
+  // Sorting and the filter are view choices, kept out of the file.
+  const [byName, setByName] = useState(false);
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const match = (name: string) => !q || name.toLowerCase().includes(q);
+  const instances = asm.instances.filter((i) => match(i.name) || match(componentName(asm, i)));
+  if (byName) instances.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const mates = asm.mates.filter((m) => match(m.name));
   return (
     <aside
       aria-label="Assembly"
@@ -949,9 +957,39 @@ function AssemblyTree({
         overflowY: 'auto',
       }}
     >
-      <Heading text="Parts" count={asm.instances.length} />
+      <Heading
+        text="Parts"
+        count={asm.instances.length}
+        extra={
+          <button
+            type="button"
+            className="btn ghost"
+            data-ui-id="tree.sort"
+            aria-pressed={byName}
+            title={byName ? 'Show in the order added' : 'Sort by name'}
+            onClick={() => setByName((b) => !b)}
+            style={{ height: 24, padding: '0 6px', fontSize: 'var(--text-xs)' }}
+          >
+            A–Z
+          </button>
+        }
+      />
+      {asm.instances.length + asm.mates.length > 0 && (
+        <div style={{ padding: '0 var(--space-2) var(--space-2)' }}>
+          <input
+            type="search"
+            className="tree-search"
+            data-ui-id="tree.search"
+            aria-label="Find parts and mates"
+            placeholder="Find parts and mates"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+          />
+        </div>
+      )}
       <div style={{ padding: '0 var(--space-2)' }}>
-        {asm.instances.map((inst) => (
+        {instances.map((inst) => (
           <Row
             key={inst.id}
             uiId={`tree.part:${inst.name}`}
@@ -979,7 +1017,7 @@ function AssemblyTree({
       </div>
       <Heading text="Mates" count={asm.mates.length} />
       <div style={{ padding: '0 var(--space-2) var(--space-3)' }}>
-        {asm.mates.map((m) => {
+        {mates.map((m) => {
           const st = status.get(m.id);
           const bad = st && st !== 'ok';
           return (
@@ -1006,7 +1044,7 @@ function AssemblyTree({
   );
 }
 
-function Heading({ text, count }: { text: string; count: number }) {
+function Heading({ text, count, extra }: { text: string; count: number; extra?: ReactNode }) {
   return (
     <div
       style={{
@@ -1017,7 +1055,10 @@ function Heading({ text, count }: { text: string; count: number }) {
       }}
     >
       <h2 className="eyebrow">{text}</h2>
-      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{count}</span>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {extra}
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{count}</span>
+      </span>
     </div>
   );
 }

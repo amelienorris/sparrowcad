@@ -2725,6 +2725,7 @@ export function Workspace({
               onRunVariables={(commands, label) => run(commands, label)}
               axesShown={prefs.axes}
               onToggleAxes={() => onPrefs({ axes: !prefs.axes })}
+              onRun={(commands, label) => run(commands, label)}
               onEdit={(id) => {
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
