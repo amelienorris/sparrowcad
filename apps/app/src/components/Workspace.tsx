@@ -186,6 +186,17 @@ import { skinKey } from '../themes';
 import { AppearanceMenu } from './AppearanceMenu';
 
 const PLA_DENSITY = 1.24; // g/cm³
+
+/**
+ * The feature that made a face. Faces are named "<feature id>/…", and the
+ * copies a pattern or mirror makes "<seed>.<feature id>.<n>/…".
+ */
+function featureOfFace(part: { features: { id: string }[] }, name: string): string | null {
+  const head = name.split('/')[0]!;
+  if (part.features.some((f) => f.id === head)) return head;
+  const copy = head.split('.')[1];
+  return copy && part.features.some((f) => f.id === copy) ? copy : null;
+}
 /** Screens this small get the viewer instead of the editor. */
 const PHONE = '(max-width: 640px)';
 
@@ -256,7 +267,15 @@ export function Workspace({
     assembly: string;
     start: Part;
   } | null>(null);
-  const [selected, setSelected] = useState<Id | null>(null);
+  const [selected, setSelectedFeature] = useState<Id | null>(null);
+  /** An edge clicked on the model, for the context bar's Fillet and Chamfer. */
+  const [edgeSel, setEdgeSel] = useState<string | null>(null);
+  const setSelected = (id: Id | null) => {
+    setSelectedFeature(id);
+    setEdgeSel(null);
+  };
+  // Any edit can rename or remove the edge.
+  useEffect(() => setEdgeSel(null), [doc]);
   // Bodies hidden from the view; this is a view setting, not part of the document.
   const [hiddenBodies, setHiddenBodies] = useState<ReadonlySet<string>>(new Set());
   const [fitKey, setFitKey] = useState(0);
@@ -817,57 +836,75 @@ export function Workspace({
   // Context bar: the few tools that make sense for what is selected, next to it.
   const byId = (id: string) => tools.find((t) => t.id === id)!;
   const context: typeof tools =
-    !feature || editing || picking || feature.suppressed || !active.includes(feature)
-      ? []
-      : feature.type === 'sketch'
-        ? [
-            {
-              id: 'editSketch',
-              icon: 'sketch',
-              label: 'Edit',
-              enabled: true,
-              act: () => setEditing(feature.id),
-            },
-            { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
-            { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
-            ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
-            ...(sweepOutline && sweepPath && (feature === sweepOutline || feature === sweepPath)
-              ? [byId('sweep')]
-              : []),
-            ...(paths.includes(feature)
-              ? [{ ...byId('sheet'), enabled: true, act: () => add(makeSheet(doc, feature)) }]
-              : []),
-            ...(hasBody
-              ? [
-                  { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
-                  ...(holeCenters(feature).length
-                    ? [{ ...byId('hole'), enabled: true, act: () => add(makeHole(doc, feature)) }]
-                    : []),
-                ]
-              : []),
-          ]
-        : PATTERNABLE.includes(feature.type) ||
-            feature.type === 'revolve' ||
-            feature.type === 'loft' ||
-            feature.type === 'sweep'
+    edgeSel && hasBody && !editing && !picking
+      ? [
+          {
+            ...byId('fillet'),
+            label: 'Fillet edge',
+            act: () => add({ ...makeFillet(doc), edges: { kind: 'names', names: [edgeSel] } }),
+          },
+          {
+            ...byId('chamfer'),
+            label: 'Chamfer edge',
+            act: () => add({ ...makeChamfer(doc), edges: { kind: 'names', names: [edgeSel] } }),
+          },
+        ]
+      : !feature || editing || picking || feature.suppressed || !active.includes(feature)
+        ? []
+        : feature.type === 'sketch'
           ? [
-              ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
-              byId('fillet'),
-              byId('chamfer'),
-              byId('shell'),
-              byId('draft'),
-              byId('thread'),
-              byId('bulge'),
-              byId('offset'),
-            ].filter((t) => t.enabled)
-          : [];
+              {
+                id: 'editSketch',
+                icon: 'sketch',
+                label: 'Edit',
+                enabled: true,
+                act: () => setEditing(feature.id),
+              },
+              { ...byId('extrude'), enabled: true, act: () => add(makeExtrude(doc, feature)) },
+              { ...byId('revolve'), enabled: true, act: () => add(makeRevolve(doc, feature)) },
+              ...(loftable.length >= 2 && loftable.includes(feature) ? [byId('loft')] : []),
+              ...(sweepOutline && sweepPath && (feature === sweepOutline || feature === sweepPath)
+                ? [byId('sweep')]
+                : []),
+              ...(paths.includes(feature)
+                ? [{ ...byId('sheet'), enabled: true, act: () => add(makeSheet(doc, feature)) }]
+                : []),
+              ...(hasBody
+                ? [
+                    { ...byId('cut'), enabled: true, act: () => add(makeCut(doc, feature)) },
+                    ...(holeCenters(feature).length
+                      ? [{ ...byId('hole'), enabled: true, act: () => add(makeHole(doc, feature)) }]
+                      : []),
+                  ]
+                : []),
+            ]
+          : PATTERNABLE.includes(feature.type) ||
+              feature.type === 'revolve' ||
+              feature.type === 'loft' ||
+              feature.type === 'sweep'
+            ? [
+                ...(PATTERNABLE.includes(feature.type) ? [byId('pattern'), byId('mirror')] : []),
+                byId('fillet'),
+                byId('chamfer'),
+                byId('shell'),
+                byId('draft'),
+                byId('thread'),
+                byId('bulge'),
+                byId('offset'),
+              ].filter((t) => t.enabled)
+            : [];
   const anchor = useMemo(() => {
+    if (edgeSel) {
+      // An edge is named after the two faces either side of it.
+      const sides = new Set(edgeSel.split('|'));
+      return { faces: (n: string) => sides.has(n) };
+    }
     if (!feature) return null;
     if (feature.type === 'sketch') return { sketches: true as const };
     const id = feature.id;
     // A feature's faces are named "<id>/…"; a pattern's or mirror's copies "<seed>.<id>.<n>/…".
     return { faces: (n: string) => n.startsWith(`${id}/`) || n.includes(`.${id}.`) };
-  }, [feature]);
+  }, [feature, edgeSel]);
 
   // Sketch outlines to show: the selected sketch, and sketches nothing uses yet.
   const profiles = useMemo(
@@ -2809,6 +2846,12 @@ export function Workspace({
                   : null
               }
               lines={picking || editingSketch ? [] : measureLines}
+              onEdgeClick={(name) => {
+                setSelectedFeature(null);
+                setEdgeSel(name);
+              }}
+              onFaceClick={(name) => setSelected(featureOfFace(part, name))}
+              selectedEdge={picking ? null : edgeSel}
               onEmptyClick={() => {
                 if (picking) return;
                 if (measuring) return setMeasurePicks([]);
