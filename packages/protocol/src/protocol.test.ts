@@ -247,6 +247,10 @@ describe('validateRequest', () => {
     );
     expect(validateRequest({ op: 'move', ...part, position: [0, 0] })).toMatch(/move.position/);
     expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'YZ' })).toBeNull();
+    expect(validateRequest({ op: 'offset', shape: 's1', faces: ['a'], distance: 2 })).toBeNull();
+    expect(validateRequest({ op: 'offset', shape: 's1', faces: ['a'], distance: 0 })).toMatch(
+      /offset.distance/,
+    );
     expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'XX' })).toMatch(/reflect.plane/);
     const view = { op: 'project', shape: 's1', toward: [0, -1, 0], right: [1, 0, 0] };
     expect(validateRequest(view)).toBeNull();
