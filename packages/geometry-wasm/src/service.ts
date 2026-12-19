@@ -36,6 +36,7 @@ import {
 
 const OPS: GeometryOp[] = [
   'hello',
+  'move',
   'extrude',
   'revolve',
   'loft',
@@ -157,6 +158,13 @@ export class OcctGeometryService {
         return { shape: this.bulge(req) };
       case 'hole':
         return { shape: this.hole(req) };
+      case 'move':
+        return {
+          shape: this.keep(
+            this.k.located(this.get(req.shape), placementMatrix(req.position, req.rotation)),
+            [...this.names(req.shape)],
+          ),
+        };
       case 'compose':
         return { shape: this.compose(req) };
       case 'project':

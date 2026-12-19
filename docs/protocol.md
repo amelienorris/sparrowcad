@@ -23,6 +23,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
 | `compose`    | `parts`: `shape`, `position`, `rotation`       | `shape` (a compound)                          |
+| `move`       | `shape`, `position`, `rotation`                | `shape` (same face names)                     |
 | `project`    | `shape`, `toward`, `right`                     | `visible`, `hidden` 2D segments               |
 | `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
 | `measure`    | `shape`                                        | `volume` (mm³), `bbox` (mm)                   |
@@ -88,6 +89,10 @@ names; the new face is `<name>/top`.
 `compose` copies shapes into one compound, each moved by a position and a unit
 quaternion (x y z w), so an assembly can be drawn or exported as one shape.
 Face names carry over behind each part's optional `prefix`.
+
+`move` is one moved copy of a shape, turned round the origin by `rotation`
+then shifted by `position`. Its faces keep their names, so a pattern round
+an axis can turn the part, add a feature as usual and turn it back.
 
 `project` is hidden-line removal for drawings. `toward` points from the model
 to the viewer and `right` is the view's x axis; y is `toward` × `right`. The

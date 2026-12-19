@@ -1042,6 +1042,19 @@ json Kernel::compose(const json& req) {
   return {{"shape", keep(out, std::move(names))}};
 }
 
+/// A moved copy that keeps its face names.
+json Kernel::move(const json& req) {
+  const Kept& k = get(req["shape"]);
+  const json& q = req["rotation"];
+  const json& t = req["position"];
+  gp_Trsf trsf;
+  trsf.SetRotation(
+      gp_Quaternion(q[0].get<double>(), q[1].get<double>(), q[2].get<double>(), q[3].get<double>()));
+  trsf.SetTranslationPart(gp_Vec(t[0].get<double>(), t[1].get<double>(), t[2].get<double>()));
+  Names names = k.faces;
+  return {{"shape", keep(k.shape.Moved(TopLoc_Location(trsf)), std::move(names))}};
+}
+
 json Kernel::project(const json& req) {
   const Kept& k = get(req["shape"]);
   const json& t = req["toward"];

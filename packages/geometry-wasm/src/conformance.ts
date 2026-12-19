@@ -474,6 +474,46 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
 
       const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
 
+      it('moves a copy that keeps its face names', async () => {
+        const { shape } = await box(40, 20);
+        const s = Math.SQRT1_2;
+        // A quarter turn round Z, then 5 mm up.
+        const moved = await client.request({
+          op: 'move',
+          shape,
+          position: [0, 0, 5],
+          rotation: [0, 0, s, s],
+        });
+        const m = await client.request({ op: 'measure', shape: moved.shape });
+        expect(m.volume).toBeCloseTo(8000, 3);
+        expect(m.bbox.min.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([-20, 0, 5]);
+        expect(m.bbox.max.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 40, 15]);
+        expect([...(await mesh(moved.shape)).faceNames].sort()).toEqual(
+          [...(await mesh(shape)).faceNames].sort(),
+        );
+        // Features work on the moved copy, and turning it back lines it up again.
+        const cut = await client.request({
+          op: 'hole',
+          shape: moved.shape,
+          plane: 'XY',
+          start: 15,
+          centers: [{ at: [-10, 20], tag: 'p' }],
+          hole: { diameter: 4, depth: 30 },
+        });
+        const back = await client.request({
+          op: 'move',
+          shape: cut.shape,
+          position: [0, 0, -5],
+          rotation: [0, 0, -s, s],
+        });
+        const b = await client.request({ op: 'measure', shape: back.shape });
+        expect(b.bbox.max[0]).toBeCloseTo(40, 6);
+        expect(b.volume).toBeCloseTo(8000 - Math.PI * 4 * 10, 1);
+        await expect(
+          client.request({ op: 'move', shape, position: [0, 0, 0], rotation: [0, 0, 0, 2] }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
       it('names extrude faces after the sketch curves and caps', async () => {
         const { shape } = await box(40, 20);
         const m = await mesh(shape);
