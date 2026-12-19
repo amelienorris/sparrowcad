@@ -476,6 +476,29 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
 
       const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
 
+      it('reflects an opposite-hand copy that keeps its face names', async () => {
+        const { shape } = await box(40, 20);
+        const flipped = await client.request({ op: 'reflect', shape, plane: 'YZ' });
+        const m = await client.request({ op: 'measure', shape: flipped.shape });
+        // Still a proper solid: a mirror turned inside out would measure negative.
+        expect(m.volume).toBeCloseTo(8000, 3);
+        expect(m.bbox.min.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([-40, 0, 0]);
+        expect(m.bbox.max.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 20, 10]);
+        expect([...(await mesh(flipped.shape)).faceNames].sort()).toEqual(
+          [...(await mesh(shape)).faceNames].sort(),
+        );
+        // Features still work on it.
+        const round = await client.request({
+          op: 'fillet',
+          shape: flipped.shape,
+          radius: 1,
+          edges: { kind: 'all' },
+        });
+        expect((await client.request({ op: 'measure', shape: round.shape })).volume).toBeLessThan(
+          8000,
+        );
+      });
+
       it('moves a copy that keeps its face names', async () => {
         const { shape } = await box(40, 20);
         const s = Math.SQRT1_2;

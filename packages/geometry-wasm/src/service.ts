@@ -37,6 +37,7 @@ import {
 const OPS: GeometryOp[] = [
   'hello',
   'move',
+  'reflect',
   'extrude',
   'revolve',
   'loft',
@@ -165,6 +166,18 @@ export class OcctGeometryService {
             [...this.names(req.shape)],
           ),
         };
+      case 'reflect': {
+        const n = {
+          x: req.plane === 'YZ' ? 1 : 0,
+          y: req.plane === 'XZ' ? 1 : 0,
+          z: req.plane === 'XY' ? 1 : 0,
+        };
+        return {
+          shape: this.keep(this.k.mirror(this.get(req.shape), { x: 0, y: 0, z: 0 }, n), [
+            ...this.names(req.shape),
+          ]),
+        };
+      }
       case 'compose':
         return { shape: this.compose(req) };
       case 'project':

@@ -150,6 +150,11 @@ export function validateRequest(req: unknown): string | null {
         return 'move.rotation must be a unit quaternion x y z w';
       return null;
     }
+    case 'reflect':
+      if (!isStr(r.shape)) return 'reflect.shape must be a shape id';
+      if (r.plane !== 'XY' && r.plane !== 'XZ' && r.plane !== 'YZ')
+        return 'reflect.plane must be XY, XZ or YZ';
+      return null;
     case 'project': {
       if (!isStr(r.shape)) return 'project.shape must be a shape id';
       if (!isVec3(r.toward) || !isVec3(r.right))
