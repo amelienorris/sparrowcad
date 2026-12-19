@@ -295,6 +295,15 @@ export interface SheetFeature extends FeatureBase {
   flip: boolean;
 }
 
+/**
+ * Takes one body out of a part with several. The body is named by the
+ * feature that started it (see `BodyInfo.id` in the rebuilder).
+ */
+export interface DeleteBodyFeature extends FeatureBase {
+  type: 'deleteBody';
+  body: string;
+}
+
 /** Features a pattern or mirror can repeat. */
 export const PATTERNABLE: readonly FeatureType[] = ['extrude', 'cut', 'hole'];
 
@@ -314,7 +323,8 @@ export type Feature =
   | BulgeFeature
   | HoleFeature
   | PatternFeature
-  | MirrorFeature;
+  | MirrorFeature
+  | DeleteBodyFeature;
 export type FeatureType = Feature['type'];
 
 /** Parameters an edit command may change, per feature type. */
@@ -371,7 +381,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                                       | 'flip'
                                     >
                                   >
-                                : never;
+                                : T extends 'deleteBody'
+                                  ? { body?: string }
+                                  : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -434,6 +446,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     sketch: 'Sketch',
     extrude: 'Extrude',
     revolve: 'Revolve',
+    deleteBody: 'Delete body',
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',

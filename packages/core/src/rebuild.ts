@@ -70,6 +70,8 @@ export interface RebuildResult {
   failed: Id | null;
   /** The body each feature started from, for picking its edges. */
   before: Map<Id, BodyRef>;
+  /** Every body of the part, in the order they were started. */
+  bodies: BodyInfo[];
   ms: number;
 }
 
@@ -82,8 +84,42 @@ export interface BodyRef {
    * body by itself, so bodies that overlap never get mixed up.
    */
   parts?: BodyRef[];
+  /** The feature that started this body; it names the body. */
+  from?: Id;
 }
 type Body = BodyRef;
+
+/** One body of the part, for the bodies list. */
+export interface BodyInfo {
+  /** The feature that started it, then `#2`, `#3` when one feature started several. */
+  id: string;
+  name: string;
+  /** Generated names of its faces, to show or hide it in the full mesh. */
+  faces: string[];
+  volume: number;
+}
+
+/** Each body's id: the feature that started it, then `#2`, `#3` for more from the same one. */
+function bodyIds(parts: Body[]): string[] {
+  const seen = new Map<string, number>();
+  return parts.map((p) => {
+    const from = p.from ?? '';
+    const n = (seen.get(from) ?? 0) + 1;
+    seen.set(from, n);
+    return n > 1 ? `${from}#${n}` : from;
+  });
+}
+
+/** Names every body in `out` that has no name yet: new ones after `fid`, the rest after what they came from. */
+function stamp(out: Body | null, prev: Body | null, fid: Id): Body | null {
+  if (!out) return out;
+  if (out.parts) {
+    if (out.parts.every((p) => p.from)) return out;
+    return { ...out, parts: out.parts.map((p) => (p.from ? p : { ...p, from: fid })) };
+  }
+  if (out.from) return out;
+  return { ...out, from: prev?.from ?? prev?.parts?.[0]?.from ?? fid };
+}
 
 /**
  * Rebuilds a document's geometry through the geometry service.
@@ -100,6 +136,8 @@ export class Rebuilder {
   /** Trial results behind size explanations, which take several kernel calls each. */
   private probes = new Map<string, unknown>();
   private measures = new Map<string, MeasureResult>();
+  /** The top-level feature being built: it names any body it starts. */
+  private at: Id = '';
 
   constructor(
     private readonly geometry: GeometryClient,
@@ -162,7 +200,8 @@ export class Rebuilder {
         continue;
       }
       try {
-        body = await this.feature(doc, f, body, status);
+        this.at = f.id;
+        body = stamp(await this.feature(doc, f, body, status), body, f.id);
         status.set(f.id, { state: 'ok' });
       } catch (e) {
         failed = f;
@@ -183,6 +222,7 @@ export class Rebuilder {
       }
       out = { shape: body.shape, ...cached };
     }
+    const bodies = body ? await this.bodyList(doc, body) : [];
     await this.trim();
     return {
       doc,
@@ -190,6 +230,7 @@ export class Rebuilder {
       body: out,
       failed: failed?.id ?? null,
       before,
+      bodies,
       ms: performance.now() - t0,
     };
   }
@@ -313,16 +354,27 @@ export class Rebuilder {
             tools.map((t) => t.solid),
           ),
         );
-        if (!f.keep) return { shape, key };
+        if (!f.keep) return { shape, key, from: body.from };
         // What the cut took off is the body less what is left.
         const pieceKey = `piece:${key}`;
         const piece = await this.cached(pieceKey, () =>
           this.geometry.request({ op: 'cut', shape: body.shape, tools: [shape] }),
         );
         return this.bodies([
-          { shape, key },
-          { shape: piece, key: pieceKey },
+          { shape, key, from: body.from },
+          { shape: piece, key: pieceKey, from: f.id },
         ]);
+      }
+      case 'deleteBody': {
+        if (!body)
+          throw new FriendlyError('There is no body to delete yet.', 'Add an extrude above it.');
+        const parts = body.parts ?? [body];
+        const i = bodyIds(parts).indexOf(f.body);
+        if (i < 0)
+          throw new FriendlyError('That body is gone.', `Pick another body, or delete ${f.name}.`);
+        if (parts.length === 1)
+          throw new FriendlyError('A part needs at least one body.', `Delete ${f.name}.`);
+        return this.bodies(parts.filter((_, j) => j !== i));
       }
       case 'fillet': {
         if (!body)
@@ -576,7 +628,7 @@ export class Rebuilder {
             rotation: [x * Math.sin(t), y * Math.sin(t), z * Math.sin(t), Math.cos(t)],
           }),
         );
-        return { shape, key };
+        return { shape, key, from: from.from };
       };
       let turned: Body | null = await turn(out, -step * n);
       for (const id of f.features) {
@@ -667,6 +719,26 @@ export class Rebuilder {
    * Cuts the tools out of a body. A cut that removes nothing or everything
    * fails, so the person hears about it instead of seeing no change.
    */
+  /** The part's bodies, named after the features that started them. */
+  private async bodyList(doc: SparrowDocument, body: Body): Promise<BodyInfo[]> {
+    const names = new Map(doc.part.features.map((f) => [f.id, f.name]));
+    const parts = body.parts ?? [body];
+    const ids = bodyIds(parts);
+    const out: BodyInfo[] = [];
+    for (const [i, p] of parts.entries()) {
+      const [mesh, measure] = await Promise.all([this.mesh(p), this.measureOf(p)]);
+      const [from, n] = ids[i]!.split('#') as [string, string | undefined];
+      const name = names.get(from) ?? 'Body';
+      out.push({
+        id: ids[i]!,
+        name: n ? `${name} (${n})` : name,
+        faces: mesh.faceNames,
+        volume: measure.volume,
+      });
+    }
+    return out;
+  }
+
   /** Measures a body once; bodies are measured again and again while merging. */
   private async measureOf(b: Body): Promise<MeasureResult> {
     const hit = this.meshCache.get(b.key)?.measure ?? this.measures.get(b.key);
@@ -701,7 +773,8 @@ export class Rebuilder {
       const shape = await this.cached(key, () =>
         this.geometry.request({ op: 'fuse', shapes: [a.shape, b.shape] }),
       );
-      return { shape, key };
+      // Merged, the body keeps the name of the one it joined.
+      return { shape, key, from: a.from ?? b.from };
     };
     if (!body.parts) return fuse(body, add);
     const solids = async (b: Body) => (await this.measureOf(b)).solids ?? 1;
@@ -710,7 +783,8 @@ export class Rebuilder {
     for (const p of body.parts) {
       const both = await fuse(p, acc);
       // Fewer solids than the two had: they touched and are one body now.
-      if ((await solids(both)) < (await solids(p)) + (await solids(acc))) acc = both;
+      if ((await solids(both)) < (await solids(p)) + (await solids(acc)))
+        acc = { ...both, from: acc === add ? p.from : acc.from };
       else apart.push(p);
     }
     return this.bodies([...apart, acc]);
@@ -748,13 +822,13 @@ export class Rebuilder {
         continue;
       }
       changed = true;
-      out.push({ shape, key });
+      out.push({ shape, key, from: p.from });
       if (keep) {
         const pieceKey = `piece:${key}`;
         const piece = await this.cached(pieceKey, () =>
           this.geometry.request({ op: 'cut', shape: p.shape, tools: [shape] }),
         );
-        out.push({ shape: piece, key: pieceKey });
+        out.push({ shape: piece, key: pieceKey, from: this.at });
       }
     }
     if (!changed) throw new FriendlyError(...say.none);
@@ -796,7 +870,7 @@ export class Rebuilder {
           continue;
         }
       }
-      out.push((await this.feature(doc, mine, p, status))!);
+      out.push({ ...(await this.feature(doc, mine, p, status))!, from: p.from });
     }
     const picked = usesEdges(f)
       ? f.edges.kind === 'names'

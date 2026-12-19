@@ -10,7 +10,10 @@ import {
 import { GeometryClient, PLANE_FRAMES, type MeshData } from '@sparrowcad/protocol';
 import {
   IDENTITY,
+  bodyAsPart,
   createAssembly,
+  deleteBody,
+  hideFaces,
   newId,
   chamfer as makeChamfer,
   shell as makeShell,
@@ -110,6 +113,7 @@ import {
 import { isLearner, type Prefs } from '../prefs';
 import { CoachMark } from './CoachMark';
 import { FeatureTree } from './FeatureTree';
+import { Bodies } from './Bodies';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
 import { Logo, ThemeToggle } from './ThemeToggle';
@@ -246,6 +250,8 @@ export function Workspace({
     start: Part;
   } | null>(null);
   const [selected, setSelected] = useState<Id | null>(null);
+  // Bodies hidden from the view; this is a view setting, not part of the document.
+  const [hiddenBodies, setHiddenBodies] = useState<ReadonlySet<string>>(new Set());
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
   const unsaved = savedDoc !== doc;
@@ -1750,6 +1756,22 @@ export function Workspace({
   useEffect(() => {
     if (picking && picking.id !== selected && !picking.id.startsWith('strength:')) setPicking(null);
   }, [picking, selected]);
+  const bodyList = useMemo(() => result?.bodies ?? [], [result]);
+  // The body as shown: without the faces of hidden bodies.
+  const shownMesh = useMemo(() => {
+    const m = result?.body?.mesh;
+    if (!m) return null;
+    const off = bodyList.filter((b) => hiddenBodies.has(b.id)).flatMap((b) => b.faces);
+    return hideFaces(m, new Set(off));
+  }, [result, bodyList, hiddenBodies]);
+  const saveBody = async (id: string) => {
+    try {
+      const r = await saveDocument(bodyAsPart(doc, bodyList, id), [], null);
+      if (r) setNotice(`Saved ${r.name}`);
+    } catch (e) {
+      setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   // A new body makes the last strength result stale.
   const bodyMesh = result?.body?.mesh ?? null;
   useEffect(() => {
@@ -2550,7 +2572,24 @@ export function Workspace({
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
               }}
-            />
+            >
+              <Bodies
+                bodies={bodyList}
+                hidden={hiddenBodies}
+                onToggle={(id) =>
+                  setHiddenBodies((s) => {
+                    const n = new Set(s);
+                    if (!n.delete(id)) n.add(id);
+                    return n;
+                  })
+                }
+                onDelete={(id) => {
+                  const f = deleteBody(doc, id);
+                  run({ type: 'feature.add', feature: f }, `Add ${f.name}`);
+                }}
+                onSave={(id) => void saveBody(id)}
+              />
+            </FeatureTree>
           </div>
           <main
             onDragOver={(e) => {
@@ -2575,7 +2614,7 @@ export function Workspace({
             }}
           >
             <Viewport
-              mesh={picking?.mesh ?? result?.body?.mesh ?? null}
+              mesh={picking?.mesh ?? shownMesh}
               picking={
                 picking && {
                   kind: picking.kind,

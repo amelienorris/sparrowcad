@@ -556,6 +556,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   bulge: ['height', 'faces'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
+  deleteBody: ['body'],
   hole: [
     'kind',
     'diameter',
@@ -779,6 +780,9 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Pick the X, Y or Z axis.');
       return checkSeeds(doc, f);
     }
+    case 'deleteBody':
+      if (typeof f.body !== 'string' || !f.body) throw new CommandError('Pick a body to delete.');
+      return;
     case 'shell':
       if (!positive(f.thickness)) throw new CommandError('Thickness must be more than 0 mm.');
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))

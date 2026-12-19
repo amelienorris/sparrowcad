@@ -8,6 +8,7 @@ import {
   type LoftFeature,
   type SweepFeature,
   type SheetFeature,
+  type DeleteBodyFeature,
   type ShellFeature,
   type DraftFeature,
   type ThreadFeature,
@@ -157,6 +158,11 @@ export function sheet(doc: SparrowDocument, side: SketchFeature): SheetFeature {
     kFactor: 0.44,
     flip: false,
   };
+}
+
+/** Takes the body `body` (a `BodyInfo.id`) out of the part. */
+export function deleteBody(doc: SparrowDocument, body: string): DeleteBodyFeature {
+  return { id: newId(), type: 'deleteBody', name: nextName(doc, 'deleteBody'), body };
 }
 
 export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {
