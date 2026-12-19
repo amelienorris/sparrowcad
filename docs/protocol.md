@@ -23,6 +23,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
 | `hole`       | `shape`, `plane`, `start`, `centers`, `hole`   | `shape`                                       |
 | `compose`    | `parts`: `shape`, `position`, `rotation`       | `shape` (a compound)                          |
+| `import`     | `format` (`step`), `data` (file text), `up`?   | `shape`                                       |
 | `project`    | `shape`, `toward`, `right`                     | `visible`, `hidden` 2D segments               |
 | `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
 | `measure`    | `shape`                                        | `volume` (mm³), `bbox` (mm)                   |
@@ -94,6 +95,15 @@ to the viewer and `right` is the view's x axis; y is `toward` × `right`. The
 result is flat segments, four numbers each (x1 y1 x2 y2, mm): `visible` and
 `hidden` (for dashed lines). Tangent edges are left out. Hidden lines can lie
 under visible ones; the drawing drops those.
+
+## Import
+
+`import` reads a STEP file's text into a shape: its solids, as one compound
+when there are several. Faces are named `<name>/face:<n>`, n from 1 in the
+file's own order, so names hold as long as the file does. `up` (`X`, `Y` or
+`Z`, default `Z`) is the file's axis that should point up: Y turns a quarter
+about X, X a quarter about -Y. Lengths come in as mm. A file that won't read,
+or has no solids, is `BAD_REQUEST`.
 
 ## Holes
 
