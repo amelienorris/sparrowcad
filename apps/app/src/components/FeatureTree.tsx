@@ -49,9 +49,9 @@ export function describeFeature(f: Feature): string {
       return `Sketch · ${PLANE_NAMES[f.plane]}${at} · ${parts.join(' · ') || 'empty'}`;
     }
     case 'extrude':
-      return `Extrude · ${fmt(f.depth)} mm`;
+      return `Extrude · ${fmt(f.depth)} mm${f.gap ? ` · ${fmt(f.gap)} mm gap` : ''}`;
     case 'cut':
-      return `Cut · ${fmt(f.depth)} mm`;
+      return `Cut · ${fmt(f.depth)} mm${f.gap ? ` · ${fmt(f.gap)} mm gap` : ''}`;
     case 'revolve':
       return `Revolve · ${fmt(f.angle)}°`;
     case 'loft':
