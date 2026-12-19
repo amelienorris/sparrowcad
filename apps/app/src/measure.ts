@@ -42,6 +42,8 @@ export interface Candidate extends MeasurePick {
 /** Pixels within which a corner or an edge wins over the face behind it. */
 export const POINT_PX = 9;
 export const EDGE_PX = 6;
+/** In edge picking, how far from an edge a click still picks it. */
+export const EDGE_PICK_PX = 10;
 
 /**
  * Picks what the person most likely meant: the nearest corner within
