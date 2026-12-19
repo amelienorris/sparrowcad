@@ -20,19 +20,25 @@ Nothing you make or learn is sent anywhere unless you turn it on.
 
 **Sketch.** Lines, rectangles, circles, arcs, slots and points on any plane
 or on top of the part, with constraints (coincident, horizontal, vertical,
-parallel, perpendicular, tangent, equal, symmetric, fix) and typed sizes.
-Trim, offset and mirror. [Draw by hand](docs/guide.md#draw-by-hand) turns a rough
+parallel, perpendicular, tangent, equal, symmetric, fix), typed sizes and
+[driven dimensions](docs/guide.md#driven-dimensions). Trim, offset and mirror. [Draw by hand](docs/guide.md#draw-by-hand) turns a rough
 stroke into clean geometry, and a [DXF](docs/guide.md#import-step-and-dxf) drops in as
 a sketch.
 
 **Model.** Extrude, revolve, cut, loft and sweep. Holes (plain, counterbored,
-countersunk; metric or inch sizes), fillets, chamfers, shell, draft,
+countersunk; metric or inch sizes), drilled from a sketch or straight on
+[picked corners and edge middles](docs/guide.md#holes-on-points). Fillets,
+chamfers, a [shell](docs/guide.md#offset-face-and-shell) that leaves out rounds
+thinner than the wall, [offset face](docs/guide.md#offset-face-and-shell), draft,
 [bulge](docs/guide.md#bulge), and threads with an optional lead-in. Linear and circular
 patterns, mirror, datum axes, [sheet metal](docs/guide.md#sheet-metal) with a flat
 pattern, multi-body parts with a Bodies panel, Mirror part for the opposite
 hand, and [STEP import](docs/guide.md#import-step-and-dxf) as a base body.
 
-**Design intent.** Edit, reorder or rename anything in the feature tree.
+**Design intent.** Edit, reorder or rename anything in the feature tree, group
+it into [folders](docs/guide.md#tree-folders-and-comments), find it with the
+search box, and leave [comments](docs/guide.md#tree-folders-and-comments) on
+features or faces.
 Variables and equations (`width = inner + 2 * wall`),
 [variants](docs/guide.md#variants) for several sizes of one part, and
 [branches](docs/guide.md#branches) to try an idea and merge it back.
@@ -50,7 +56,7 @@ my assembly for broken mates.
 
 **Output.** STEP, STL and 3MF (or every variant in one zip).
 [Drawings](docs/guide.md#drawings) as PDF, DXF or SVG with section views, thread
-callouts and parts lists. [CNC G-code](docs/guide.md#cnc-toolpaths),
+callouts and parts lists, saved with the part and one click to reopen. [CNC G-code](docs/guide.md#cnc-toolpaths),
 [Split for printing](docs/guide.md#split-for-printing), [Render](docs/guide.md#render) to PNG,
 and [share links](docs/guide.md#browser-app) that carry the whole part in the URL.
 
@@ -66,7 +72,7 @@ viewer](docs/guide.md#on-a-phone), [real-time co-editing](docs/guide.md#co-editi
 relay you run yourself, autosave with [crash recovery](docs/guide.md#recover-after-a-crash),
 and light and dark themes with an accent colour and Atkinson Hyperlegible.
 
-**Extend.** Sandboxed [plugins](docs/guide.md#plugins), a headless
+**Extend.** Sandboxed [plugins](docs/guide.md#plugins) you can pin to the toolbar, a headless
 [CLI and Python package](docs/guide.md#scripting-and-ci) for scripts and CI, and an
 [MCP server](docs/guide.md#ai-assistants-mcp) so AI assistants can edit parts through
 the same command bus.

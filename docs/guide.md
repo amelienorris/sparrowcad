@@ -18,6 +18,28 @@ sketch: a block, plate or soft-edged block (peg or disc for a circle), or on
 an existing solid a cut through, a pocket or a raised pad. Hover to preview,
 click to add it as one undo step.
 
+### Driven dimensions
+
+Press D (or Make driven in the sketch toolbar) on a selected size to make it
+driven: it shows the current value in brackets, such as "(60)", and stops
+setting the sketch. A size that would over-define the sketch is added as
+driven, and the app says so.
+
+### Offset face and shell
+
+Offset face pushes or pulls the faces you pick along their normals by a
+distance (negative pulls in). Later fillets still find the moved edges.
+
+Shell hollows the part to a wall thickness. When a round above it is tighter
+than the wall, Shell leaves that round out and says so ("Left out 4 rounds
+thinner than the wall") instead of failing.
+
+### Holes on points
+
+Hole on points drills holes at corners and edge middles picked straight on
+the body, with no sketch. Pick the face to drill square to, then click the
+dots. Holes stay linked to the edges by name, so they follow edits.
+
 ### Bulge
 
 Bulge curves a flat face into a smooth dome, or into a dish with a negative
@@ -46,6 +68,16 @@ Drop a `.dxf` (or Ctrl+K → "Import DXF into a sketch") to get a sketch on Top.
 Curves that a laser or CAM tool saved as many short segments come back as a
 few lines, arcs and circles that take dimensions. Text and hatches are left
 out, and the app says so. Neither import sends anything off the device.
+
+### Tree folders and comments
+
+A feature's menu in the tree has New folder, Move to and Take out of folder.
+Folders only group features that sit next to each other, so history order
+never changes. The find box at the top filters by name.
+
+Under each feature's settings in Properties you can add comments, resolve
+them, or pin one to the face you clicked so it shows as a label in the view.
+A badge in the tree counts open comments.
 
 ### Variants
 
@@ -142,6 +174,9 @@ Section shows the front or right view as SECTION A-A, cut at the position you
 give and hatched. Threads get ISO callouts such as `M8×1.25 - 6g` with a
 leader. When a part has variants, pick one for the sheet, or save every
 variant as its own PDF in one zip.
+
+The drawing's setup (sheet, variant, section) is saved with the part. Once a
+part has one, the Drawing button by Measure reopens it in one click.
 
 ## Making it
 
@@ -276,7 +311,7 @@ See [`examples/plugins/mounting-plate.js`](../examples/plugins/mounting-plate.js
 Plugins run in a fresh worker for each call, with no network, storage or other
 workers, and are stopped after five seconds. They never touch the document:
 they return commands, which the app runs as one undo step. Each action also
-shows in the palette. Sharing plugins online belongs to the hosted service,
+shows in the palette, and the pin button beside it adds it to the toolbar. Sharing plugins online belongs to the hosted service,
 not this repo.
 
 ### Scripting and CI
