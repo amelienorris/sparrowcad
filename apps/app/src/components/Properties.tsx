@@ -58,6 +58,8 @@ interface Props {
   onExportFlat?: () => void;
   /** Shown when no feature is selected: the part's own properties. */
   partPanel?: ReactNode;
+  /** Comments on the selected feature, shown under its settings. */
+  comments?: ReactNode;
 }
 
 /** Lets number fields take expressions such as "width / 2". */
@@ -89,6 +91,7 @@ export function Properties({
   flat,
   onExportFlat,
   partPanel,
+  comments,
 }: Props) {
   return (
     <BindContext.Provider value={feature ? { bindings: feature.bindings ?? {}, onBind } : null}>
@@ -142,6 +145,7 @@ export function Properties({
                     revolve: 'Revolve',
                     deleteBody: 'Delete body',
                     mirrorPart: 'Mirror part',
+                    offset: 'Offset face',
                     loft: 'Loft',
                     sweep: 'Sweep',
                     import: 'Import',
@@ -603,6 +607,29 @@ export function Properties({
                   </span>
                 </>
               )}
+              {feature.type === 'offset' && (
+                <>
+                  <NumberField
+                    label="Distance"
+                    bind="distance"
+                    unit="mm"
+                    value={feature.distance}
+                    min={-20}
+                    max={20}
+                    step={0.1}
+                    slider
+                    onPreview={(distance) => onPreview(distance === null ? null : { distance })}
+                    onCommit={(distance) => onChange({ distance })}
+                  />
+                  <FacePick
+                    label="Faces"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
               {feature.type === 'bulge' && (
                 <>
                   <NumberField
@@ -795,6 +822,7 @@ export function Properties({
                 </>
               )}
             </div>
+            {!editing && comments}
           </>
         )}
       </aside>

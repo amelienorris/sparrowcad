@@ -21,6 +21,7 @@ import {
   draft as makeDraft,
   thread as makeThread,
   bulge as makeBulge,
+  offsetFace as makeOffset,
   usesFaces,
   cut as makeCut,
   hole as makeHole,
@@ -126,6 +127,7 @@ import { DrawingView } from './DrawingView';
 import { RenderView } from './RenderView';
 import { ClassroomView } from './ClassroomView';
 import { PluginsView, type PluginRun } from './PluginsView';
+import { pinnedActions, togglePin } from '../plugins/pins';
 import { TutorPanel } from './TutorPanel';
 import { IntentCards } from './IntentCards';
 import { describeScene } from '../tutor/context';
@@ -177,7 +179,8 @@ import {
 import type { SnapshotMeta } from '../recovery';
 import { RecoverBar } from './RecoverBar';
 import { MeasurePanel, type Pin } from './MeasurePanel';
-import { readPicks, samePick, type MeasurePick, type Reading } from '../measure';
+import { FeatureComments } from './FeatureComments';
+import { faceCentre, readPicks, samePick, type MeasurePick, type Reading } from '../measure';
 import type { MeasureLine } from './Viewport';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
@@ -268,6 +271,8 @@ export function Workspace({
     start: Part;
   } | null>(null);
   const [selected, setSelectedFeature] = useState<Id | null>(null);
+  /** The face last clicked on the model, for pinning a comment to it. */
+  const [clickedFace, setClickedFace] = useState<string | null>(null);
   /** An edge clicked on the model, for the context bar's Fillet and Chamfer. */
   const [edgeSel, setEdgeSel] = useState<string | null>(null);
   const setSelected = (id: Id | null) => {
@@ -355,6 +360,10 @@ export function Workspace({
   // Plugins: null is closed; 'list' is the panel; a run opens one action's form.
   const { plugins, install: installPlugin, remove: removePlugin } = usePlugins();
   const [pluginsOpen, setPluginsOpen] = useState<null | 'list' | PluginRun>(null);
+  const pinnedTools = useMemo(
+    () => pinnedActions(plugins, prefs.pinned ?? []),
+    [plugins, prefs.pinned],
+  );
   const closePlugins = useCallback(() => setPluginsOpen(null), []);
   const [tutorOpen, setTutorOpen] = useState(false);
   const closeTutor = useCallback(() => setTutorOpen(false), []);
@@ -575,6 +584,14 @@ export function Workspace({
       p.reading?.line ? [{ key: p.key, ...p.reading.line, pinned: true }] : [],
     ),
     ...(measuring && reading?.line ? [{ key: 'live', ...reading.line }] : []),
+    // Open comments pinned to faces of the selected feature.
+    ...(part.comments ?? []).flatMap((c) => {
+      if (c.resolved || !c.face || c.feature !== selected || !measuredBody) return [];
+      const at = faceCentre(measuredBody.mesh, c.face);
+      if (!at) return [];
+      const label = c.text.length > 28 ? `${c.text.slice(0, 27)}…` : c.text;
+      return [{ key: `comment-${c.id}`, from: at, to: at, label, pinned: true }];
+    }),
   ];
   // The course under way: its progress is read from the rebuilt part, and
   // holds still while a rebuild is pending so steps don't flicker back.
@@ -788,6 +805,18 @@ export function Workspace({
         },
       },
       {
+        id: 'offset',
+        icon: 'offset',
+        label: 'Offset face',
+        enabled: hasBody,
+        act: () => {
+          const f = makeOffset(doc);
+          add(f);
+          // Nothing moves until faces are picked, so start picking straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -878,6 +907,7 @@ export function Workspace({
                 byId('draft'),
                 byId('thread'),
                 byId('bulge'),
+                byId('offset'),
               ].filter((t) => t.enabled)
             : [];
   const anchor = useMemo(() => {
@@ -2755,6 +2785,7 @@ export function Workspace({
               onRunVariables={(commands, label) => run(commands, label)}
               axesShown={prefs.axes}
               onToggleAxes={() => onPrefs({ axes: !prefs.axes })}
+              onRun={(commands, label) => run(commands, label)}
               onEdit={(id) => {
                 setSelected(id);
                 if (part.features.find((f) => f.id === id)?.type === 'sketch') setEditing(id);
@@ -2867,7 +2898,10 @@ export function Workspace({
                 setSelectedFeature(null);
                 setEdgeSel(name);
               }}
-              onFaceClick={(name) => setSelected(featureOfFace(part, name))}
+              onFaceClick={(name) => {
+                setSelected(featureOfFace(part, name));
+                setClickedFace(name);
+              }}
               selectedEdge={picking ? null : edgeSel}
               onEmptyClick={() => {
                 if (picking) return;
@@ -2958,7 +2992,8 @@ export function Workspace({
                         t.id === 'mirror' ||
                         t.id === 'draft' ||
                         t.id === 'thread' ||
-                        t.id === 'bulge'
+                        t.id === 'bulge' ||
+                        t.id === 'offset'
                           ? 'btn ghost toolbar-tool minor'
                           : 'btn ghost toolbar-tool'
                       }
@@ -2975,6 +3010,23 @@ export function Workspace({
                       )}
                     </button>
                   </span>
+                ))}
+                {pinnedTools.length > 0 && (
+                  <span className="toolbar-sep" role="separator" aria-orientation="vertical" />
+                )}
+                {pinnedTools.map(({ plugin, action }) => (
+                  <button
+                    key={`${plugin.info.name}:${action.id}`}
+                    className="btn ghost toolbar-tool plugin-tool"
+                    data-ui-id={`toolbar.plugin:${plugin.info.name}:${action.id}`}
+                    aria-label={action.title}
+                    title={`${action.title} (${plugin.info.name})`}
+                    onClick={() => (setExplain(null), setPluginsOpen({ plugin, action }))}
+                    style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                  >
+                    <Icon name="plugin" />
+                    <span>{action.title}</span>
+                  </button>
                 ))}
               </div>
             )}
@@ -3114,6 +3166,43 @@ export function Workspace({
               <Icon name="close" />
             </button>
             <Properties
+              comments={
+                feature && (
+                  <FeatureComments
+                    key={feature.id}
+                    comments={(part.comments ?? []).filter((c) => c.feature === feature.id)}
+                    face={
+                      clickedFace && featureOfFace(part, clickedFace) === feature.id
+                        ? clickedFace
+                        : null
+                    }
+                    author={prefs.name ?? ''}
+                    onAdd={(text, face, author) => {
+                      if (author !== (prefs.name ?? '')) onPrefs({ name: author || undefined });
+                      const id = newId();
+                      return run(
+                        {
+                          type: 'comment.set',
+                          id,
+                          comment: {
+                            id,
+                            feature: feature.id,
+                            ...(face ? { face } : {}),
+                            text,
+                            ...(author ? { author } : {}),
+                            at: new Date().toISOString(),
+                          },
+                        },
+                        'Comment',
+                      );
+                    }}
+                    onChange={(c) => run({ type: 'comment.set', id: c.id, comment: c })}
+                    onDelete={(id) =>
+                      run({ type: 'comment.set', id, comment: null }, 'Delete comment')
+                    }
+                  />
+                )
+              }
               feature={feature}
               partPanel={
                 <PartPropsForm
@@ -3419,6 +3508,8 @@ export function Workspace({
           initial={pluginsOpen === 'list' ? null : pluginsOpen}
           onInstall={async (source) => (await installPlugin(source)).name}
           onRemove={removePlugin}
+          pinned={prefs.pinned ?? []}
+          onPin={(key) => onPrefs({ pinned: togglePin(prefs.pinned ?? [], key) })}
           onRun={async ({ plugin, action }, input) => {
             try {
               const commands = await runPlugin(plugin, action.id, input, doc);

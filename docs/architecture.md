@@ -96,6 +96,19 @@
   near an edge selects it (the context bar offers Fillet and Chamfer for it)
   while a click on a face selects the feature that made it.
 
+- **Tree folders.** `part.folders` lists folders and a feature's `folder`
+  names the one it sits in (`folder.set`, `feature.folder`). History order
+  never changes for a folder: the tree shows each unbroken run of a folder's
+  features under its header (`apps/app/src/tree.ts`), so a move can split a
+  folder in two. Open and closed folders, the find box and assembly sorting
+  are view choices and stay out of the file.
+
+- **Comments.** `part.comments` holds notes pinned to a feature, and
+  optionally to one of its faces by generated name, so the pin follows the
+  face through edits. One command, `comment.set`, adds, edits, resolves and
+  deletes. They travel in the `.spcad` and nowhere else; the signing name
+  is a device preference.
+
 - **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
   (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round
   edges" finds Fillet), stay listed when they can't run with the reason why,
@@ -111,6 +124,8 @@
   the plugin loads, and is ended after the call or five seconds. A plugin
   builds on a copy of the document and returns commands; the app runs them
   through the bus as one undo step with source `script`.
+  Actions pinned to the toolbar are a device preference (`prefs.pinned`,
+  `"<plugin>:<action>"`); pins for a missing plugin are skipped, not deleted.
 - **Branches.** `doc.branches` lists other versions of the part's history.
   The active one is `doc.part` as always; the others keep theirs, and each
   remembers the history it started from. One command, `branches.set`, swaps

@@ -10,6 +10,7 @@ import {
   type SheetFeature,
   type DeleteBodyFeature,
   type MirrorPartFeature,
+  type OffsetFeature,
   type ShellFeature,
   type DraftFeature,
   type ThreadFeature,
@@ -165,6 +166,11 @@ export function sheet(doc: SparrowDocument, side: SketchFeature): SheetFeature {
 /** Takes the body `body` (a `BodyInfo.id`) out of the part. */
 export function deleteBody(doc: SparrowDocument, body: string): DeleteBodyFeature {
   return { id: newId(), type: 'deleteBody', name: nextName(doc, 'deleteBody'), body };
+}
+
+/** Moves faces 1 mm out of the material; faces still to pick. */
+export function offsetFace(doc: SparrowDocument, distance = 1): OffsetFeature {
+  return { id: newId(), type: 'offset', name: nextName(doc, 'offset'), distance, faces: [] };
 }
 
 /** Turns the part into its opposite hand across `plane`. */

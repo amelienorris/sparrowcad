@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InstalledPlugin } from '../plugins/host';
+import { pinKey } from '../plugins/pins';
 import type { PluginAction } from '../plugins/runtime';
 import { Icon } from './Icon';
 
@@ -28,6 +29,8 @@ export function PluginsView({
   onInstall,
   onRemove,
   onRun,
+  pinned,
+  onPin,
   onClose,
 }: {
   plugins: InstalledPlugin[];
@@ -36,6 +39,9 @@ export function PluginsView({
   onRemove: (id: string) => void;
   /** Resolves to an error message, or null when the action ran. */
   onRun: (r: PluginRun, input: Record<string, number | string>) => Promise<string | null>;
+  /** Pinned actions, as "<plugin>:<action>". */
+  pinned: readonly string[];
+  onPin: (key: string) => void;
   onClose: () => void;
 }) {
   const [running, setRunning] = useState<PluginRun | null>(initial);
@@ -175,19 +181,34 @@ export function PluginsView({
                     <span style={{ color: 'var(--muted)' }}>{p.info.description}</span>
                   )}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {p.info.actions.map((a) => (
-                      <button
-                        key={a.id}
-                        className="btn"
-                        data-ui-id={`plugins.action:${p.info.name}:${a.id}`}
-                        onClick={() => {
-                          setStatus(null);
-                          setRunning({ plugin: p, action: a });
-                        }}
-                      >
-                        {a.title}
-                      </button>
-                    ))}
+                    {p.info.actions.map((a) => {
+                      const key = pinKey(p.info.name, a.id);
+                      const on = pinned.includes(key);
+                      return (
+                        <span key={a.id} className="plugin-action">
+                          <button
+                            className="btn"
+                            data-ui-id={`plugins.action:${p.info.name}:${a.id}`}
+                            onClick={() => {
+                              setStatus(null);
+                              setRunning({ plugin: p, action: a });
+                            }}
+                          >
+                            {a.title}
+                          </button>
+                          <button
+                            className="btn icon ghost"
+                            data-ui-id={`plugins.pin:${p.info.name}:${a.id}`}
+                            aria-pressed={on}
+                            aria-label={on ? `Unpin ${a.title}` : `Pin ${a.title} to the toolbar`}
+                            title={on ? 'Unpin from the toolbar' : 'Pin to the toolbar'}
+                            onClick={() => onPin(key)}
+                          >
+                            <Icon name="pin" />
+                          </button>
+                        </span>
+                      );
+                    })}
                   </div>
                 </section>
               ))}
