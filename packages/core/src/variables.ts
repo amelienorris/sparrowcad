@@ -265,7 +265,7 @@ export function isBindable(f: Feature, key: string): boolean {
   if (key.startsWith('dim:'))
     return (
       f.type === 'sketch' &&
-      f.sketch.constraints.some((c) => c.id === key.slice(4) && isDimension(c))
+      f.sketch.constraints.some((c) => c.id === key.slice(4) && isDimension(c) && !c.driven)
     );
   return BINDABLE[f.type].includes(key);
 }

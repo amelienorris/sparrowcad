@@ -19,6 +19,7 @@ import {
   constraintRefs,
   geometryOf,
   isDimension,
+  type Dimension,
   pointOf,
   radiusOf,
   removeFromSketch,
@@ -136,7 +137,13 @@ export function SketchEditor({
   const [cursor, setCursor] = useState<{ x: number; y: number; snap: SketchId | null } | null>(
     null,
   );
-  const [drag, setDrag] = useState<{ point: SketchId; draft: Sketch; moved: boolean } | null>(null);
+  const [drag, setDrag] = useState<{
+    point: SketchId;
+    draft: Sketch;
+    moved: boolean;
+    /** Shift, Ctrl or Cmd was held: a click adds the point to the selection. */
+    add: boolean;
+  } | null>(null);
   const [editing, setEditing] = useState<SketchId | null>(null);
   // A size typed while drawing: the first key opens the field.
   const [typed, setTyped] = useState<string | null>(null);
@@ -350,7 +357,12 @@ export function SketchEditor({
     }
     const pt = nearestPoint(v, shown, sx, sy);
     if (pt && pt !== ORIGIN) {
-      setDrag({ point: pt, draft: committed, moved: false });
+      setDrag({
+        point: pt,
+        draft: committed,
+        moved: false,
+        add: e.shiftKey || e.metaKey || e.ctrlKey,
+      });
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
     }
@@ -406,7 +418,7 @@ export function SketchEditor({
     }
     if (!drag) return;
     if (drag.moved) commit(drag.draft, 'Drag point', { allowOver: true });
-    else toggle(drag.point, false);
+    else toggle(drag.point, drag.add);
     setDrag(null);
   };
 
@@ -441,6 +453,9 @@ export function SketchEditor({
     ['line', 'circle', 'arc'].includes(geometryOf(committed, id)?.kind ?? ''),
   );
   const only = (n: number, list: SketchId[]) => list.length === n && selection.size === n;
+  const dims = committed.constraints.filter(
+    (c): c is Dimension => selection.has(c.id) && isDimension(c),
+  );
 
   const constrain = (list: NewConstraint[], label: string, thenEdit = false) => {
     let next = committed;
@@ -549,16 +564,53 @@ export function SketchEditor({
           ),
       },
       {
+        id: 'driven',
+        label: dims.length && dims.every((c) => c.driven) ? 'Make driving' : 'Make driven',
+        key: 'D',
+        enabled: dims.length > 0 && dims.length === selection.size,
+        run: () => toggleDriven(),
+      },
+      {
         id: 'dimension',
         label: 'Dimension',
         key: 'D',
         enabled: measure() !== null,
         run: () => {
           const m = measure();
-          if (m) constrain([m], 'Add dimension', true);
+          if (!m) return;
+          // A size the sketch already sets goes in as driven, so it still shows.
+          const trial = addConstraint(committed, m);
+          if (solver.solve(trial.sketch).state === 'over' && result.state !== 'over') {
+            if (
+              commit(
+                addConstraint(committed, { ...m, driven: true } as NewConstraint).sketch,
+                'Add driven dimension',
+              )
+            )
+              onMessage('Already set by other sizes, so it was added as driven.');
+            return;
+          }
+          constrain([m], 'Add dimension', true);
         },
       },
     ];
+
+  const toggleDriven = () => {
+    const ids = new Set(dims.map((c) => c.id));
+    const on = !dims.every((c) => c.driven);
+    const next: Sketch = {
+      ...committed,
+      constraints: committed.constraints.map((c) =>
+        ids.has(c.id) && isDimension(c) ? { ...c, driven: on || undefined } : c,
+      ),
+    };
+    const label = on ? 'Make driven' : 'Make driving';
+    const bound = on ? dims.filter((c) => bindings[`dim:${c.id}`]) : [];
+    if (!bound.length) return void commit(next, label);
+    // A driven size can't follow a variable: unlink it in the same step.
+    const r = solver.solve(next);
+    onBind(`dim:${bound[0]!.id}`, null, r.sketch);
+  };
 
   const toggleConstruction = () => {
     const ids = new Set(curves);
@@ -738,6 +790,7 @@ export function SketchEditor({
     {
       id: 'construction',
       label: 'Construction',
+      key: 'Q',
       enabled: !!curves.length && curves.length === selection.size,
       run: toggleConstruction,
     },
@@ -788,7 +841,7 @@ export function SketchEditor({
         setOffsetFrom(null);
         return;
       }
-      const a = keys.current.actions.find((a) => a.key === k);
+      const a = keys.current.actions.find((a) => a.key === k && a.enabled);
       if (a?.enabled) {
         e.preventDefault();
         a.run();
@@ -881,7 +934,12 @@ export function SketchEditor({
           ))}
           <span style={{ width: 1, height: 24, background: 'var(--line)', margin: '0 6px' }} />
           {actions
-            .filter((a) => a.id === 'dimension')
+            // With dimensions selected the button flips them between driving and driven.
+            .filter((a) =>
+              actions.some((b) => b.id === 'driven' && b.enabled)
+                ? a.id === 'driven'
+                : a.id === 'dimension',
+            )
             .map((a) => (
               <button
                 key={a.id}
@@ -1018,7 +1076,14 @@ export function SketchEditor({
             problems={problems}
             bindings={bindings}
             onPick={(id, add) => toggle(id, add)}
-            onEdit={setEditing}
+            onEdit={(id) => {
+              const c = committed.constraints.find((c) => c.id === id);
+              if (c && isDimension(c) && c.driven)
+                return onMessage(
+                  'Driven sizes only report. Select it and press D to make it set the size.',
+                );
+              setEditing(id);
+            }}
           />
           {shown.geometry.map((g) => {
             if (g.kind !== 'point') return null;
@@ -1692,9 +1757,9 @@ function Glyphs({
       'data-id': c.id,
     };
     if (isDimension(c)) {
-      const label =
-        (bindings[`dim:${c.id}`] ? 'ƒ ' : '') +
-        (c.kind === 'radius' ? `R${fmt(c.value)}` : fmt(c.value));
+      const size = c.kind === 'radius' ? `R${fmt(c.value)}` : fmt(c.value);
+      // Driven sizes read in brackets, as on a drawing's reference dimensions.
+      const label = (bindings[`dim:${c.id}`] ? 'ƒ ' : '') + (c.driven ? `(${size})` : size);
       let pos: [number, number] | null;
       if (c.kind === 'distance') {
         const [ax, ay] = scr(v, s, c.a);
@@ -1725,6 +1790,7 @@ function Glyphs({
             fill="var(--surface)"
             stroke={color}
             strokeWidth={1}
+            strokeDasharray={c.driven ? '3 2' : undefined}
           />
           <text
             x={pos[0]}
@@ -1732,7 +1798,7 @@ function Glyphs({
             textAnchor="middle"
             fontSize={12}
             fontWeight={600}
-            fill={problems.has(c.id) ? 'var(--red)' : 'var(--ink)'}
+            fill={problems.has(c.id) ? 'var(--red)' : c.driven ? 'var(--muted)' : 'var(--ink)'}
           >
             {label}
           </text>
@@ -1922,6 +1988,7 @@ const NEEDS: Record<string, string> = {
   coincident: 'Select two points',
   fix: 'Select points',
   dimension: 'Select a line, a circle or two points',
+  driven: 'Select dimensions',
   construction: 'Select shapes',
   mirror: 'Select shapes and the line to mirror across',
 };
