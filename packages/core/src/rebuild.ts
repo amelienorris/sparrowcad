@@ -514,6 +514,21 @@ export class Rebuilder {
         }
         return out;
       }
+      case 'offset': {
+        if (!body)
+          throw new FriendlyError('There is no solid to offset yet.', 'Add an extrude above it.');
+        if (!f.faces.length) throw new FriendlyError('Pick the faces to move.', 'Use Pick faces.');
+        const key = `offset:${body.key}|${JSON.stringify([f.id, f.distance, f.faces])}`;
+        const shape = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'offset',
+            shape: body.shape,
+            faces: f.faces,
+            distance: f.distance,
+          }),
+        );
+        return { shape, key };
+      }
       case 'bulge': {
         if (!body)
           throw new FriendlyError('There is no solid to bulge yet.', 'Add an extrude above it.');
@@ -1167,6 +1182,15 @@ export class Rebuilder {
           : 'Pick the faces again.',
       };
     if (e instanceof GeometryServiceError && e.code === 'CONSTRUCTION_FAILED') {
+      if (f.type === 'offset')
+        return {
+          state: 'error',
+          message: `${f.faces.length === 1 ? 'This face' : 'These faces'} can\u2019t move ${Math.abs(f.distance)} mm.`,
+          hint:
+            f.distance < 0
+              ? 'Try a smaller distance: it runs past the faces around it.'
+              : 'Try a smaller distance, or pick fewer faces.',
+        };
       if (f.type === 'bulge')
         return {
           state: 'error',
@@ -1259,7 +1283,9 @@ function facesToPick(f: Feature): string | null {
       ? 'Pick the round faces to thread.'
       : f.type === 'bulge'
         ? 'Pick the flat faces to bulge.'
-        : 'Pick the faces to tilt.';
+        : f.type === 'offset'
+          ? 'Pick the faces to move.'
+          : 'Pick the faces to tilt.';
 }
 
 class FriendlyError extends Error {

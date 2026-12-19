@@ -21,6 +21,7 @@ import {
   draft as makeDraft,
   thread as makeThread,
   bulge as makeBulge,
+  offsetFace as makeOffset,
   usesFaces,
   cut as makeCut,
   hole as makeHole,
@@ -768,6 +769,18 @@ export function Workspace({
         },
       },
       {
+        id: 'offset',
+        icon: 'offset',
+        label: 'Offset face',
+        enabled: hasBody,
+        act: () => {
+          const f = makeOffset(doc);
+          add(f);
+          // Nothing moves until faces are picked, so start picking straight away.
+          setPendingPick(f.id);
+        },
+      },
+      {
         id: 'chamfer',
         icon: 'chamfer',
         label: 'Chamfer',
@@ -845,6 +858,7 @@ export function Workspace({
               byId('draft'),
               byId('thread'),
               byId('bulge'),
+              byId('offset'),
             ].filter((t) => t.enabled)
           : [];
   const anchor = useMemo(() => {
@@ -2884,7 +2898,8 @@ export function Workspace({
                         t.id === 'mirror' ||
                         t.id === 'draft' ||
                         t.id === 'thread' ||
-                        t.id === 'bulge'
+                        t.id === 'bulge' ||
+                        t.id === 'offset'
                           ? 'btn ghost toolbar-tool minor'
                           : 'btn ghost toolbar-tool'
                       }

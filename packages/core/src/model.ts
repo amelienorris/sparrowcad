@@ -296,6 +296,17 @@ export interface SheetFeature extends FeatureBase {
 }
 
 /**
+ * Moves picked faces along their normals: positive out of the material,
+ * negative into it. Tangent faces follow; a bore grows or shrinks.
+ */
+export interface OffsetFeature extends FeatureBase {
+  type: 'offset';
+  distance: number;
+  /** Faces to move, by generated name (never by index). Empty until picked. */
+  faces: string[];
+}
+
+/**
  * Takes one body out of a part with several. The body is named by the
  * feature that started it (see `BodyInfo.id` in the rebuilder).
  */
@@ -334,6 +345,7 @@ export type Feature =
   | PatternFeature
   | MirrorFeature
   | DeleteBodyFeature
+  | OffsetFeature
   | MirrorPartFeature;
 export type FeatureType = Feature['type'];
 
@@ -395,7 +407,9 @@ export type FeatureParams<T extends FeatureType> = T extends 'sketch'
                                   ? { body?: string }
                                   : T extends 'mirrorPart'
                                     ? { plane?: PlaneId }
-                                    : never;
+                                    : T extends 'offset'
+                                      ? Partial<Pick<OffsetFeature, 'distance' | 'faces'>>
+                                      : never;
 
 export function newId(): Id {
   return globalThis.crypto.randomUUID();
@@ -434,8 +448,14 @@ export function sketchesOf(f: Feature): Id[] {
 /** Features that work on picked faces of the body. */
 export function usesFaces(
   f: Feature,
-): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature {
-  return f.type === 'shell' || f.type === 'draft' || f.type === 'thread' || f.type === 'bulge';
+): f is ShellFeature | DraftFeature | ThreadFeature | BulgeFeature | OffsetFeature {
+  return (
+    f.type === 'shell' ||
+    f.type === 'draft' ||
+    f.type === 'thread' ||
+    f.type === 'bulge' ||
+    f.type === 'offset'
+  );
 }
 
 /** Features that work on picked edges of the body. */
@@ -460,6 +480,7 @@ export function nextName(doc: SparrowDocument, type: FeatureType): string {
     revolve: 'Revolve',
     deleteBody: 'Delete body',
     mirrorPart: 'Mirror part',
+    offset: 'Offset face',
     loft: 'Loft',
     sweep: 'Sweep',
     sheet: 'Sheet',

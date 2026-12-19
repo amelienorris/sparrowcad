@@ -142,6 +142,7 @@ export function Properties({
                     revolve: 'Revolve',
                     deleteBody: 'Delete body',
                     mirrorPart: 'Mirror part',
+                    offset: 'Offset face',
                     loft: 'Loft',
                     sweep: 'Sweep',
                     sheet: 'Sheet metal',
@@ -578,6 +579,29 @@ export function Properties({
                   />
                   <FacePick
                     label="Open faces"
+                    count={feature.faces.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
+              {feature.type === 'offset' && (
+                <>
+                  <NumberField
+                    label="Distance"
+                    bind="distance"
+                    unit="mm"
+                    value={feature.distance}
+                    min={-20}
+                    max={20}
+                    step={0.1}
+                    slider
+                    onPreview={(distance) => onPreview(distance === null ? null : { distance })}
+                    onCommit={(distance) => onChange({ distance })}
+                  />
+                  <FacePick
+                    label="Faces"
                     count={feature.faces.length}
                     picking={picking}
                     onPick={onPickEdges}
