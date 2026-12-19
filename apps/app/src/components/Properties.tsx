@@ -342,6 +342,14 @@ export function Properties({
                     ]}
                     onChange={(direction) => onChange({ direction })}
                   />
+                  {feature.gap !== undefined && (
+                    <Check
+                      label={`${feature.gap} mm gap`}
+                      uiId="gap"
+                      checked
+                      onChange={() => onChange({ gap: undefined })}
+                    />
+                  )}
                   {feature.type === 'extrude' ? (
                     <Check
                       label="Merge"

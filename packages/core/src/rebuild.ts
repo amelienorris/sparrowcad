@@ -208,7 +208,10 @@ export class Rebuilder {
       try {
         this.at = f.id;
         this.notes.delete(f.id);
-        body = stamp(await this.feature(doc, f, body, status), body, f.id);
+        const next = await this.feature(doc, f, body, status);
+        if ((f.type === 'extrude' || f.type === 'cut') && body && next)
+          await this.checkThin(f, body, next);
+        body = stamp(next, body, f.id);
         const note = this.notes.get(f.id);
         status.set(f.id, note ? { state: 'ok', note } : { state: 'ok' });
       } catch (e) {
@@ -807,7 +810,22 @@ export class Rebuilder {
           name: f.id,
         }),
       );
-      out.push({ key, solid });
+      if (!f.gap) {
+        out.push({ key, solid });
+        continue;
+      }
+      // A gap shrinks an extrude and grows a cut, all round.
+      const faces = (await this.mesh({ shape: solid, key })).faceNames;
+      const gapKey = `${key}|gap:${f.gap}`;
+      const moved = await this.cached(gapKey, () =>
+        this.geometry.request({
+          op: 'offset',
+          shape: solid,
+          faces,
+          distance: f.type === 'cut' ? f.gap! : -f.gap!,
+        }),
+      );
+      out.push({ key: gapKey, solid: moved });
     }
     return out;
   }
@@ -865,6 +883,25 @@ export class Rebuilder {
       this.geometry.request({ op: 'defeature', shape: body.shape, faces: names }),
     );
     return { body: { shape, key }, faces: names.length, from };
+  }
+
+  /**
+   * Fails an extrude or cut that leaves material touching only along an
+   * edge: zero thickness there breaks later features and prints. The fix
+   * leaves a tiny gap instead.
+   */
+  private async checkThin(f: ExtrudeFeature | CutFeature, before: Body, after: Body) {
+    const [a, b] = await Promise.all([this.measureOf(before), this.measureOf(after)]);
+    if ((b.thinEdges ?? 0) <= (a.thinEdges ?? 0)) return;
+    throw new FriendlyError(
+      f.type === 'cut'
+        ? 'This cut leaves walls with no thickness along an edge.'
+        : 'This touches the part only along an edge, so it has no thickness there.',
+      f.gap
+        ? 'Move it into the part, or further away.'
+        : 'Leave a tiny gap, or move it into the part.',
+      f.gap ? undefined : { label: 'Leave a 0.01 mm gap', params: { gap: 0.01 } },
+    );
   }
 
   /** Measures a body once; bodies are measured again and again while merging. */
@@ -1227,7 +1264,13 @@ export class Rebuilder {
 
   /** Turns kernel failures into messages a beginner can act on. */
   private async explain(f: Feature, e: unknown, body: Body | null): Promise<FeatureStatus> {
-    if (e instanceof FriendlyError) return { state: 'error', message: e.message, hint: e.hint };
+    if (e instanceof FriendlyError)
+      return {
+        state: 'error',
+        message: e.message,
+        hint: e.hint,
+        ...(e.fix ? { fix: e.fix } : {}),
+      };
     if (
       e instanceof GeometryServiceError &&
       e.code === 'NOT_FOUND' &&
@@ -1403,6 +1446,7 @@ class FriendlyError extends Error {
   constructor(
     message: string,
     readonly hint?: string,
+    readonly fix?: FeatureFix,
   ) {
     super(message);
   }
