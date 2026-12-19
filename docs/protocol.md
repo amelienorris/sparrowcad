@@ -26,7 +26,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `move`       | `shape`, `position`, `rotation`                | `shape` (same face names)                     |
 | `project`    | `shape`, `toward`, `right`                     | `visible`, `hidden` 2D segments               |
 | `tessellate` | `shape`, optional `tolerance`                  | `positions`, `normals`, `indices`, `edges`    |
-| `measure`    | `shape`                                        | `volume` (mm³), `bbox` (mm)                   |
+| `measure`    | `shape`                                        | `volume` (mm³), `bbox` (mm), `solids`         |
 | `export`     | `shape`, `format` (`step`, `stl`)              | `data` bytes, `mimeType`                      |
 | `release`    | `shapes`                                       | `released` count                              |
 

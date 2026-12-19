@@ -264,6 +264,8 @@ export interface MeasureResult {
   volume: number;
   /** mm, axis-aligned */
   bbox: { min: Vec3; max: Vec3 };
+  /** How many separate solids (bodies) the shape holds. Older services leave it out. */
+  solids?: number;
 }
 
 /** Line segments in the view plane, four numbers each: x1 y1 x2 y2, in mm. */
