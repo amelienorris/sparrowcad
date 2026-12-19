@@ -17,6 +17,7 @@ import {
   cornersOf,
   samePick,
   toSegment2D,
+  EDGE_PICK_PX,
   type Candidate,
   type MeasurePick,
 } from '../measure';
@@ -68,6 +69,13 @@ interface Props {
   blamed?: readonly string[] | null;
   /** The part's axes to draw through the origin. */
   axes?: readonly ('X' | 'Y' | 'Z')[];
+  /**
+   * Outside picking, a click near an edge reports the edge instead of the
+   * face behind it, and edges light up as the cursor nears them.
+   */
+  onEdgeClick?: (name: string) => void;
+  /** An edge drawn as selected outside picking. */
+  selectedEdge?: string | null;
   /** Faces drawn as selected outside picking, for example one part of an assembly. */
   selectedFaces?: ((name: string) => boolean) | null;
   /** RGB per mesh vertex, 0..1, to colour the body (stress results); null for the plain look. */
@@ -155,6 +163,8 @@ export function Viewport({
   cover,
   keys = true,
   onFaceClick,
+  onEdgeClick,
+  selectedEdge = null,
   selectedFaces,
   blamed = null,
   axes = [],
@@ -552,12 +562,16 @@ export function Viewport({
   faceClickRef.current = onFaceClick;
   const selectedRef = useRef(selectedFaces);
   selectedRef.current = selectedFaces;
+  const edgeClickRef = useRef(onEdgeClick);
+  edgeClickRef.current = onEdgeClick;
+  const selectedEdgeRef = useRef(selectedEdge);
+  selectedEdgeRef.current = selectedEdge;
   useEffect(() => {
     const v = s.current;
     if (!v) return;
-    highlight(v, picking ?? null, null, selectedFaces ?? null);
+    highlight(v, picking ?? null, null, selectedFaces ?? null, null, selectedEdge ?? null);
     host.current!.dataset.picking = picking ? 'on' : 'off';
-  }, [picking, mesh, selectedFaces]);
+  }, [picking, mesh, selectedFaces, selectedEdge]);
   useEffect(() => {
     const v = s.current;
     if (!v) return;
@@ -577,24 +591,6 @@ export function Viewport({
     const el = host.current;
     if (!v || !el) return;
     const ray = new THREE.Raycaster();
-    const hit = (e: PointerEvent): string | null => {
-      const r = el.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - r.left) / r.width) * 2 - 1,
-        -((e.clientY - r.top) / r.height) * 2 + 1,
-      );
-      ray.setFromCamera(ndc, v.camera);
-      // About 6 px of slack at the target distance.
-      const dist = v.camera.position.distanceTo(v.controls.target);
-      const px = (2 * dist * Math.tan(THREE.MathUtils.degToRad(v.camera.fov / 2))) / r.height;
-      ray.params.Line = { threshold: px * 6 };
-      if (pickRef.current?.kind === 'faces' || !pickRef.current) {
-        const h = v.body ? ray.intersectObject(v.body, false)[0] : undefined;
-        return h?.faceIndex != null ? (v.faceOfTriangle[h.faceIndex] ?? null) : null;
-      }
-      const hits = ray.intersectObjects(v.edges, false);
-      return (hits[0]?.object.userData.name as string | undefined) ?? null;
-    };
     const onBody = (e: PointerEvent) => {
       if (!v.body) return false;
       const r = el.getBoundingClientRect();
@@ -607,8 +603,11 @@ export function Viewport({
       );
       return ray.intersectObject(v.body, false).length > 0;
     };
-    /** What the measure tool would pick at the cursor. */
-    const measureHit = (e: PointerEvent): MeasurePick | null => {
+    /**
+     * What is at and near the cursor, in screen space: the face under it, and
+     * the visible edges and corners within reach with their pixel distance.
+     */
+    const around = (e: PointerEvent) => {
       const r = el.getBoundingClientRect();
       const cursor = [e.clientX - r.left, e.clientY - r.top] as const;
       ray.setFromCamera(
@@ -670,10 +669,31 @@ export function Viewport({
         if (best) edges.push(best);
       }
       const shown = (c: Candidate) => visible(new THREE.Vector3(...c.at));
-      const pick = choosePick(face, edges.filter(shown), points.filter(shown));
-      return pick && { kind: pick.kind, ...(pick.name ? { name: pick.name } : {}), at: pick.at };
+      return { face, edges: edges.filter(shown), points: points.filter(shown) };
+    };
+    const strip = (c: Candidate | null): MeasurePick | null =>
+      c && { kind: c.kind, ...(c.name ? { name: c.name } : {}), at: c.at };
+    /** What the measure tool would pick at the cursor. */
+    const measureHit = (e: PointerEvent): MeasurePick | null => {
+      const a = around(e);
+      return strip(choosePick(a.face, a.edges, a.points));
+    };
+    /**
+     * Picking mode: the face under the cursor, or the nearest visible edge
+     * within EDGE_PICK_PX, so a short edge is as easy to hit as a long one.
+     */
+    const hit = (e: PointerEvent): string | null => {
+      const a = around(e);
+      if (pickRef.current?.kind === 'faces' || !pickRef.current) return a.face?.name ?? null;
+      return nearestEdge(a.edges)?.name ?? null;
+    };
+    /** Outside picking: an edge near the cursor wins over the face behind it. */
+    const clickHit = (e: PointerEvent) => {
+      const a = around(e);
+      return choosePick(a.face, edgeClickRef.current ? a.edges : [], []);
     };
     let hovered: string | null = null;
+    let hoverEdge: string | null = null;
     let down: { x: number; y: number } | null = null;
     const paint = () => {
       const p = pickRef.current;
@@ -697,7 +717,18 @@ export function Viewport({
         }
         return;
       }
-      if (!pickRef.current) return;
+      if (!pickRef.current) {
+        if (!edgeClickRef.current) return;
+        const c = clickHit(e);
+        const h = c?.kind === 'edge' ? c.name! : null;
+        if (h !== hoverEdge) {
+          hoverEdge = h;
+          highlight(v, null, null, selectedRef.current ?? null, h, selectedEdgeRef.current);
+          el.style.cursor = h ? 'pointer' : '';
+          el.dataset.hoverEdge = h ?? '';
+        }
+        return;
+      }
       const h = hit(e);
       if (h !== hovered) {
         hovered = h;
@@ -721,8 +752,9 @@ export function Viewport({
         return;
       }
       if (!p) {
-        const face = faceClickRef.current && hit(e);
-        if (face) faceClickRef.current!(face);
+        const c = faceClickRef.current || edgeClickRef.current ? clickHit(e) : null;
+        if (c?.kind === 'edge') edgeClickRef.current?.(c.name!);
+        else if (c?.kind === 'face' && faceClickRef.current) faceClickRef.current(c.name!);
         else if (!onBody(e)) emptyRef.current?.();
         return;
       }
@@ -998,8 +1030,22 @@ function highlight(
   picking: { kind: 'edges' | 'faces'; picked: ReadonlySet<string> } | null,
   hovered: string | null,
   selected: ((name: string) => boolean) | null = null,
+  hoverEdge: string | null = null,
+  selectedEdge: string | null = null,
 ) {
   clear(v.highlights);
+  if (!picking) {
+    for (const e of v.edges) {
+      const name = e.userData.name as string;
+      if (name !== hoverEdge && name !== selectedEdge) continue;
+      const g = new LineSegmentsGeometry().setPositions(
+        e.geometry.getAttribute('position').array as Float32Array,
+      );
+      v.highlights.add(
+        new LineSegments2(g, name === selectedEdge ? v.materials.picked : v.materials.hover),
+      );
+    }
+  }
   if (!picking && !selected) return;
   const picked = picking?.picked ?? new Set<string>();
   if (!picking || picking.kind === 'faces') {
@@ -1120,6 +1166,11 @@ function placeLabels(
     label.style.visibility = 'visible';
     label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
   });
+}
+
+/** The nearest edge within EDGE_PICK_PX of the cursor. */
+function nearestEdge(edges: readonly Candidate[]): Candidate | undefined {
+  return edges.filter((c) => c.px <= EDGE_PICK_PX).sort((a, b) => a.px - b.px)[0];
 }
 
 function clear(g: THREE.Group) {

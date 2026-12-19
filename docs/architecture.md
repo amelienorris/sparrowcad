@@ -57,7 +57,10 @@
   free or fixed. `sketchRegions` walks closed chains, nests holes by
   containment and sends `region` profiles to extrude. Construction geometry is
   ignored. All edits go through one `sketch.set` command, so each solved edit
-  is one undo step.
+  is one undo step. A dimension marked `driven` is left out of the solve and
+  its value is rewritten with the measured size after each solve, so it
+  reports without constraining; a dimension that would over-define the
+  sketch is added as driven.
 
 - **Headless.** `packages/cli` reads a `.spcad`, applies a variant and any
   `--set` overrides as commands (`switchVariant`, `variable.set`, `settle`)
@@ -88,6 +91,10 @@
   the face behind it (`apps/app/src/measure.ts`). The dimension line is drawn
   between the closest points of the picks' mesh pieces. Pinned measurements
   are re-measured after each rebuild and live only in the session.
+  The same screen-space picker serves the rest of the viewport: edge picking
+  takes the nearest visible edge within 10 px, and outside picking a click
+  near an edge selects it (the context bar offers Fillet and Chamfer for it)
+  while a click on a face selects the feature that made it.
 
 - **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
   (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round

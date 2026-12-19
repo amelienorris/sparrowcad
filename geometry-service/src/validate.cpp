@@ -192,6 +192,17 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!isOptName(r, "name")) return "sweep.name must be a name without |, # or &";
     return {};
   }
+  if (op == "offset") {
+    if (!isStr(at(r, "shape"))) return "offset.shape must be a shape id";
+    const json& faces = at(r, "faces");
+    bool ok = faces.is_array() && !faces.empty();
+    if (ok)
+      for (const auto& x : faces) ok = ok && isStr(x);
+    if (!ok) return "offset.faces must list at least one face name";
+    const json& d = at(r, "distance");
+    if (!isNum(d) || d.get<double>() == 0) return "offset.distance must be a non-zero number";
+    return {};
+  }
   if (op == "draft") {
     if (!isStr(at(r, "shape"))) return "draft.shape must be a shape id";
     const json& faces = at(r, "faces");
