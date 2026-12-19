@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLANE_NAMES, type EdgeSelector } from '@sparrowcad/protocol';
 import {
   holeCenters,
@@ -28,6 +28,7 @@ const ICON: Record<Feature['type'], IconName> = {
   hole: 'hole',
   pattern: 'pattern',
   mirror: 'mirror',
+  deleteBody: 'trash',
 };
 
 export function describeFeature(f: Feature): string {
@@ -70,6 +71,8 @@ export function describeFeature(f: Feature): string {
       return `Pattern · ${f.count} ${f.kind === 'linear' ? 'in a row' : f.axis ? `round ${f.axis}` : 'round'}`;
     case 'hole':
       return `Hole · ${f.size ? `${f.size}${f.fit === 'tap' ? ' tap' : ''}` : `⌀${fmt(f.diameter)}`} · ${f.through ? 'through' : `${fmt(f.depth)} mm`}`;
+    case 'deleteBody':
+      return 'Delete body';
     case 'chamfer':
       return `Chamfer · ${fmt(f.distance)} mm · ${edgeCount(f.edges)}`;
   }
@@ -99,6 +102,8 @@ interface Props {
   /** Whether the X, Y and Z axes show in the view, and the switch for it. */
   axesShown?: boolean;
   onToggleAxes?: () => void;
+  /** Shown under the features, above the variables: the bodies list. */
+  children?: ReactNode;
 }
 
 export function FeatureTree({
@@ -116,6 +121,7 @@ export function FeatureTree({
   onRunVariables,
   axesShown = false,
   onToggleAxes,
+  children,
 }: Props) {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
@@ -450,6 +456,7 @@ export function FeatureTree({
             />
           );
         })()}
+      {children}
       <Variables part={part} onSet={onSetVariable} onRun={onRunVariables} />
     </aside>
   );

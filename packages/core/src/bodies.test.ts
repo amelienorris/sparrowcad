@@ -5,9 +5,12 @@ import {
   CommandBus,
   Rebuilder,
   createDocument,
+  bodyAsPart,
   cut,
+  deleteBody,
   extrude,
   fillet,
+  hideFaces,
   rectangleSketch,
 } from './index.js';
 
@@ -126,5 +129,74 @@ describe('multi-body parts', () => {
     });
     r = await rb.rebuild(bus.doc);
     expect(r.status.get(f.id)).toMatchObject({ message: '1 picked edge is gone.' });
+  });
+
+  it('lists bodies by the feature that started them and deletes one', async () => {
+    const bus = block();
+    const first = bus.doc.part.features[1]!;
+    const post = rectangleSketch(bus.doc, 'XY', 10, 10);
+    bus.execute({ type: 'feature.add', feature: post });
+    const ex = { ...extrude(bus.doc, post, 30), merge: false };
+    bus.execute({ type: 'feature.add', feature: ex });
+    const rb = new Rebuilder(geometry);
+    let r = await rb.rebuild(bus.doc);
+    expect(r.bodies.map((b) => [b.id, b.name])).toEqual([
+      [first.id, 'Extrude 1'],
+      [ex.id, 'Extrude 2'],
+    ]);
+    expect(r.bodies[1]!.volume).toBeCloseTo(3000, 3);
+    expect(r.bodies[1]!.faces.every((n) => n.startsWith(`${ex.id}/`))).toBe(true);
+
+    // A fillet on every edge keeps each body's name.
+    bus.execute({ type: 'feature.add', feature: fillet(bus.doc, 1) });
+    r = await rb.rebuild(bus.doc);
+    expect(r.bodies.map((b) => b.id)).toEqual([first.id, ex.id]);
+
+    const del = deleteBody(bus.doc, first.id);
+    bus.execute({ type: 'feature.add', feature: del });
+    r = await rb.rebuild(bus.doc);
+    expect(r.failed).toBeNull();
+    expect(r.bodies.map((b) => b.id)).toEqual([ex.id]);
+    expect(r.body!.measure.volume).toBeLessThan(3000);
+
+    // The last body can't go.
+    const again = deleteBody(bus.doc, ex.id);
+    bus.execute({ type: 'feature.add', feature: again });
+    r = await rb.rebuild(bus.doc);
+    expect(r.status.get(again.id)).toMatchObject({ message: 'A part needs at least one body.' });
+    bus.undo();
+    bus.undo();
+    r = await rb.rebuild(bus.doc);
+    expect(r.bodies).toHaveLength(2);
+    expect(() => bus.execute({ type: 'feature.add', feature: deleteBody(bus.doc, '') })).toThrow(
+      /Pick a body/,
+    );
+  });
+
+  it('saves one body as a part and hides bodies from the mesh', async () => {
+    const bus = block();
+    const post = rectangleSketch(bus.doc, 'XY', 10, 10);
+    bus.execute({ type: 'feature.add', feature: post });
+    const ex = { ...extrude(bus.doc, post, 30), merge: false };
+    bus.execute({ type: 'feature.add', feature: ex });
+    const rb = new Rebuilder(geometry);
+    const r = await rb.rebuild(bus.doc);
+
+    const part = bodyAsPart(bus.doc, r.bodies, ex.id);
+    expect(part.id).not.toBe(bus.doc.id);
+    expect(part.name).toBe('Block Extrude 2');
+    expect(part.part.features.at(-1)).toMatchObject({ type: 'deleteBody', body: r.bodies[0]!.id });
+    const alone = await new Rebuilder(geometry).rebuild(part);
+    expect(alone.failed).toBeNull();
+    expect(alone.body!.measure.volume).toBeCloseTo(3000, 3);
+    // The original is untouched.
+    expect(bus.doc.part.features).toHaveLength(4);
+
+    const mesh = r.body!.mesh;
+    const shown = hideFaces(mesh, new Set(r.bodies[0]!.faces));
+    expect(shown.faceNames).toEqual(r.bodies[1]!.faces);
+    expect(shown.edgeNames.every((n) => n.startsWith(`${ex.id}/`))).toBe(true);
+    expect(shown.indices.length).toBeLessThan(mesh.indices.length);
+    expect(hideFaces(mesh, new Set())).toBe(mesh);
   });
 });

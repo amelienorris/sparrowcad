@@ -140,6 +140,7 @@ export function Properties({
                     sketch: 'Sketch',
                     extrude: 'Extrude',
                     revolve: 'Revolve',
+                    deleteBody: 'Delete body',
                     loft: 'Loft',
                     sweep: 'Sweep',
                     sheet: 'Sheet metal',
