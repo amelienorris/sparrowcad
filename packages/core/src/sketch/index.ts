@@ -7,3 +7,4 @@ export * from './trim.js';
 export * from './mirror.js';
 export * from './offset.js';
 export * from './napkin.js';
+export * from './dxf.js';
