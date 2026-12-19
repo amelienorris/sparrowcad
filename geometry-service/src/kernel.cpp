@@ -26,6 +26,7 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
@@ -1053,6 +1054,18 @@ json Kernel::move(const json& req) {
   trsf.SetTranslationPart(gp_Vec(t[0].get<double>(), t[1].get<double>(), t[2].get<double>()));
   Names names = k.faces;
   return {{"shape", keep(k.shape.Moved(TopLoc_Location(trsf)), std::move(names))}};
+}
+
+json Kernel::reflect(const json& req) {
+  const Kept& k = get(req["shape"]);
+  const std::string plane = req["plane"];
+  const gp_Dir normal = plane == "XY" ? gp_Dir(0, 0, 1) : plane == "XZ" ? gp_Dir(0, 1, 0) : gp_Dir(1, 0, 0);
+  gp_Trsf trsf;
+  trsf.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), normal));
+  // A real copy: a mirrored location would leave the solid inside out.
+  BRepBuilderAPI_Transform copy(k.shape, trsf, true);
+  Names names = k.faces;
+  return {{"shape", keep(copy.Shape(), std::move(names))}};
 }
 
 json Kernel::project(const json& req) {

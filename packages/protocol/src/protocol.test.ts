@@ -232,6 +232,8 @@ describe('validateRequest', () => {
       /move.rotation/,
     );
     expect(validateRequest({ op: 'move', ...part, position: [0, 0] })).toMatch(/move.position/);
+    expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'YZ' })).toBeNull();
+    expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'XX' })).toMatch(/reflect.plane/);
     const view = { op: 'project', shape: 's1', toward: [0, -1, 0], right: [1, 0, 0] };
     expect(validateRequest(view)).toBeNull();
     expect(validateRequest({ ...view, right: [0, 1, 0] })).toMatch(/square/);

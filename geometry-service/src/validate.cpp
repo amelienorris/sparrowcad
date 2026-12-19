@@ -267,6 +267,12 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!good || std::abs(std::sqrt(n) - 1) > 1e-6) return "move.rotation must be a unit quaternion x y z w";
     return {};
   }
+  if (op == "reflect") {
+    if (!isStr(at(r, "shape"))) return "reflect.shape must be a shape id";
+    const json& p = at(r, "plane");
+    if (!(p == "XY" || p == "XZ" || p == "YZ")) return "reflect.plane must be XY, XZ or YZ";
+    return {};
+  }
   if (op == "compose") {
     const json& parts = at(r, "parts");
     if (!parts.is_array() || parts.empty()) return "compose.parts must list at least one part";

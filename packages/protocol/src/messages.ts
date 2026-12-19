@@ -212,6 +212,15 @@ export type GeometryRequest =
       rotation: readonly [number, number, number, number];
     }
   /**
+   * The opposite-hand copy of a shape: reflected across a standard plane
+   * through the origin. Face names stay the same.
+   */
+  | {
+      op: 'reflect';
+      shape: ShapeId;
+      plane: PlaneId;
+    }
+  /**
    * A hidden-line view of a shape, for drawings. `toward` points from the
    * model to the viewer and `right` is the view's x axis, square to it. Lines
    * come back flat: x along `right`, y along `toward` × `right`.
@@ -298,6 +307,7 @@ export interface RequestResultMap {
   hole: ShapeResult;
   compose: ShapeResult;
   move: ShapeResult;
+  reflect: ShapeResult;
   project: ProjectResult;
   tessellate: MeshData;
   measure: MeasureResult;
