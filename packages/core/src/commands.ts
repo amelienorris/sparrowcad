@@ -649,6 +649,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   draft: ['angle', 'plane', 'offset', 'faces'],
   thread: ['pitch', 'faces', 'leadIn', 'size'],
   bulge: ['height', 'faces'],
+  import: ['up'],
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
   deleteBody: ['body'],
@@ -918,6 +919,12 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError(`${f.size} is not a size SparrowCAD knows.`);
       if (!Array.isArray(f.faces) || !f.faces.every((n) => typeof n === 'string' && n))
         throw new CommandError('Faces are picked by name.');
+      return;
+    case 'import':
+      if (typeof f.file !== 'string' || !f.file) throw new CommandError('Name the file.');
+      if (typeof f.step !== 'string' || !/^\s*ISO-10303-21/.test(f.step))
+        throw new CommandError('This is not a STEP file. Pick a .step or .stp file.');
+      if (!['X', 'Y', 'Z'].includes(f.up)) throw new CommandError('Up is X, Y or Z.');
       return;
     case 'bulge':
       if (!(typeof f.height === 'number' && Number.isFinite(f.height) && f.height !== 0))

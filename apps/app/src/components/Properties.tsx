@@ -148,6 +148,7 @@ export function Properties({
                     offset: 'Offset face',
                     loft: 'Loft',
                     sweep: 'Sweep',
+                    import: 'Import',
                     sheet: 'Sheet metal',
                     cut: 'Cut',
                     fillet: 'Fillet',
@@ -625,6 +626,23 @@ export function Properties({
                     onPick={onPickEdges}
                     onCancel={onCancelPick}
                   />
+                </>
+              )}
+              {feature.type === 'import' && (
+                <>
+                  <Select
+                    label="Up"
+                    value={feature.up}
+                    options={[
+                      ['Z', 'Z (as saved)'],
+                      ['Y', 'Y'],
+                      ['X', 'X'],
+                    ]}
+                    onChange={(up) => onChange({ up })}
+                  />
+                  <span style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+                    {feature.file}
+                  </span>
                 </>
               )}
               {feature.type === 'offset' && (

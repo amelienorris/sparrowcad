@@ -81,6 +81,9 @@ export interface Axis2 {
 
 export type ExportFormat = 'step' | 'stl';
 
+/** Which axis of an imported file points up. */
+export type ImportUp = 'X' | 'Y' | 'Z';
+
 /** A hole's cross-section, from where it starts inward. mm and degrees. */
 export interface HoleSpec {
   diameter: number;
@@ -222,6 +225,15 @@ export type GeometryRequest =
         prefix?: string;
       }[];
     }
+  /**
+   * Reads a STEP file (its text) into a shape: its solids, one compound if
+   * there are several. Faces are named `<name>/face:<n>`, n from 1 in the
+   * file's own order, so names hold as long as the file is the same. `up`
+   * says which of the file's axes should point up (+Z); Z, the default,
+   * leaves it as it is. Lengths come in as mm whatever the file's units.
+   * A file with no solids is a BAD_REQUEST.
+   */
+  | { op: 'import'; format: 'step'; data: string; up?: ImportUp; name?: string }
   /**
    * A copy of a shape moved by a placement: a position in mm and a unit
    * quaternion, x y z w, turning round the origin first. Face names stay the
@@ -367,6 +379,7 @@ export interface RequestResultMap {
   bulge: ShapeResult;
   hole: ShapeResult;
   compose: ShapeResult;
+  import: ShapeResult;
   move: ShapeResult;
   reflect: ShapeResult;
   project: ProjectResult;

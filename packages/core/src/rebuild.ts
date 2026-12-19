@@ -565,6 +565,24 @@ export class Rebuilder {
         }
         return out;
       }
+      case 'import': {
+        const key = `import:${JSON.stringify([f.id, f.up, textKey(f.step)])}`;
+        const solid = await this.cached(key, () =>
+          this.geometry.request({
+            op: 'import',
+            format: 'step',
+            data: f.step,
+            up: f.up,
+            name: f.id,
+          }),
+        );
+        if (!body) return { shape: solid, key };
+        const fusedKey = `fuse:${body.key}|${key}`;
+        const fused = await this.cached(fusedKey, () =>
+          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
+        );
+        return { shape: fused, key: fusedKey };
+      }
       case 'offset': {
         if (!body)
           throw new FriendlyError('There is no solid to offset yet.', 'Add an extrude above it.');
@@ -1253,6 +1271,16 @@ export class Rebuilder {
           : 'The pitch is too coarse for this face.',
         hint: e.message.endsWith('is not round') ? 'Pick the faces again.' : 'Try a finer pitch.',
       };
+    if (e instanceof GeometryServiceError && f.type === 'import')
+      return {
+        state: 'error',
+        message: e.message.includes('no solids')
+          ? `${f.file} has surfaces but no solids.`
+          : `${f.file} could not be read.`,
+        hint: e.message.includes('no solids')
+          ? 'Export it as a solid from where it was made, then import it again.'
+          : 'Save it again as STEP (AP203 or AP214) and import that.',
+      };
     if (e instanceof GeometryServiceError && e.code === 'BAD_REQUEST' && f.type === 'bulge')
       return {
         state: 'error',
@@ -1536,4 +1564,16 @@ function crossesAxis(profile: Profile, axis: Axis2): boolean {
   }
   const tol = 1e-6;
   return pts.some((d) => d > tol) && pts.some((d) => d < -tol);
+}
+
+/** A short stand-in for a long text in cache keys: its length and two FNV-1a hashes. */
+function textKey(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x811c9dc5) >>> 0;
+  }
+  return `${text.length}:${a.toString(36)}:${b.toString(36)}`;
 }

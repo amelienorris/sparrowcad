@@ -205,6 +205,14 @@
   face is the minor diameter). A leader points at it in the view that sees
   it end on, else side on.
 
+- **STEP import.** An `import` feature keeps the STEP file's text in the part,
+  so history stays the source of truth and the part rebuilds anywhere. The
+  `import` protocol op (both services) reads the file's solids, turns the
+  chosen axis up, and names faces `<feature>/face:<n>` in file order; later
+  features pick faces and edges by those names like any other. The cache key
+  hashes the text instead of holding it. The assistant sees the file name and
+  Up, never the file.
+
 - **DXF into a sketch.** `importDxf` (`packages/core/src/sketch/dxf.ts`)
   reads ASCII DXF lines, arcs, circles, polylines with bulges, splines and
   ellipses, scaled to mm by `$INSUNITS`. Straight pieces are chained end to
