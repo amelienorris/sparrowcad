@@ -570,6 +570,28 @@ export function Properties({
                   onPreview={onPreview}
                 />
               )}
+              {feature.type === 'hole' && feature.at && (
+                <>
+                  <Select
+                    label="Drill square to"
+                    uiId="drill"
+                    value={feature.at.plane}
+                    options={(Object.keys(PLANE_NAMES) as PlaneId[]).map((p) => [
+                      p,
+                      PLANE_NAMES[p],
+                    ])}
+                    onChange={(plane) => feature.at && onChange({ at: { ...feature.at, plane } })}
+                  />
+                  <FacePick
+                    label="Points"
+                    noun="points"
+                    count={feature.at.points.length}
+                    picking={picking}
+                    onPick={onPickEdges}
+                    onCancel={onCancelPick}
+                  />
+                </>
+              )}
               {feature.type === 'hole' && (
                 <HoleFields hole={feature} onChange={onChange} onPreview={onPreview} />
               )}
@@ -1422,12 +1444,15 @@ export function Select<T extends string>({
 /** How many faces are picked, and the buttons to pick them in the view. */
 function FacePick({
   label,
+  noun = 'faces',
   count,
   picking,
   onPick,
   onCancel,
 }: {
   label: string;
+  /** What is picked: faces, or points for holes. */
+  noun?: 'faces' | 'points';
   count: number;
   picking: number | null;
   onPick: (on: boolean) => void;
@@ -1448,7 +1473,7 @@ function FacePick({
           {picking === null
             ? `${count} picked`
             : picking === 0
-              ? 'Click faces in the view'
+              ? `Click ${noun} in the view`
               : `${picking} picked`}
         </span>
         {picking === null ? (
@@ -1458,7 +1483,7 @@ function FacePick({
             data-ui-id="properties.pickFaces"
             onClick={() => onPick(true)}
           >
-            Pick faces
+            Pick {noun}
           </button>
         ) : (
           <>

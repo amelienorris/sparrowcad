@@ -5,6 +5,8 @@ import {
   countersinkDepth,
   type HoleCenter,
   type HoleSpec,
+  type PlaneId,
+  type Vec3,
   type Axis2,
   type Profile,
   type Vec2,
@@ -17,6 +19,7 @@ import {
   type GeometryOp,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
+import { pointOnBody } from './points.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
@@ -412,15 +415,42 @@ export class Rebuilder {
       case 'hole': {
         if (!body)
           throw new FriendlyError('There is no solid to drill yet.', 'Add an extrude above it.');
-        const sketch = sketchOf(doc, f, status);
-        const centers = holeCenters(sketch);
-        if (!centers.length)
-          throw new FriendlyError(
-            `${sketch.name} has no points.`,
-            'Add a point to the sketch for each hole.',
-          );
+        let plane: PlaneId;
+        let centers: HoleCenter[];
+        // Picked points start the holes where they lie, not at the top of the body.
+        let from: number | null = null;
+        if (f.at) {
+          if (!f.at.points.length)
+            throw new FriendlyError('Pick the points to drill.', 'Use Pick points.');
+          const mesh = await this.mesh(body);
+          const pts = f.at.points.map((p) => pointOnBody(mesh, p));
+          const gone = pts.filter((p) => !p).length;
+          if (gone)
+            throw new FriendlyError(
+              `${gone} picked point${gone === 1 ? ' is' : 's are'} gone.`,
+              'Pick the points again.',
+            );
+          plane = f.at.plane;
+          const fr = PLANE_FRAMES[plane];
+          const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+          centers = (pts as Vec3[]).map((p, i) => ({
+            at: [dot(p, fr.u), dot(p, fr.v)] as const,
+            tag: `p${i}`,
+          }));
+          const along = (pts as Vec3[]).map((p) => dot(p, fr.normal));
+          from = f.flip ? Math.min(...along) : Math.max(...along);
+        } else {
+          const sketch = sketchOf(doc, { type: 'hole', sketch: f.sketch ?? '' }, status);
+          plane = sketch.plane;
+          centers = holeCenters(sketch);
+          if (!centers.length)
+            throw new FriendlyError(
+              `${sketch.name} has no points.`,
+              'Add a point to the sketch for each hole.',
+            );
+        }
         const m = await this.geometry.request({ op: 'measure', shape: body.shape });
-        const n = PLANE_FRAMES[sketch.plane].normal;
+        const n = PLANE_FRAMES[plane].normal;
         const along = [0, 1, 2].map((i) => {
           const lo = m.bbox.min[i]! * n[i]!;
           const hi = m.bbox.max[i]! * n[i]!;
@@ -446,8 +476,8 @@ export class Rebuilder {
         const req = {
           op: 'hole' as const,
           shape: body.shape,
-          plane: sketch.plane,
-          start: f.flip ? lo : hi,
+          plane,
+          start: from ?? (f.flip ? lo : hi),
           flip: f.flip,
           centers,
           hole: spec,
@@ -1328,6 +1358,7 @@ export class Rebuilder {
 
 /** What a face-picking feature still needs, or null when it has its faces. */
 function facesToPick(f: Feature): string | null {
+  if (f.type === 'hole' && f.at && !f.at.points.length) return 'Pick the points to drill.';
   if (!usesFaces(f) || f.faces.length) return null;
   return f.type === 'shell'
     ? 'Pick the faces to leave open.'
