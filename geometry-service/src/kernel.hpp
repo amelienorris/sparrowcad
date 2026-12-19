@@ -58,6 +58,8 @@ class Kernel {
   nlohmann::json project(const nlohmann::json& req);
   nlohmann::json tessellate(const nlohmann::json& req);
   nlohmann::json measure(const nlohmann::json& req);
+  nlohmann::json distance(const nlohmann::json& req);
+  nlohmann::json thickness(const nlohmann::json& req);
   nlohmann::json exportShape(const nlohmann::json& req);
   nlohmann::json release(const nlohmann::json& req);
   static std::string version();

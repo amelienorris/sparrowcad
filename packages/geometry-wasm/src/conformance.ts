@@ -10,6 +10,7 @@ import {
   type HoleCenter,
   type HoleSpec,
   type MeasureResult,
+  type MeasureTarget,
 } from '@sparrowcad/protocol';
 
 export function geometryConformance(label: string, start: () => Promise<GeometryClient>) {
@@ -830,6 +831,72 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         await expect(
           client.request({ op: 'shell', shape, thickness: 2, faces: ['e1/end:x'] }),
         ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'missing faces: e1/end:x' });
+      });
+
+      it('measures distance and angle between faces, edges and points', async () => {
+        const { shape } = await box(40, 20);
+        const d = (a: MeasureTarget, b: MeasureTarget) =>
+          client.request({ op: 'distance', shape, a, b });
+        // Opposite sides: 40 apart, parallel.
+        const sides = await d({ face: 'e1/side:l' }, { face: 'e1/side:r' });
+        expect(sides.distance).toBeCloseTo(40, 6);
+        expect(sides.angle).toBeCloseTo(0, 6);
+        // Neighbouring sides touch at a corner, square to each other.
+        const corner = await d({ face: 'e1/side:b' }, { face: 'e1/side:r' });
+        expect(corner.distance).toBeCloseTo(0, 6);
+        expect(corner.angle).toBeCloseTo(90, 6);
+        // A vertical edge and the top: touching, line square to the plane.
+        const edge = await d({ edge: 'e1/side:b|e1/side:l' }, { face: 'e1/end:b' });
+        expect(edge.distance).toBeCloseTo(0, 6);
+        expect(edge.angle).toBeCloseTo(90, 6);
+        // Two parallel edges on the top, 20 apart.
+        const edges = await d({ edge: 'e1/end:b|e1/side:b' }, { edge: 'e1/end:b|e1/side:t' });
+        expect(edges.distance).toBeCloseTo(20, 6);
+        expect(edges.angle).toBeCloseTo(0, 6);
+        // A point above the top, 5 mm clear; no angle to a point.
+        const point = await d({ point: [10, 10, 15] }, { face: 'e1/end:b' });
+        expect(point.distance).toBeCloseTo(5, 6);
+        expect(point.angle).toBeUndefined();
+        await expect(d({ face: 'e1/end:x' }, { face: 'e1/end:b' })).rejects.toMatchObject({
+          code: 'NOT_FOUND',
+          message: 'missing faces: e1/end:x',
+        });
+        await expect(
+          client.request({
+            op: 'distance',
+            shape,
+            a: { face: 'x', edge: 'y' },
+            b: { point: [0, 0, 0] },
+          } as never),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
+      it('measures wall thickness into the material', async () => {
+        const { shape } = await box(40, 20);
+        const s = await client.request({
+          op: 'shell',
+          shape,
+          thickness: 2,
+          faces: ['e1/end:b'],
+          name: 'h1',
+        });
+        const t = (face: string, at: [number, number, number]) =>
+          client.request({ op: 'thickness', shape: s.shape, face, at });
+        const wall = await t('e1/side:l', [0, 10, 5]);
+        expect(wall.thickness).toBeCloseTo(2, 4);
+        expect(wall.exit![0]).toBeCloseTo(2, 4);
+        const inner = await t('h1/inner:e1/side:r', [38, 10, 5]);
+        expect(inner.thickness).toBeCloseTo(2, 4);
+        const floor = await t('e1/start:b', [20, 10, 0]);
+        expect(floor.thickness).toBeCloseTo(2, 4);
+        // Solid box: straight through.
+        const full = await client.request({
+          op: 'thickness',
+          shape,
+          face: 'e1/end:b',
+          at: [20, 10, 10],
+        });
+        expect(full.thickness).toBeCloseTo(10, 4);
       });
 
       it('drafts the sides of a box so it narrows upward, keeping their names', async () => {
