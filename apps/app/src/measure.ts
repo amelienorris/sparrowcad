@@ -315,3 +315,27 @@ export async function readPicks(
     };
   }
 }
+
+/** The middle of a named face, area-weighted over its triangles, or null when it is gone. */
+export function faceCentre(mesh: MeshData, name: string): Vec3 | null {
+  const s = shapeOf(mesh, { kind: 'face', name, at: [0, 0, 0] });
+  if (!('tris' in s)) return null;
+  let total = 0;
+  let c: V = [0, 0, 0];
+  for (let i = 0; i + 8 < s.tris.length; i += 9) {
+    const a = at(s.tris, i);
+    const b = at(s.tris, i + 3);
+    const d = at(s.tris, i + 6);
+    const ab = sub(b, a);
+    const ad = sub(d, a);
+    const cross: V = [
+      ab[1] * ad[2] - ab[2] * ad[1],
+      ab[2] * ad[0] - ab[0] * ad[2],
+      ab[0] * ad[1] - ab[1] * ad[0],
+    ];
+    const area = Math.hypot(...cross) / 2;
+    total += area;
+    c = add(c, mul(add(add(a, b), d), area / 3));
+  }
+  return total ? mul(c, 1 / total) : null;
+}

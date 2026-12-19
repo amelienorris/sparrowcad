@@ -103,6 +103,12 @@
   folder in two. Open and closed folders, the find box and assembly sorting
   are view choices and stay out of the file.
 
+- **Comments.** `part.comments` holds notes pinned to a feature, and
+  optionally to one of its faces by generated name, so the pin follows the
+  face through edits. One command, `comment.set`, adds, edits, resolves and
+  deletes. They travel in the `.spcad` and nowhere else; the signing name
+  is a device preference.
+
 - **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
   (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round
   edges" finds Fillet), stay listed when they can't run with the reason why,

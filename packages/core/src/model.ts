@@ -51,6 +51,21 @@ export interface Part {
   properties?: PartProperties;
   /** Tree folders. Left out when there are none. */
   folders?: Folder[];
+  /** Review notes pinned to features. Left out when there are none. */
+  comments?: FeatureComment[];
+}
+
+/** A note pinned to a feature, and optionally to one of its faces by generated name. */
+export interface FeatureComment {
+  id: Id;
+  feature: Id;
+  face?: string;
+  text: string;
+  /** The name the writer chose to sign with, if any. */
+  author?: string;
+  /** ISO time it was written. */
+  at: string;
+  resolved?: boolean;
 }
 
 /** A named set of variable values: one size or version of the part. */

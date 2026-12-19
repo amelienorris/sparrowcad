@@ -18,6 +18,7 @@ import {
   sketchesOf,
   usesFaces,
   type Feature,
+  type FeatureComment,
   type Id,
   type Part,
   type SparrowDocument,
@@ -51,6 +52,8 @@ export type Command =
    * become exactly its members. Removing a folder keeps its features.
    */
   | { type: 'folder.set'; id: Id; name: string | null; features?: Id[]; index?: number }
+  /** Adds or replaces a comment by id; null deletes it. */
+  | { type: 'comment.set'; id: Id; comment: FeatureComment | null; index?: number }
   /** Puts a feature in a folder, or with null takes it out. */
   | { type: 'feature.folder'; id: Id; folder: Id | null }
   /**
@@ -235,6 +238,25 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       return {
         doc: next,
         inverse: { type: 'folder.set', id: cmd.id, name: old, features: members },
+      };
+    }
+    case 'comment.set': {
+      const list = (part.comments ??= []);
+      const at = list.findIndex((c) => c.id === cmd.id);
+      const old = at >= 0 ? list[at]! : null;
+      if (cmd.comment) {
+        if (cmd.comment.id !== cmd.id) throw new CommandError('Comment ids must match.');
+        if (!cmd.comment.text.trim()) throw new CommandError('Write something first.');
+        if (!findFeature(next, cmd.comment.feature))
+          throw new CommandError('That feature no longer exists.');
+        const c = structuredClone(cmd.comment);
+        if (at >= 0) list[at] = c;
+        else list.splice(Math.min(cmd.index ?? list.length, list.length), 0, c);
+      } else if (at >= 0) list.splice(at, 1);
+      if (!list.length) delete part.comments;
+      return {
+        doc: next,
+        inverse: { type: 'comment.set', id: cmd.id, comment: old, ...(old ? { index: at } : {}) },
       };
     }
     case 'feature.folder': {

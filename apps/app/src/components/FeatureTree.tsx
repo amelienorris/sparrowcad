@@ -135,6 +135,8 @@ export function FeatureTree({
   onRun,
 }: Props) {
   const [query, setQuery] = useState('');
+  const notes = (id: Id) =>
+    (part.comments ?? []).filter((c) => c.feature === id && !c.resolved).length;
   const filtering = query.trim() !== '';
   const items = treeItems(part, query, describeFeature);
   // Closed folders are a view choice, so they live here and not in the file.
@@ -416,6 +418,15 @@ export function FeatureTree({
                   }}
                 >
                   {f.name}
+                  {notes(f.id) > 0 && (
+                    <span
+                      className="tree-badge"
+                      data-ui-id={`tree.comments:${f.name}`}
+                      title={`${notes(f.id)} open comment${notes(f.id) === 1 ? '' : 's'}`}
+                    >
+                      {notes(f.id)}
+                    </span>
+                  )}
                 </span>
               )}
               <span
