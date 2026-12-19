@@ -13,6 +13,7 @@ import { faceFrame, solveMates, type Assembly } from './assembly.js';
 import type { Id, SparrowDocument } from './model.js';
 import type { Rebuilder } from './rebuild.js';
 import type { BomRow } from './properties.js';
+import type { ThreadCallout } from './callouts.js';
 
 export type V2 = [number, number];
 type V3 = [number, number, number];
@@ -45,6 +46,17 @@ export const VIEWS: Record<ViewName, { toward: V3; right: V3; label: string }> =
 export interface ViewLines {
   visible: ArrayLike<number>;
   hidden: ArrayLike<number>;
+  /** For a section view: where the cut meets material, as segments, filled with hatching. */
+  cut?: ArrayLike<number>;
+}
+
+/**
+ * A section: the front or right view cut through a plane square to it, the
+ * near side taken away. `at` is where the plane crosses Y (front) or X (right).
+ */
+export interface SectionSpec {
+  view: 'front' | 'right';
+  at: number;
 }
 
 export type LineKind = 'visible' | 'hidden' | 'thin';
@@ -67,6 +79,10 @@ export interface DrawingInput {
   bom?: BomRow[];
   /** Shown in the title block, for example "2026-12-18". */
   date: string;
+  /** Which view is a section, if any. Its lines must already be of the cut shape. */
+  section?: SectionSpec;
+  /** Thread callouts, in model mm. */
+  callouts?: ThreadCallout[];
 }
 
 const MARGIN = 10;
@@ -235,6 +251,8 @@ export function layoutDrawing(input: DrawingInput): Sheet {
   const frontAt: V2 = [left, base];
   const topAt: V2 = [left, base + h(box.front) * scale + GAP];
   const rightAt: V2 = [left + w(box.front) * scale + GAP, base];
+  const maps: Partial<Record<ViewName, (x: number, y: number) => V2>> = {};
+  const section = input.section;
   const place = (name: ViewName, at: V2, s: number, labelDrop = 9) => {
     const b = box[name];
     if (!b) return;
@@ -242,18 +260,27 @@ export function layoutDrawing(input: DrawingInput): Sheet {
       at[0] + (x - b.min[0]) * s,
       at[1] + (y - b.min[1]) * s,
     ];
+    maps[name] = map;
     const v = input.views[name];
+    const cut = section?.view === name;
     for (let i = 0; i < v.visible.length; i += 4)
       line(
         map(v.visible[i]!, v.visible[i + 1]!),
         map(v.visible[i + 2]!, v.visible[i + 3]!),
         'visible',
       );
-    // Pictorial views read better without hidden lines.
-    const hidden = name === 'iso' ? [] : dropCovered(v.visible, v.hidden);
+    // Pictorial views and sections read better without hidden lines.
+    const hidden = name === 'iso' || cut ? [] : dropCovered(v.visible, v.hidden);
     for (let i = 0; i < hidden.length; i += 4)
       line(map(hidden[i]!, hidden[i + 1]!), map(hidden[i + 2]!, hidden[i + 3]!), 'hidden');
-    text([at[0] + (w(b) * s) / 2, at[1] - labelDrop], VIEWS[name].label, 3, 'middle');
+    if (cut && v.cut) {
+      const edges: number[] = [];
+      for (let i = 0; i < v.cut.length; i += 4)
+        edges.push(...map(v.cut[i]!, v.cut[i + 1]!), ...map(v.cut[i + 2]!, v.cut[i + 3]!));
+      for (const h of hatch(edges, HATCH_GAP)) line(h.a, h.b);
+    }
+    const label = cut ? 'SECTION A-A' : VIEWS[name].label;
+    text([at[0] + (w(b) * s) / 2, at[1] - labelDrop], label, 3, 'middle');
   };
   place('front', frontAt, scale, 20);
   place('top', topAt, scale);
@@ -267,6 +294,58 @@ export function layoutDrawing(input: DrawingInput): Sheet {
     const s = Math.min(scale, room[0] / w(box.iso), room[1] / h(box.iso));
     if (s > 0) place('iso', [x0 + (room[0] - w(box.iso) * s) / 2, y0 + 6], s);
   }
+
+  // The cutting plane, seen edge on in the top view, with arrows the way the section looks.
+  const topMap = maps.top;
+  if (section && topMap && box.top) {
+    const t = box.top;
+    const pad = 5;
+    const front = section.view === 'front';
+    // Top view: x is model X, y is model Y.
+    const a = front ? topMap(t.min[0], section.at) : topMap(section.at, t.min[1]);
+    const b = front ? topMap(t.max[0], section.at) : topMap(section.at, t.max[1]);
+    const dir: V2 = front ? [1, 0] : [0, 1];
+    const p0: V2 = [a[0] - dir[0] * pad, a[1] - dir[1] * pad];
+    const p1: V2 = [b[0] + dir[0] * pad, b[1] + dir[1] * pad];
+    chainLine(sheet, p0, p1);
+    // Front sections look toward +Y (up the top view); right sections toward -X.
+    const look: V2 = front ? [0, 1] : [-1, 0];
+    for (const p of [p0, p1]) {
+      const tip: V2 = [p[0] + look[0] * 7, p[1] + look[1] * 7];
+      line(p, tip, 'visible');
+      const n: V2 = [-look[1], look[0]];
+      line(tip, [tip[0] - look[0] * 2.5 + n[0] * 1, tip[1] - look[1] * 2.5 + n[1] * 1], 'visible');
+      line(tip, [tip[0] - look[0] * 2.5 - n[0] * 1, tip[1] - look[1] * 2.5 - n[1] * 1], 'visible');
+      text([tip[0] + look[0] * 2, tip[1] + look[1] * 2 - (front ? 0 : 1.2)], 'A', 3.5, 'middle');
+    }
+  }
+
+  // Thread callouts: a leader to each thread, in the view that shows it best.
+  (input.callouts ?? []).forEach((c, k) => {
+    const pick = (['front', 'top', 'right'] as const).filter((n) => maps[n]);
+    if (!pick.length) return;
+    const facing = (n: ViewName) => Math.abs(dot(c.axis, VIEWS[n].toward));
+    // End on shows the thread as a circle, which reads best; else side on.
+    const endOn = pick.reduce((p, n) => (facing(n) > facing(p) ? n : p));
+    const sideOn = pick.reduce((p, n) => (facing(n) < facing(p) ? n : p));
+    const name = facing(endOn) > 0.9 ? endOn : sideOn;
+    const v = VIEWS[name];
+    const up = cross3(v.toward, v.right);
+    let point: V3;
+    if (name === endOn && facing(endOn) > 0.9) {
+      // On the circle, up and right of its centre, at the end nearer the viewer.
+      const near = dot(c.start, v.toward) > dot(c.end, v.toward) ? c.start : c.end;
+      const d = norm3(add3(v.right, up));
+      point = add3(near, scale3(d, c.radius));
+    } else {
+      // On the outline, halfway along, on the upper side.
+      const mid = scale3(add3(c.start, c.end), 0.5);
+      const perp = norm3(sub3(up, scale3(c.axis, dot(up, c.axis))));
+      point = add3(mid, scale3(perp, c.radius));
+    }
+    const p = maps[name]!(dot(point, v.right), dot(point, up));
+    leader(sheet, p, c.text, k);
+  });
 
   // Overall sizes: width and height on the front view, depth on the top view.
   if (box.front) {
@@ -292,6 +371,90 @@ export function layoutDrawing(input: DrawingInput): Sheet {
       true,
     );
   return sheet;
+}
+
+const HATCH_GAP = 2.5;
+
+const dot = (a: readonly number[], b: readonly number[]) =>
+  a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale3 = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
+const norm3 = (a: V3): V3 => scale3(a, 1 / (Math.hypot(...a) || 1));
+const cross3 = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+/**
+ * 45° hatch lines inside the closed outline given as segments (x1 y1 x2 y2,
+ * sheet mm), filled even-odd so holes stay clear.
+ */
+export function hatch(edges: ArrayLike<number>, gap: number): { a: V2; b: V2 }[] {
+  // Turn by -45° so the hatch runs along x, scan, then turn back.
+  const c = Math.SQRT1_2;
+  const into = (x: number, y: number): V2 => [c * (x + y), c * (y - x)];
+  const back = (u: number, v: number): V2 => [c * (u - v), c * (u + v)];
+  const segs: [V2, V2][] = [];
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i + 3 < edges.length; i += 4) {
+    const a = into(edges[i]!, edges[i + 1]!);
+    const b = into(edges[i + 2]!, edges[i + 3]!);
+    segs.push([a, b]);
+    lo = Math.min(lo, a[1], b[1]);
+    hi = Math.max(hi, a[1], b[1]);
+  }
+  const out: { a: V2; b: V2 }[] = [];
+  if (!segs.length) return out;
+  for (let v = Math.ceil(lo / gap) * gap; v <= hi; v += gap) {
+    const xs: number[] = [];
+    for (const [a, b] of segs) {
+      // Half-open in v so a shared end counts once.
+      if (a[1] <= v === b[1] <= v) continue;
+      xs.push(a[0] + ((v - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2)
+      if (xs[k + 1]! - xs[k]! > 0.2) out.push({ a: back(xs[k]!, v), b: back(xs[k + 1]!, v) });
+  }
+  return out;
+}
+
+/** A chain line (long dash, short dash) for a cutting plane, with thick ends. */
+function chainLine(sheet: Sheet, a: V2, b: V2) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const d: V2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+  const at = (t: number): V2 => [a[0] + d[0] * t, a[1] + d[1] * t];
+  const end = Math.min(6, len / 4);
+  sheet.lines.push({ a, b: at(end), kind: 'visible' }, { a: at(len - end), b, kind: 'visible' });
+  for (let t = end + 1.5; t < len - end - 1.5; t += 12) {
+    sheet.lines.push({ a: at(t), b: at(Math.min(t + 8, len - end - 1.5)), kind: 'thin' });
+    if (t + 9.5 < len - end - 1.5)
+      sheet.lines.push({ a: at(t + 9.5), b: at(t + 10), kind: 'thin' });
+  }
+}
+
+/** A leader from `p` up and to the right, then the text on a short shoulder. */
+function leader(sheet: Sheet, p: V2, label: string, k: number) {
+  const rise = 8 + (k % 3) * 5;
+  const knee: V2 = [p[0] + rise, p[1] + rise];
+  const shoulder: V2 = [knee[0] + 3, knee[1]];
+  const d: V2 = [Math.SQRT1_2, Math.SQRT1_2];
+  sheet.lines.push(
+    { a: p, b: knee, kind: 'thin' },
+    { a: knee, b: shoulder, kind: 'thin' },
+    // Arrowhead at the thread.
+    { a: p, b: [p[0] + d[0] * 2.5 - d[1] * 0.8, p[1] + d[1] * 2.5 + d[0] * 0.8], kind: 'thin' },
+    { a: p, b: [p[0] + d[0] * 2.5 + d[1] * 0.8, p[1] + d[1] * 2.5 - d[0] * 0.8], kind: 'thin' },
+  );
+  sheet.texts.push({
+    at: [shoulder[0] + 1, shoulder[1] - 1.2],
+    text: label,
+    size: 3,
+    anchor: 'start',
+  });
 }
 
 /** A dimension between two sheet points: extension lines, arrows and the model size. */
@@ -497,10 +660,10 @@ export async function drawingShape(
   doc: SparrowDocument,
   rebuilder: Rebuilder,
   geometry: GeometryClient,
-): Promise<{ shape: ShapeId; release: ShapeId[] } | null> {
+): Promise<{ shape: ShapeId; release: ShapeId[]; mesh?: MeshData } | null> {
   if (!doc.assembly) {
     const r = await rebuilder.rebuild(doc);
-    return r.body ? { shape: r.body.shape, release: [] } : null;
+    return r.body ? { shape: r.body.shape, release: [], mesh: r.body.mesh } : null;
   }
   const asm = doc.assembly;
   const built = new Map<Id, { shape: ShapeId; mesh: MeshData }>();
@@ -543,4 +706,115 @@ export async function projectViews(
     ViewName,
     ViewLines
   >;
+}
+
+/**
+ * The shape cut for a section: everything on the viewer's side of the plane
+ * taken away. The caller releases the returned shape.
+ */
+export async function sectionShape(
+  geometry: GeometryClient,
+  shape: ShapeId,
+  spec: SectionSpec,
+): Promise<ShapeId> {
+  const { bbox } = await geometry.request({ op: 'measure', shape });
+  const size = Math.hypot(...bbox.max.map((v, i) => v - bbox.min[i]!)) + 10;
+  const front = spec.view === 'front';
+  // Front: XZ plane (u = X, v = Z, normal -Y); right: YZ plane (u = Y, v = Z, normal +X).
+  const u = front ? 0 : 1;
+  const lo: V2 = [bbox.min[u]! - 5, bbox.min[2] - 5];
+  const hi: V2 = [bbox.max[u]! + 5, bbox.max[2] + 5];
+  const { shape: tool } = await geometry.request({
+    op: 'extrude',
+    profile: {
+      kind: 'polygon',
+      plane: front ? 'XZ' : 'YZ',
+      // XZ's normal is -Y, so y = at sits at offset -at.
+      offset: front ? -spec.at : spec.at,
+      points: [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]],
+    },
+    depth: size,
+    direction: 'one',
+  });
+  try {
+    const { shape: cut } = await geometry.request({ op: 'cut', shape, tools: [tool] });
+    return cut;
+  } finally {
+    await geometry.request({ op: 'release', shapes: [tool] });
+  }
+}
+
+/**
+ * Where a section plane meets the mesh, as segments in the view's own
+ * coordinates, ready to hatch.
+ */
+export function sectionOutline(mesh: MeshData, spec: SectionSpec): number[] {
+  const v = VIEWS[spec.view];
+  const up = cross3(v.toward, v.right);
+  const k = spec.view === 'front' ? 1 : 0;
+  const P = mesh.positions;
+  const I = mesh.indices;
+  const out: number[] = [];
+  const pt = (i: number): V3 => [P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!];
+  // Nudge points that sit on the plane, so each edge is clearly on one side.
+  const side = (p: V3) => p[k] - spec.at || 1e-9;
+  for (let t = 0; t < I.length; t += 3) {
+    const tri = [pt(I[t]!), pt(I[t + 1]!), pt(I[t + 2]!)];
+    const d = tri.map(side);
+    const hits: V3[] = [];
+    for (let e = 0; e < 3; e++) {
+      const a = tri[e]!;
+      const b = tri[(e + 1) % 3]!;
+      const da = d[e]!;
+      const db = d[(e + 1) % 3]!;
+      if (da > 0 === db > 0) continue;
+      const s = da / (da - db);
+      hits.push(add3(a, scale3(sub3(b, a), s)));
+    }
+    if (hits.length === 2)
+      out.push(
+        dot(hits[0]!, v.right),
+        dot(hits[0]!, up),
+        dot(hits[1]!, v.right),
+        dot(hits[1]!, up),
+      );
+  }
+  return out;
+}
+
+/**
+ * The four views, with one of them made a section when asked. A section with
+ * no `at` cuts through the middle. Comes back with the plane used and how far
+ * the part reaches across it, for a control to offer.
+ */
+export async function drawingViews(
+  geometry: GeometryClient,
+  shape: ShapeId,
+  section?: { view: SectionSpec['view']; at?: number },
+): Promise<{
+  views: Record<ViewName, ViewLines>;
+  section?: SectionSpec;
+  span?: V2;
+}> {
+  const views = await projectViews(geometry, shape);
+  if (!section) return { views };
+  const { bbox } = await geometry.request({ op: 'measure', shape });
+  const k = section.view === 'front' ? 1 : 0;
+  const span: V2 = [bbox.min[k]!, bbox.max[k]!];
+  const spec: SectionSpec = { view: section.view, at: section.at ?? (span[0] + span[1]) / 2 };
+  const cut = await sectionShape(geometry, shape, spec);
+  try {
+    const v = VIEWS[spec.view];
+    const lines = await geometry.request({
+      op: 'project',
+      shape: cut,
+      toward: v.toward,
+      right: v.right,
+    });
+    const mesh = await geometry.request({ op: 'tessellate', shape });
+    views[spec.view] = { ...lines, cut: sectionOutline(mesh, spec) };
+  } finally {
+    await geometry.request({ op: 'release', shapes: [cut] });
+  }
+  return { views, section: spec, span };
 }
