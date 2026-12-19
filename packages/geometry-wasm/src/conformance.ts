@@ -476,6 +476,35 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
 
       const mesh = async (shape: string) => client.request({ op: 'tessellate', shape });
 
+      it('offsets faces and keeps their names', async () => {
+        const { shape } = await box(40, 20);
+        const names = (await mesh(shape)).faceNames;
+        const top = 'e1/end:b';
+        expect(names).toContain(top);
+        const up = await client.request({ op: 'offset', shape, faces: [top], distance: 3 });
+        const m = await client.request({ op: 'measure', shape: up.shape });
+        expect(m.volume).toBeCloseTo(8000 * 1.3, 3);
+        const upMesh = await mesh(up.shape);
+        expect([...upMesh.faceNames].sort()).toEqual([...names].sort());
+        // The named face is the one that moved: all its points are at z = 13.
+        const i = upMesh.faceNames.indexOf(top);
+        const [first, count] = [upMesh.faceRanges[i * 2]!, upMesh.faceRanges[i * 2 + 1]!];
+        for (let t = first; t < first + count; t++)
+          expect(upMesh.positions[upMesh.indices[t]! * 3 + 2]).toBeCloseTo(13, 6);
+        const down = await client.request({ op: 'offset', shape, faces: [top], distance: -2 });
+        expect((await client.request({ op: 'measure', shape: down.shape })).volume).toBeCloseTo(
+          8000 * 0.8,
+          3,
+        );
+        // Into the solid past the far side is not a solid any more.
+        await expect(
+          client.request({ op: 'offset', shape, faces: [top], distance: -12 }),
+        ).rejects.toMatchObject({ code: 'CONSTRUCTION_FAILED' });
+        await expect(
+          client.request({ op: 'offset', shape, faces: ['nope'], distance: 1 }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      });
+
       it('reflects an opposite-hand copy that keeps its face names', async () => {
         const { shape } = await box(40, 20);
         const flipped = await client.request({ op: 'reflect', shape, plane: 'YZ' });

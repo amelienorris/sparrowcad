@@ -48,6 +48,7 @@ const OPS: GeometryOp[] = [
   'chamfer',
   'shell',
   'draft',
+  'offset',
   'thread',
   'bulge',
   'hole',
@@ -153,6 +154,8 @@ export class OcctGeometryService {
         return { shape: this.shell(req) };
       case 'draft':
         return { shape: this.draft(req) };
+      case 'offset':
+        return { shape: this.offset(req) };
       case 'thread':
         return { shape: this.thread(req) };
       case 'bulge':
@@ -738,6 +741,41 @@ export class OcctGeometryService {
       return null;
     } finally {
       for (const h of temp) this.k.release(h);
+    }
+  }
+
+  /**
+   * Moves faces along their normals. The kernel keeps every face, in order,
+   * so names carry over one for one.
+   */
+  private offset(req: RequestOf<'offset'>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const { positions, missing } = resolveEdges(srcNames, req.faces);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      let out: ShapeHandle;
+      try {
+        out = this.k.offsetFaces(
+          src,
+          positions.map((i) => faces[i]!),
+          req.distance,
+          1e-6,
+        );
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `offset failed: ${(e as Error).message}`);
+      }
+      if (this.k.subShapeCount(out, 'face') !== srcNames.length) {
+        this.k.release(out);
+        throw new ServiceError(
+          'CONSTRUCTION_FAILED',
+          'offset failed: a face moved past its neighbours',
+        );
+      }
+      return this.keep(out, [...srcNames]);
+    } finally {
+      for (const f of faces) this.k.release(f);
     }
   }
 

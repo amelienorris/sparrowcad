@@ -46,6 +46,7 @@
 #include <ShapeFix_Shell.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
@@ -738,6 +739,55 @@ json Kernel::draft(const json& req) {
           }
       },
       req.value("name", "draft") + "/face");
+  return {{"shape", keep(result, std::move(names))}};
+}
+
+namespace {
+/// The offset maker, with each face's own distance: the public API offsets every face alike.
+struct FaceOffset : BRepOffsetAPI_MakeOffsetShape {
+  void perform(const TopoDS_Shape& s, const std::vector<std::pair<TopoDS_Face, double>>& moves) {
+    myOffsetShape.Initialize(s, 0.0, 1e-6, BRepOffset_Skin, Standard_False, Standard_False,
+                             GeomAbs_Intersection, Standard_False);
+    for (const auto& [f, d] : moves) myOffsetShape.SetOffsetOnFace(f, d);
+    myOffsetShape.MakeOffsetShape();
+    myLastUsedAlgo = OffsetAlgo_JOIN;
+    if (!myOffsetShape.IsDone()) return;
+    myShape = myOffsetShape.Shape();
+    Done();
+  }
+};
+}  // namespace
+
+/// Moves faces along their normals; faces tangent to them follow.
+json Kernel::offset(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  const double d = req["distance"].get<double>();
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  std::vector<std::pair<TopoDS_Face, double>> moves;
+  for (int i : r.positions) moves.emplace_back(TopoDS::Face(faces(i + 1)), d);
+  FaceOffset op;
+  try {
+    op.perform(src.shape, moves);
+  } catch (const Standard_Failure& e) {
+    throw ServiceError("CONSTRUCTION_FAILED", std::string("offset failed: ") + e.GetMessageString());
+  }
+  if (!op.IsDone()) throw ServiceError("CONSTRUCTION_FAILED", "offset failed: a face moved past its neighbours");
+  TopoDS_Shape result = op.Shape();
+  // A skin offset of a solid comes back as a shell or compound round one solid.
+  const auto solids = subShapes(result, TopAbs_SOLID);
+  if (solids.Extent() == 1) result = solids(1);
+  if (solids.Extent() != 1 || !BRepCheck_Analyzer(result).IsValid())
+    throw ServiceError("CONSTRUCTION_FAILED", "offset failed: the result is not a valid solid");
+  // Every face comes back, in order: the names carry over one for one.
+  if (subShapes(result, TopAbs_FACE).Extent() != static_cast<int>(src.faces.size()))
+    throw ServiceError("CONSTRUCTION_FAILED", "offset failed: a face moved past its neighbours");
+  Names names = src.faces;
   return {{"shape", keep(result, std::move(names))}};
 }
 

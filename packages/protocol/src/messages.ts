@@ -146,6 +146,18 @@ export type GeometryRequest =
       name?: string;
     }
   /**
+   * Moves the named faces along their normals by `distance` mm: positive out
+   * of the material, negative into it. Faces tangent to a named face move
+   * with it. A round face grows or shrinks about its axis. Faces keep their
+   * names.
+   */
+  | {
+      op: 'offset';
+      shape: ShapeId;
+      faces: readonly string[];
+      distance: number;
+    }
+  /**
    * Drills round holes into a shape, square to a plane. Each starts `start` mm
    * along the plane normal and runs against the normal, or with it when
    * `flip`. The drill reaches 1 mm back past the start so the entry is clean.
@@ -302,6 +314,7 @@ export interface RequestResultMap {
   chamfer: ShapeResult;
   shell: ShapeResult;
   draft: ShapeResult;
+  offset: ShapeResult;
   thread: ShapeResult;
   bulge: ShapeResult;
   hole: ShapeResult;

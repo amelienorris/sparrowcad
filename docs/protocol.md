@@ -18,6 +18,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `fillet`     | `shape`, `radius`, `edges` selector            | `shape`                                       |
 | `shell`      | `shape`, `thickness`, `faces` to open          | `shape`                                       |
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset` | `shape`                                       |
+| `offset`     | `shape`, `faces`, `distance`                   | `shape` (same face names)                     |
 | `thread`     | `shape`, `face` (round), `pitch`, `leadIn`?    | `shape`                                       |
 | `bulge`      | `shape`, `face` (flat, no holes), `height`     | `shape`                                       |
 | `chamfer`    | `shape`, `distance`, `edges` selector          | `shape`                                       |
@@ -57,6 +58,10 @@ where the path turns. Sides are named `side:<profile tag>.<path tag>`, caps
 tool and pass it to `cut`.
 
 ## Draft
+
+`offset` moves the named faces along their normals by `distance` mm, out of
+the material when positive. Faces tangent to a named face move with it, so a
+round stays tangent; a bore grows or shrinks about its axis.
 
 `draft` tilts the named faces by `angle` degrees so the part pulls out of a
 mould along the normal of `plane`. Each face keeps its section where it
