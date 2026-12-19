@@ -365,6 +365,19 @@ export class Rebuilder {
           { shape: piece, key: pieceKey, from: f.id },
         ]);
       }
+      case 'mirrorPart': {
+        if (!body)
+          throw new FriendlyError('There is no solid to mirror yet.', 'Add an extrude above it.');
+        const flip = async (b: Body): Promise<Body> => {
+          if (b.parts) return this.bodies(await Promise.all(b.parts.map(flip)));
+          const key = `reflect:${b.key}|${f.plane}`;
+          const shape = await this.cached(key, () =>
+            this.geometry.request({ op: 'reflect', shape: b.shape, plane: f.plane }),
+          );
+          return { shape, key, from: b.from };
+        };
+        return flip(body);
+      }
       case 'deleteBody': {
         if (!body)
           throw new FriendlyError('There is no body to delete yet.', 'Add an extrude above it.');

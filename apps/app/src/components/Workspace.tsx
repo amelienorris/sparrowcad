@@ -14,6 +14,7 @@ import {
   createAssembly,
   deleteBody,
   hideFaces,
+  mirroredPart,
   newId,
   chamfer as makeChamfer,
   shell as makeShell,
@@ -956,6 +957,15 @@ export function Workspace({
       setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  /** Saves the part's opposite hand as a new part; this part stays as it is. */
+  const saveMirrored = async () => {
+    try {
+      const r = await saveDocument(mirroredPart(doc), [], null);
+      if (r) setNotice(`Saved ${r.name}`);
+    } catch (e) {
+      setError(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   /** Steps into one part of the assembly to change its features. */
   const editPart = (componentId: Id) => {
     const comp = doc.assembly?.components.find((c) => c.id === componentId);
@@ -1364,6 +1374,17 @@ export function Workspace({
         keywords: ['download', 'spcad', 'keep'],
         run: () => void save(),
       },
+      ...(!doc.assembly && hasBody
+        ? [
+            {
+              id: 'file.mirrorPart',
+              title: 'Save a mirrored copy',
+              group: 'File' as const,
+              keywords: ['mirror part', 'opposite hand', 'left', 'right', 'handed', 'flip'],
+              run: () => void saveMirrored(),
+            },
+          ]
+        : []),
       ...(doc.assembly
         ? [
             {

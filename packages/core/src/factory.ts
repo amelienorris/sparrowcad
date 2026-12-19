@@ -9,6 +9,7 @@ import {
   type SweepFeature,
   type SheetFeature,
   type DeleteBodyFeature,
+  type MirrorPartFeature,
   type ShellFeature,
   type DraftFeature,
   type ThreadFeature,
@@ -163,6 +164,11 @@ export function sheet(doc: SparrowDocument, side: SketchFeature): SheetFeature {
 /** Takes the body `body` (a `BodyInfo.id`) out of the part. */
 export function deleteBody(doc: SparrowDocument, body: string): DeleteBodyFeature {
   return { id: newId(), type: 'deleteBody', name: nextName(doc, 'deleteBody'), body };
+}
+
+/** Turns the part into its opposite hand across `plane`. */
+export function mirrorPart(doc: SparrowDocument, plane: PlaneId = 'YZ'): MirrorPartFeature {
+  return { id: newId(), type: 'mirrorPart', name: nextName(doc, 'mirrorPart'), plane };
 }
 
 export function shell(doc: SparrowDocument, thickness = 1): ShellFeature {

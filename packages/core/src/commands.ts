@@ -557,6 +557,7 @@ const EDITABLE: Record<Feature['type'], string[]> = {
   mirror: ['features', 'across'],
   pattern: ['features', 'kind', 'count', 'spacing', 'direction', 'angle', 'axis'],
   deleteBody: ['body'],
+  mirrorPart: ['plane'],
   hole: [
     'kind',
     'diameter',
@@ -780,6 +781,10 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Pick the X, Y or Z axis.');
       return checkSeeds(doc, f);
     }
+    case 'mirrorPart':
+      if (!['XY', 'XZ', 'YZ'].includes(f.plane))
+        throw new CommandError('Pick the top, front or right plane.');
+      return;
     case 'deleteBody':
       if (typeof f.body !== 'string' || !f.body) throw new CommandError('Pick a body to delete.');
       return;
