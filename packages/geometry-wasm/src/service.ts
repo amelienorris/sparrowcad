@@ -58,6 +58,7 @@ const OPS: GeometryOp[] = [
   'draft',
   'offset',
   'defeature',
+  'align',
   'thread',
   'bulge',
   'hole',
@@ -170,6 +171,8 @@ export class OcctGeometryService {
         return { shape: this.offset(req) };
       case 'defeature':
         return { shape: this.defeature(req) };
+      case 'align':
+        return { shape: this.align(req) };
       case 'thread':
         return { shape: this.thread(req) };
       case 'bulge':
@@ -860,6 +863,290 @@ export class OcctGeometryService {
     }
   }
 
+  /** Lines a face up with a reference face, plane or axis. Faces keep their names. */
+  private align(req: RequestOf<'align'>): ShapeId {
+    const src = this.get(req.shape);
+    const srcNames = this.names(req.shape);
+    const ref = req.reference;
+    const wanted = 'face' in ref ? [req.face, ref.face] : [req.face];
+    const { positions, missing } = resolveEdges(srcNames, wanted);
+    if (missing.length) throw new ServiceError('NOT_FOUND', `missing faces: ${missing.join(', ')}`);
+    const faces = this.k.getSubShapes(src, 'face');
+    try {
+      const face = faces[positions[0]!]!;
+      const refFace = positions[1] === undefined ? undefined : faces[positions[1]]!;
+      return req.to === 'concentric'
+        ? this.alignAxis(req, src, srcNames, faces, positions[0]!, refFace)
+        : this.alignPlane(req, src, srcNames, face, refFace);
+    } finally {
+      for (const f of faces) this.k.release(f);
+    }
+  }
+
+  /** Turns a flat face about a line through its middle: a draft with the pull picked so the face lands on the target plane. */
+  private alignPlane(
+    req: RequestOf<'align'>,
+    src: ShapeHandle,
+    srcNames: string[],
+    face: ShapeHandle,
+    refFace: ShapeHandle | undefined,
+  ): ShapeId {
+    const flatNormal = (f: ShapeHandle, name: string): V => {
+      if (this.k.surfaceType(f) !== 'plane')
+        throw new ServiceError('BAD_REQUEST', `${name} is not flat`);
+      const uv = this.k.uvBounds(f);
+      return vUnit(this.k.surfaceNormal(f, (uv.uMin + uv.uMax) / 2, (uv.vMin + uv.vMax) / 2));
+    };
+    const nF = flatNormal(face, req.face);
+    const ref = req.reference;
+    const r = refFace
+      ? flatNormal(refFace, (ref as { face: string }).face)
+      : vUnit(xyz((ref as { normal: Vec3 }).normal));
+    let nT: V;
+    if (req.to === 'parallel') {
+      const d = vDot(nF, r);
+      if (Math.abs(d) < 1e-9)
+        throw new ServiceError('BAD_REQUEST', `${req.face} is square to the reference`);
+      nT = vScale(r, Math.sign(d));
+    } else {
+      const along = vSub(nF, vScale(r, vDot(nF, r)));
+      if (vLen(along) < 1e-9)
+        throw new ServiceError('BAD_REQUEST', `${req.face} is parallel to the reference`);
+      nT = vUnit(along);
+    }
+    const turn = Math.acos(Math.min(1, Math.max(-1, vDot(nF, nT))));
+    if (turn < 1e-9) return this.keep(this.k.copy(src), [...srcNames]);
+    // The face turns about k, a line in its plane through its middle. A draft
+    // pivots about where the face crosses its neutral plane and leaves the face
+    // at `angle` to the pull, so pick a pull square to k at that angle to nT.
+    const k = vUnit(vCross(nF, nT));
+    const u = vUnit(vCross(nT, k));
+    const c = this.k.getSurfaceCenterOfMass(face);
+    const hashes = this.k.subShapeHashes(src, 'face', HASH_BOUND);
+    let last = 'the face runs into the part';
+    for (const angle of [0.5, -0.5, 0.2, -0.2]) {
+      const pull = vAdd(vScale(u, Math.cos(angle)), vScale(nT, Math.sin(angle)));
+      let ev: EvolutionData;
+      try {
+        ev = this.k.draftWithHistory(src, [face], angle, pull, hashes, HASH_BOUND, {
+          origin: c,
+          normal: pull,
+        });
+      } catch (e) {
+        last = (e as Error).message;
+        continue;
+      }
+      const solids = (x: ShapeHandle) => this.k.subShapeCount(x, 'solid');
+      if (!this.k.isValid(ev.result) || solids(ev.result) !== solids(src)) {
+        this.k.release(ev.result);
+        continue;
+      }
+      const names = carryNames(
+        this.k,
+        ev,
+        [{ shape: src, names: srcNames }],
+        (out) => {
+          for (const g of historyGroups(ev.generatedIndexed))
+            if (g.input === 0) for (const pos of g.faces) out[pos] ??= srcNames[g.sub];
+        },
+        'align/face',
+      );
+      // A turn too far can leave a valid solid with the face somewhere else.
+      const after = this.k.getSubShapes(ev.result, 'face');
+      const moved = after[names.indexOf(req.face)];
+      const landed =
+        moved !== undefined &&
+        this.k.surfaceType(moved) === 'plane' &&
+        vDot(flatNormal(moved, req.face), nT) > 1 - 1e-9;
+      for (const f of after) this.k.release(f);
+      if (landed) return this.keep(ev.result, names);
+      this.k.release(ev.result);
+    }
+    throw new ServiceError('CONSTRUCTION_FAILED', `align failed: ${last}`);
+  }
+
+  /**
+   * Slides a round face, with the faces around it on its axis, until its axis
+   * lies on the reference axis. The hole or boss is filled in, worked out as
+   * the difference, moved, and taken away or added again.
+   */
+  private alignAxis(
+    req: RequestOf<'align'>,
+    src: ShapeHandle,
+    srcNames: string[],
+    faces: ShapeHandle[],
+    at: number,
+    refFace: ShapeHandle | undefined,
+  ): ShapeId {
+    const axisOf = (f: ShapeHandle, name: string) => {
+      const d = this.k.surfaceData(f);
+      if (d.kind !== 'cylinder') throw new ServiceError('BAD_REQUEST', `${name} is not round`);
+      return { o: d.location, a: vUnit(d.axis) };
+    };
+    const own = axisOf(faces[at]!, req.face);
+    const ref = req.reference;
+    const target = refFace
+      ? axisOf(refFace, (ref as { face: string }).face)
+      : (() => {
+          const a = (ref as { axis: { origin: Vec3; direction: Vec3 } }).axis;
+          return { o: xyz(a.origin), a: vUnit(xyz(a.direction)) };
+        })();
+    if (vLen(vCross(own.a, target.a)) > 1e-6)
+      throw new ServiceError('BAD_REQUEST', `${req.face} and the reference point different ways`);
+    const gap = vSub(target.o, own.o);
+    const shift = vSub(gap, vScale(own.a, vDot(gap, own.a)));
+    if (vLen(shift) < 1e-9) return this.keep(this.k.copy(src), [...srcNames]);
+
+    const region = this.coaxial(src, faces, at, own);
+    if (region.size === faces.length)
+      throw new ServiceError('BAD_REQUEST', `${req.face} is the whole body: move the body instead`);
+    const temp: ShapeHandle[] = [];
+    try {
+      let filled: ShapeHandle;
+      try {
+        filled = this.k.defeature(
+          src,
+          [...region].map((i) => faces[i]!),
+          1e-6,
+        );
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `align failed: ${(e as Error).message}`);
+      }
+      temp.push(filled);
+      const hole = this.k.getVolume(filled) > this.k.getVolume(src);
+      let out: ShapeHandle;
+      try {
+        const lump = hole ? this.k.cut(filled, src) : this.k.cut(src, filled);
+        temp.push(lump);
+        const moved = this.k.translate(lump, shift.x, shift.y, shift.z);
+        temp.push(moved);
+        const joined = hole ? this.k.cut(filled, moved) : this.k.fuse(filled, moved);
+        temp.push(joined);
+        // Filling and cutting leaves seams where the hole was: merge them away.
+        out = this.k.unifySameDomain(joined);
+      } catch (e) {
+        throw new ServiceError('CONSTRUCTION_FAILED', `align failed: ${(e as Error).message}`);
+      }
+      const solids = (x: ShapeHandle) => this.k.subShapeCount(x, 'solid');
+      if (!this.k.isValid(out) || solids(out) !== solids(src)) {
+        this.k.release(out);
+        throw new ServiceError(
+          'CONSTRUCTION_FAILED',
+          'align failed: the moved face runs into the part',
+        );
+      }
+      // Name result faces by points sampled inside each source face, moved
+      // along with the region.
+      const samples = faces.map((f, i) => {
+        const by = region.has(i) ? shift : { x: 0, y: 0, z: 0 };
+        const pts = this.facePoints(f).map((p) => {
+          const v = this.k.makeVertex(p.x + by.x, p.y + by.y, p.z + by.z);
+          temp.push(v);
+          return v;
+        });
+        return { name: srcNames[i]!, kind: this.k.surfaceType(f), pts };
+      });
+      const result = this.k.getSubShapes(out, 'face');
+      temp.push(...result);
+      const used = new Set<string>();
+      const names = result.map((r) => {
+        const kind = this.k.surfaceType(r);
+        const hit = samples.find(
+          (s) =>
+            !used.has(s.name) &&
+            s.kind === kind &&
+            s.pts.some((v) => this.k.distanceBetween(v, r) < 1e-6),
+        );
+        if (!hit) return 'align/face';
+        used.add(hit.name);
+        return hit.name;
+      });
+      return this.keep(out, dedupe(this.k, out, 'face', names));
+    } finally {
+      for (const h of temp) this.k.release(h);
+    }
+  }
+
+  /**
+   * The faces that make up a hole or boss around face `at`: those joined to it
+   * that share its axis (round faces) or close it off square to the axis
+   * within its reach (a bottom, a top, a counterbore seat).
+   */
+  private coaxial(
+    src: ShapeHandle,
+    faces: ShapeHandle[],
+    at: number,
+    axis: { o: V; a: V },
+  ): Set<number> {
+    const { offsets, values } = this.k.ancestorsIndexed(src, 'edge', 'face');
+    const near = faces.map(() => new Set<number>());
+    for (let e = 0; e + 1 < offsets.length; e++) {
+      const held = Array.from(values.subarray(offsets[e]!, offsets[e + 1]!));
+      for (const a of held) for (const b of held) if (a !== b) near[a]!.add(b);
+    }
+    const reach = (i: number) => {
+      const vs = this.k.getSubShapes(faces[i]!, 'vertex');
+      try {
+        return Math.max(
+          0,
+          ...vs.map((v) => vLen(vCross(vSub(this.k.vertexPosition(v), axis.o), axis.a))),
+        );
+      } finally {
+        for (const v of vs) this.k.release(v);
+      }
+    };
+    const onAxis = (i: number) => {
+      const d = this.k.surfaceData(faces[i]!);
+      if (d.kind === 'cylinder' || d.kind === 'cone' || d.kind === 'torus')
+        return (
+          vLen(vCross(vUnit(d.axis), axis.a)) < 1e-6 &&
+          vLen(vCross(vSub(d.location, axis.o), axis.a)) < 1e-6
+        );
+      return false;
+    };
+    const square = (i: number) => {
+      const d = this.k.surfaceData(faces[i]!);
+      return d.kind === 'plane' && vLen(vCross(vUnit(d.normal), axis.a)) < 1e-6;
+    };
+    // A flat face belongs when it stays within the round faces around it.
+    const closes = (j: number) =>
+      square(j) && reach(j) <= Math.max(0, ...[...near[j]!].filter(onAxis).map(reach)) + 1e-6;
+    const region = new Set([at]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const i of [...region])
+        for (const j of near[i]!)
+          if (!region.has(j) && (onAxis(j) || closes(j))) {
+            region.add(j);
+            grew = true;
+          }
+    }
+    return region;
+  }
+
+  /** A few points inside a face: its middle and a grid across its bounds. */
+  private facePoints(f: ShapeHandle): OcctVec3[] {
+    const uv = this.k.uvBounds(f);
+    const out: OcctVec3[] = [this.k.getSurfaceCenterOfMass(f)];
+    for (const s of [0.25, 0.5, 0.75])
+      for (const t of [0.25, 0.5, 0.75])
+        out.push(
+          this.k.pointOnSurface(
+            f,
+            uv.uMin + (uv.uMax - uv.uMin) * s,
+            uv.vMin + (uv.vMax - uv.vMin) * t,
+          ),
+        );
+    return out.filter((p) => {
+      const v = this.k.makeVertex(p.x, p.y, p.z);
+      try {
+        return this.k.distanceBetween(v, f) < 1e-7;
+      } finally {
+        this.k.release(v);
+      }
+    });
+  }
+
   /** Tilts faces about a neutral plane. Drafted faces keep their names. */
   private draft(req: Extract<GeometryRequest, { op: 'draft' }>): ShapeId {
     const src = this.get(req.shape);
@@ -1387,6 +1674,18 @@ export class OcctGeometryService {
 }
 
 const xyz = (p: Vec3) => ({ x: p[0], y: p[1], z: p[2] });
+type V = OcctVec3;
+const vDot = (a: V, b: V) => a.x * b.x + a.y * b.y + a.z * b.z;
+const vCross = (a: V, b: V): V => ({
+  x: a.y * b.z - a.z * b.y,
+  y: a.z * b.x - a.x * b.z,
+  z: a.x * b.y - a.y * b.x,
+});
+const vAdd = (a: V, b: V): V => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const vSub = (a: V, b: V): V => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const vScale = (a: V, k: number): V => ({ x: a.x * k, y: a.y * k, z: a.z * k });
+const vLen = (a: V) => Math.hypot(a.x, a.y, a.z);
+const vUnit = (a: V): V => vScale(a, 1 / vLen(a));
 
 /**
  * The 3x4 row-major turn that brings a file's `up` axis to +Z, or null for Z.

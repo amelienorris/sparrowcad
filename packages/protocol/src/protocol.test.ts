@@ -248,6 +248,22 @@ describe('validateRequest', () => {
     expect(validateRequest({ op: 'move', ...part, position: [0, 0] })).toMatch(/move.position/);
     expect(validateRequest({ op: 'reflect', shape: 's1', plane: 'YZ' })).toBeNull();
     expect(validateRequest({ op: 'offset', shape: 's1', faces: ['a'], distance: 2 })).toBeNull();
+    const align = { op: 'align', shape: 's1', face: 'a', to: 'parallel', reference: { face: 'b' } };
+    expect(validateRequest(align)).toBeNull();
+    expect(validateRequest({ ...align, reference: { normal: [0, 0, 1] } })).toBeNull();
+    expect(validateRequest({ ...align, reference: { normal: [0, 0, 0] } })).toMatch(/normal/);
+    expect(validateRequest({ ...align, reference: { face: 'a' } })).toMatch(/another face/);
+    expect(validateRequest({ ...align, to: 'square' })).toMatch(/align.to/);
+    expect(
+      validateRequest({
+        ...align,
+        to: 'concentric',
+        reference: { axis: { origin: [0, 0, 0], direction: [0, 0, 1] } },
+      }),
+    ).toBeNull();
+    expect(
+      validateRequest({ ...align, to: 'concentric', reference: { normal: [0, 0, 1] } }),
+    ).toMatch(/face or an axis/);
     expect(validateRequest({ op: 'defeature', shape: 's1', faces: ['a'] })).toBeNull();
     expect(validateRequest({ op: 'defeature', shape: 's1', faces: [] })).toMatch(/defeature.faces/);
     expect(validateRequest({ op: 'offset', shape: 's1', faces: ['a'], distance: 0 })).toMatch(

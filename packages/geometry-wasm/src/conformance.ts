@@ -551,6 +551,182 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         ).rejects.toMatchObject({ code: 'NOT_FOUND' });
       });
 
+      it('lines faces up and keeps their names', async () => {
+        const { shape } = await box(40, 20);
+        const names = (await mesh(shape)).faceNames;
+        const right = names.find((n) => n.endsWith(':r'))!;
+        expect(right).toBeDefined();
+        const pointsOf = async (s: string, face: string) => {
+          const m = await mesh(s);
+          const i = m.faceNames.indexOf(face);
+          expect(i).toBeGreaterThanOrEqual(0);
+          const [first, count] = [m.faceRanges[i * 2]!, m.faceRanges[i * 2 + 1]!];
+          const pts: [number, number, number][] = [];
+          for (let t = first; t < first + count; t++) {
+            const v = m.indices[t]! * 3;
+            pts.push([m.positions[v]!, m.positions[v + 1]!, m.positions[v + 2]!]);
+          }
+          return { pts, names: m.faceNames };
+        };
+        const tilted = await client.request({
+          op: 'draft',
+          shape,
+          faces: [right],
+          angle: 10,
+          plane: 'XY',
+        });
+        const xs = (await pointsOf(tilted.shape, right)).pts.map((p) => p[0]);
+        expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(1);
+        const square = async (to: 'parallel' | 'perpendicular', reference: object) => {
+          const out = await client.request({
+            op: 'align',
+            shape: tilted.shape,
+            face: right,
+            to,
+            reference: reference as { normal: [number, number, number] },
+          });
+          const { pts, names: after } = await pointsOf(out.shape, right);
+          const x = pts.map((p) => p[0]);
+          expect(Math.max(...x) - Math.min(...x)).toBeLessThan(1e-6);
+          expect([...after].sort()).toEqual([...names].sort());
+        };
+        await square('parallel', { normal: [1, 0, 0] });
+        await square('parallel', { face: names.find((n) => n.endsWith(':l'))! });
+        await square('perpendicular', { face: 'e1/end:b' });
+        await expect(
+          client.request({
+            op: 'align',
+            shape: tilted.shape,
+            face: right,
+            to: 'parallel',
+            reference: { face: 'e1/end:b' },
+          }),
+        ).rejects.toMatchObject({ code: 'CONSTRUCTION_FAILED' });
+        await expect(
+          client.request({
+            op: 'align',
+            shape,
+            face: 'nope',
+            to: 'parallel',
+            reference: { normal: [1, 0, 0] },
+          }),
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      });
+
+      it('moves a hole onto another axis and keeps its names', async () => {
+        const { shape } = await box(40, 20);
+        const one = await client.request({
+          op: 'hole',
+          shape,
+          plane: 'XY',
+          start: 10,
+          centers: [{ at: [10, 10], tag: 'p' }],
+          hole: { diameter: 4, depth: 6, counterbore: { diameter: 8, depth: 2 } },
+          name: 'k1',
+        });
+        const two = await client.request({
+          op: 'hole',
+          shape: one.shape,
+          plane: 'XY',
+          start: 10,
+          centers: [{ at: [30, 10], tag: 'p' }],
+          hole: { diameter: 6, depth: 10 },
+          name: 'k2',
+        });
+        const before = await client.request({ op: 'measure', shape: two.shape });
+        const names = (await mesh(two.shape)).faceNames;
+        const bore = names.find((n) => n.startsWith('k1/side:bore'))!;
+        const other = names.find((n) => n.startsWith('k2/side:bore'))!;
+        expect(bore && other).toBeTruthy();
+        const check = async (s: string, cx: number, cy: number) => {
+          const m = await client.request({ op: 'measure', shape: s });
+          expect(m.volume).toBeCloseTo(before.volume, 3);
+          const out = await mesh(s);
+          expect([...out.faceNames].sort()).toEqual([...names].sort());
+          for (const [face, r] of [
+            [bore, 2],
+            [names.find((n) => n.startsWith('k1/side:cbore'))!, 4],
+          ] as const) {
+            const i = out.faceNames.indexOf(face);
+            const [first, count] = [out.faceRanges[i * 2]!, out.faceRanges[i * 2 + 1]!];
+            for (let t = first; t < first + count; t++) {
+              const v = out.indices[t]! * 3;
+              const d = Math.hypot(out.positions[v]! - cx, out.positions[v + 1]! - cy);
+              expect(d).toBeCloseTo(r, 3);
+            }
+          }
+        };
+        const onto = await client.request({
+          op: 'align',
+          shape: two.shape,
+          face: bore,
+          to: 'concentric',
+          reference: { axis: { origin: [20, 5, 0], direction: [0, 0, 1] } },
+        });
+        await check(onto.shape, 20, 5);
+        // Onto another hole's axis it cuts into that hole, so the volume changes.
+        const shared = await client.request({
+          op: 'align',
+          shape: onto.shape,
+          face: bore,
+          to: 'concentric',
+          reference: { face: other },
+        });
+        const m = await client.request({ op: 'measure', shape: shared.shape });
+        expect(m.volume).toBeGreaterThan(before.volume);
+        await expect(
+          client.request({
+            op: 'align',
+            shape: two.shape,
+            face: bore,
+            to: 'concentric',
+            reference: { axis: { origin: [0, 0, 0], direction: [1, 0, 0] } },
+          }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+        await expect(
+          client.request({
+            op: 'align',
+            shape: two.shape,
+            face: 'e1/end:b',
+            to: 'concentric',
+            reference: { face: other },
+          }),
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      });
+
+      it('moves a boss onto another axis', async () => {
+        const { shape } = await box(40, 20);
+        const peg = await client.request({
+          op: 'extrude',
+          profile: {
+            kind: 'region',
+            plane: 'XY',
+            offset: 10,
+            outer: { kind: 'circle', center: [10, 10], radius: 3, tag: 'c' },
+            holes: [],
+          },
+          depth: 5,
+          direction: 'one',
+          name: 'p1',
+        });
+        const both = await client.request({ op: 'fuse', shapes: [shape, peg.shape] });
+        const before = await client.request({ op: 'measure', shape: both.shape });
+        const names = (await mesh(both.shape)).faceNames;
+        const side = names.find((n) => n.startsWith('p1/side'))!;
+        expect(side).toBeDefined();
+        const out = await client.request({
+          op: 'align',
+          shape: both.shape,
+          face: side,
+          to: 'concentric',
+          reference: { axis: { origin: [30, 10, 0], direction: [0, 0, -1] } },
+        });
+        const m = await client.request({ op: 'measure', shape: out.shape });
+        expect(m.volume).toBeCloseTo(before.volume, 3);
+        expect(m.bbox.max[2]).toBeCloseTo(15, 6);
+        expect([...(await mesh(out.shape)).faceNames].sort()).toEqual([...names].sort());
+      });
+
       it('reflects an opposite-hand copy that keeps its face names', async () => {
         const { shape } = await box(40, 20);
         const flipped = await client.request({ op: 'reflect', shape, plane: 'YZ' });

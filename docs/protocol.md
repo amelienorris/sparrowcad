@@ -20,6 +20,7 @@ response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, me
 | `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset`    | `shape`                                            |
 | `offset`     | `shape`, `faces`, `distance`                      | `shape` (same face names)                          |
 | `defeature`  | `shape`, `faces`                                  | `shape` (the rest keep their names)                |
+| `align`      | `shape`, `face`, `to`, `reference`                | `shape` (same face names)                          |
 | `thread`     | `shape`, `face` (round), `pitch`, `leadIn`?       | `shape`                                            |
 | `bulge`      | `shape`, `face` (flat, no holes), `height`        | `shape`                                            |
 | `chamfer`    | `shape`, `distance`, `edges` selector             | `shape`                                            |
@@ -70,6 +71,14 @@ round stays tangent; a bore grows or shrinks about its axis.
 `defeature` takes the named faces out and closes the gap by extending the
 faces around them, so rounds, chamfers, holes and bosses disappear. The faces
 that are left keep their names.
+
+`align` lines `face` up with `reference`: another face (`{ face }`), a
+plane normal (`{ normal }`) or an axis (`{ axis: { origin, direction } }`).
+`parallel` and `perpendicular` turn a flat face about a line through its
+middle. `concentric` slides a round face across, together with the faces
+around it on the same axis (a hole's bottom or a boss's top), until the axes
+meet; the axes must already point the same way. A face already lined up comes
+back unchanged.
 
 `draft` tilts the named faces by `angle` degrees so the part pulls out of a
 mould along the normal of `plane`. Each face keeps its section where it
