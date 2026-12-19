@@ -81,6 +81,14 @@
   edits saved in the app are never overwritten. Exports land only next to the
   file.
 
+- **Measure.** `distance` and `thickness` are protocol ops, so numbers are
+  exact on both services (`BRepExtrema_DistShapeShape` and a ray into the
+  material). Picks name faces and edges by generated name and corners by
+  position; in screen space a corner within 9 px or an edge within 6 px beats
+  the face behind it (`apps/app/src/measure.ts`). The dimension line is drawn
+  between the closest points of the picks' mesh pieces. Pinned measurements
+  are re-measured after each rebuild and live only in the session.
+
 - **Command palette.** Ctrl/Cmd+K opens a finder over every workspace action
   (`apps/app/src/palette.ts`). Actions carry plain-word keywords ("round
   edges" finds Fillet), stay listed when they can't run with the reason why,

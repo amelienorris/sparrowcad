@@ -175,6 +175,9 @@ import {
 } from '../autosave';
 import type { SnapshotMeta } from '../recovery';
 import { RecoverBar } from './RecoverBar';
+import { MeasurePanel, type Pin } from './MeasurePanel';
+import { readPicks, samePick, type MeasurePick, type Reading } from '../measure';
+import type { MeasureLine } from './Viewport';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
@@ -480,6 +483,79 @@ export function Workspace({
     (feature?.type === 'sketch' && !used.has(feature.id) ? feature : undefined) ??
     [...active].reverse().find((f): f is SketchFeature => f.type === 'sketch' && !used.has(f.id));
   const hasBody = !!result?.body;
+
+  // Measure: up to two picks, measured exactly by the service; pins stay on screen.
+  const [measuring, setMeasuring] = useState(false);
+  const [measurePicks, setMeasurePicks] = useState<MeasurePick[]>([]);
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [pins, setPins] = useState<Pin[]>([]);
+  const measuredBody = result?.body ?? null;
+  useEffect(() => {
+    if (!measuredBody || !measurePicks.length) return setReading(null);
+    let live = true;
+    void readPicks(
+      (r) => geometry.request(r),
+      measuredBody.shape,
+      measuredBody.mesh,
+      measurePicks,
+    ).then((r) => live && setReading(r));
+    return () => {
+      live = false;
+    };
+  }, [geometry, measuredBody, measurePicks]);
+  // A pinned measurement follows the model: measured again after every rebuild.
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
+  useEffect(() => {
+    if (!measuredBody || !pinsRef.current.length) return;
+    let live = true;
+    const now = pinsRef.current;
+    void Promise.all(
+      now.map((p) =>
+        readPicks((r) => geometry.request(r), measuredBody.shape, measuredBody.mesh, p.picks),
+      ),
+    ).then((rs) => {
+      if (!live) return;
+      setPins((ps) =>
+        ps.map((p) => {
+          const i = now.findIndex((n) => n.key === p.key);
+          return i >= 0 ? { ...p, reading: rs[i]! } : p;
+        }),
+      );
+    });
+    return () => {
+      live = false;
+    };
+  }, [geometry, measuredBody]);
+  useEffect(() => {
+    if (!measuring) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (measurePicks.length) setMeasurePicks([]);
+      else setMeasuring(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [measuring, measurePicks]);
+  const pickMeasure = (p: MeasurePick) =>
+    setMeasurePicks((ps) =>
+      ps.some((q) => samePick(p, q))
+        ? ps.filter((q) => !samePick(p, q))
+        : ps.length >= 2
+          ? [p]
+          : [...ps, p],
+    );
+  const pinMeasure = () => {
+    if (!reading?.line) return;
+    setPins((ps) => [...ps, { key: `m${Date.now().toString(36)}`, picks: measurePicks, reading }]);
+    setMeasurePicks([]);
+  };
+  const measureLines: MeasureLine[] = [
+    ...pins.flatMap((p) =>
+      p.reading?.line ? [{ key: p.key, ...p.reading.line, pinned: true }] : [],
+    ),
+    ...(measuring && reading?.line ? [{ key: 'live', ...reading.line }] : []),
+  ];
   // The course under way: its progress is read from the rebuilt part, and
   // holds still while a rebuild is pending so steps don't flicker back.
   const course = COURSES.find((c) => c.id === courseId) ?? null;
@@ -1455,6 +1531,25 @@ export function Workspace({
             : 'Add a feature first',
         run: () => void copyShareLink(),
       },
+      {
+        id: 'view.measure',
+        title: measuring ? 'Stop measuring' : 'Measure',
+        group: 'View',
+        keywords: ['distance', 'ruler', 'angle', 'thickness', 'wall', 'gap', 'size', 'length'],
+        disabledReason: hasBody ? undefined : 'Make a solid first',
+        run: () => setMeasuring((m) => !m),
+      },
+      ...(pins.length
+        ? [
+            {
+              id: 'view.unpin',
+              title: 'Clear pinned measurements',
+              group: 'View' as const,
+              keywords: ['measure', 'remove', 'dimensions'],
+              run: () => setPins([]),
+            },
+          ]
+        : []),
       {
         id: 'file.recover',
         title: 'Recover an earlier autosave',
@@ -2659,7 +2754,7 @@ export function Workspace({
               mouse={prefs.mouse}
               fitKey={fitKey}
               stale={building}
-              anchor={context.length ? anchor : null}
+              anchor={context.length && !measuring ? anchor : null}
               contextBar={
                 context.length > 0 && (
                   <div
@@ -2694,8 +2789,15 @@ export function Workspace({
               blamed={blamedEdges}
               axes={shownAxes}
               keys={!editingSketch && !picking}
+              measure={
+                measuring && !picking && !editingSketch
+                  ? { picks: measurePicks, onPick: pickMeasure }
+                  : null
+              }
+              lines={picking || editingSketch ? [] : measureLines}
               onEmptyClick={() => {
                 if (picking) return;
+                if (measuring) return setMeasurePicks([]);
                 setSelected(null);
                 setTreeOpen(false);
               }}
@@ -2715,6 +2817,17 @@ export function Workspace({
                   setPreview(null);
                   setHiddenIntents((h) => new Set(h).add(feature!.id));
                 }}
+              />
+            )}
+            {measuring && !picking && !editingSketch && (
+              <MeasurePanel
+                picks={measurePicks}
+                reading={reading}
+                pins={pins}
+                onPin={pinMeasure}
+                onUnpin={(key) => setPins((ps) => ps.filter((p) => p.key !== key))}
+                onClear={() => setMeasurePicks([])}
+                onClose={() => setMeasuring(false)}
               />
             )}
             <button
@@ -2793,8 +2906,25 @@ export function Workspace({
             )}
             <div
               className="vp-fit"
-              style={{ position: 'absolute', right: 16, top: 'calc(var(--toolbar-h) + 12px)' }}
+              style={{
+                position: 'absolute',
+                right: 16,
+                top: 'calc(var(--toolbar-h) + 12px)',
+                display: 'flex',
+                gap: 6,
+              }}
             >
+              <button
+                className="btn icon"
+                data-ui-id="viewport.measure"
+                aria-label="Measure"
+                aria-pressed={measuring}
+                title="Measure"
+                disabled={!hasBody}
+                onClick={() => setMeasuring((m) => !m)}
+              >
+                <Icon name="measure" />
+              </button>
               <button
                 className="btn icon"
                 data-ui-id="viewport.fit"
