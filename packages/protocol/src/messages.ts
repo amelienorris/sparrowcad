@@ -311,6 +311,11 @@ export interface MeasureResult {
   bbox: { min: Vec3; max: Vec3 };
   /** How many separate solids (bodies) the shape holds. Older services leave it out. */
   solids?: number;
+  /**
+   * Edges where the material has no thickness: shared by more than two faces,
+   * as where two blocks touch only along an edge. Older services leave it out.
+   */
+  thinEdges?: number;
 }
 
 export interface DistanceResult {

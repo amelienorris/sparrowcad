@@ -796,6 +796,21 @@ json Kernel::offset(const json& req) {
 }
 
 /// Takes faces out and closes the gap from the faces around them.
+namespace {
+/// Edges held by more than two faces: zero thickness, where material only touches.
+int thinEdges(const TopoDS_Shape& s) {
+  TopTools_IndexedDataMapOfShapeListOfShape map;
+  TopExp::MapShapesAndAncestors(s, TopAbs_EDGE, TopAbs_FACE, map);
+  int n = 0;
+  for (int i = 1; i <= map.Extent(); ++i) {
+    TopTools_IndexedMapOfShape faces;
+    for (const auto& f : map(i)) faces.Add(f);
+    if (faces.Extent() > 2) ++n;
+  }
+  return n;
+}
+}  // namespace
+
 json Kernel::defeature(const json& req) {
   const Kept& src = get(req["shape"]);
   const auto r = resolveEdges(src.faces, req["faces"].get<std::vector<std::string>>());
@@ -1192,7 +1207,8 @@ json Kernel::measure(const json& req) {
   box.Get(x0, y0, z0, x1, y1, z1);
   return {{"volume", props.Mass()},
           {"bbox", {{"min", {x0, y0, z0}}, {"max", {x1, y1, z1}}}},
-          {"solids", subShapes(k.shape, TopAbs_SOLID).Extent()}};
+          {"solids", subShapes(k.shape, TopAbs_SOLID).Extent()},
+          {"thinEdges", thinEdges(k.shape)}};
 }
 
 namespace {
