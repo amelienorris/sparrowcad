@@ -126,6 +126,7 @@ import { DrawingView } from './DrawingView';
 import { RenderView } from './RenderView';
 import { ClassroomView } from './ClassroomView';
 import { PluginsView, type PluginRun } from './PluginsView';
+import { pinnedActions, togglePin } from '../plugins/pins';
 import { TutorPanel } from './TutorPanel';
 import { IntentCards } from './IntentCards';
 import { describeScene } from '../tutor/context';
@@ -358,6 +359,10 @@ export function Workspace({
   // Plugins: null is closed; 'list' is the panel; a run opens one action's form.
   const { plugins, install: installPlugin, remove: removePlugin } = usePlugins();
   const [pluginsOpen, setPluginsOpen] = useState<null | 'list' | PluginRun>(null);
+  const pinnedTools = useMemo(
+    () => pinnedActions(plugins, prefs.pinned ?? []),
+    [plugins, prefs.pinned],
+  );
   const closePlugins = useCallback(() => setPluginsOpen(null), []);
   const [tutorOpen, setTutorOpen] = useState(false);
   const closeTutor = useCallback(() => setTutorOpen(false), []);
@@ -2975,6 +2980,23 @@ export function Workspace({
                     </button>
                   </span>
                 ))}
+                {pinnedTools.length > 0 && (
+                  <span className="toolbar-sep" role="separator" aria-orientation="vertical" />
+                )}
+                {pinnedTools.map(({ plugin, action }) => (
+                  <button
+                    key={`${plugin.info.name}:${action.id}`}
+                    className="btn ghost toolbar-tool plugin-tool"
+                    data-ui-id={`toolbar.plugin:${plugin.info.name}:${action.id}`}
+                    aria-label={action.title}
+                    title={`${action.title} (${plugin.info.name})`}
+                    onClick={() => (setExplain(null), setPluginsOpen({ plugin, action }))}
+                    style={{ flex: 'none', whiteSpace: 'nowrap' }}
+                  >
+                    <Icon name="plugin" />
+                    <span>{action.title}</span>
+                  </button>
+                ))}
               </div>
             )}
             <div
@@ -3452,6 +3474,8 @@ export function Workspace({
           initial={pluginsOpen === 'list' ? null : pluginsOpen}
           onInstall={async (source) => (await installPlugin(source)).name}
           onRemove={removePlugin}
+          pinned={prefs.pinned ?? []}
+          onPin={(key) => onPrefs({ pinned: togglePin(prefs.pinned ?? [], key) })}
           onRun={async ({ plugin, action }, input) => {
             try {
               const commands = await runPlugin(plugin, action.id, input, doc);

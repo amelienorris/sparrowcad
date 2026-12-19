@@ -124,6 +124,8 @@
   the plugin loads, and is ended after the call or five seconds. A plugin
   builds on a copy of the document and returns commands; the app runs them
   through the bus as one undo step with source `script`.
+  Actions pinned to the toolbar are a device preference (`prefs.pinned`,
+  `"<plugin>:<action>"`); pins for a missing plugin are skipped, not deleted.
 - **Branches.** `doc.branches` lists other versions of the part's history.
   The active one is `doc.part` as always; the others keep theirs, and each
   remembers the history it started from. One command, `branches.set`, swaps
