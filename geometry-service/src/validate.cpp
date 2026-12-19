@@ -201,6 +201,32 @@ std::optional<std::string> validateRequest(const json& r) {
     if (!ok) return "defeature.faces must list at least one face name";
     return {};
   }
+  if (op == "align") {
+    if (!isStr(at(r, "shape"))) return "align.shape must be a shape id";
+    if (!isStr(at(r, "face"))) return "align.face must be a face name";
+    const json& to = at(r, "to");
+    if (to != "parallel" && to != "perpendicular" && to != "concentric")
+      return "align.to must be parallel, perpendicular or concentric";
+    const json& ref = at(r, "reference");
+    if (!ref.is_object()) return "align.reference must be an object";
+    const bool round = to == "concentric";
+    auto nonZero = [](const json& v) {
+      return isVec3(v) && std::hypot(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()) > 1e-9;
+    };
+    if (has(ref, "face")) {
+      if (!isStr(ref["face"])) return "align.reference.face must be a face name";
+      if (ref["face"] == r["face"]) return "align.reference.face must be another face";
+    } else if (!round && has(ref, "normal")) {
+      if (!nonZero(ref["normal"])) return "align.reference.normal must be a non-zero vector";
+    } else if (round && has(ref, "axis")) {
+      const json& a = ref["axis"];
+      if (!a.is_object() || !isVec3(at(a, "origin")) || !nonZero(at(a, "direction")))
+        return "align.reference.axis needs an origin and a non-zero direction";
+    } else {
+      return round ? "align.reference must be a face or an axis" : "align.reference must be a face or a normal";
+    }
+    return {};
+  }
   if (op == "offset") {
     if (!isStr(at(r, "shape"))) return "offset.shape must be a shape id";
     const json& faces = at(r, "faces");

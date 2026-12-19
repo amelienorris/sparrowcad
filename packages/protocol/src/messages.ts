@@ -79,6 +79,16 @@ export interface Axis2 {
   direction: Vec2;
 }
 
+export type AlignMode = 'parallel' | 'perpendicular' | 'concentric';
+
+/**
+ * What a face lines up with: another face of the same shape (flat for
+ * parallel or perpendicular, round for concentric), a plane given by its
+ * normal, or an axis in model space.
+ */
+export type AlignReference =
+  { face: string } | { normal: Vec3 } | { axis: { origin: Vec3; direction: Vec3 } };
+
 export type ExportFormat = 'step' | 'stl';
 
 /** Which axis of an imported file points up. */
@@ -159,6 +169,22 @@ export type GeometryRequest =
       shape: ShapeId;
       faces: readonly string[];
       distance: number;
+    }
+  /**
+   * Lines a face up with a reference. `parallel` and `perpendicular` turn a
+   * flat face about a line through its middle until its plane is parallel or
+   * square to the reference plane. `concentric` slides a round face, with the
+   * faces around it on the same axis (a hole's bottom, a boss's top), across
+   * until its axis lies on the reference axis; the axes must already point the
+   * same way. A face already lined up comes back unchanged. Faces keep their
+   * names.
+   */
+  | {
+      op: 'align';
+      shape: ShapeId;
+      face: string;
+      to: AlignMode;
+      reference: AlignReference;
     }
   /**
    * Takes the named faces out of a shape and closes the gap by extending the
@@ -375,6 +401,7 @@ export interface RequestResultMap {
   draft: ShapeResult;
   offset: ShapeResult;
   defeature: ShapeResult;
+  align: ShapeResult;
   thread: ShapeResult;
   bulge: ShapeResult;
   hole: ShapeResult;

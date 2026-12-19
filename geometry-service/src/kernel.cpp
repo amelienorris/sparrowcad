@@ -11,12 +11,15 @@
 #include <optional>
 #include <sstream>
 #include <vector>
+#include <set>
+#include <algorithm>
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <TopExp_Explorer.hxx>
@@ -835,6 +838,267 @@ json Kernel::defeature(const json& req) {
       op, result, {{src.shape, src.faces}},
       [](const TopTools_IndexedMapOfShape&, std::vector<std::optional<std::string>>&) {}, "defeature/face");
   return {{"shape", keep(result, std::move(names))}};
+}
+
+namespace {
+gp_Vec vecOf(const json& v) { return {v[0].get<double>(), v[1].get<double>(), v[2].get<double>()}; }
+
+/// A round face's axis, or nothing when the face is not a cylinder.
+std::optional<gp_Ax1> roundAxis(const TopoDS_Face& f) {
+  BRepAdaptor_Surface s(f);
+  if (s.GetType() != GeomAbs_Cylinder) return std::nullopt;
+  return s.Cylinder().Axis();
+}
+
+/// True when a face's surface turns about `axis` (cylinders, cones, tori).
+bool onAxis(const TopoDS_Face& f, const gp_Ax1& axis) {
+  BRepAdaptor_Surface s(f);
+  gp_Ax1 a;
+  switch (s.GetType()) {
+    case GeomAbs_Cylinder: a = s.Cylinder().Axis(); break;
+    case GeomAbs_Cone: a = s.Cone().Axis(); break;
+    case GeomAbs_Torus: a = s.Torus().Axis(); break;
+    default: return false;
+  }
+  return a.Direction().IsParallel(axis.Direction(), 1e-6) &&
+         gp_Lin(axis).Distance(a.Location()) < 1e-6;
+}
+
+/// How far a face's corners reach from an axis.
+double reachFrom(const TopoDS_Face& f, const gp_Ax1& axis) {
+  double r = 0;
+  for (TopExp_Explorer e(f, TopAbs_VERTEX); e.More(); e.Next())
+    r = std::max(r, gp_Lin(axis).Distance(BRep_Tool::Pnt(TopoDS::Vertex(e.Current()))));
+  return r;
+}
+
+/// The faces of a hole or boss around face `at` (1-based): joined faces that
+/// share its axis, and flat faces square to it that stay within the round
+/// faces around them (a bottom, a top, a counterbore seat).
+std::set<int> coaxial(const TopoDS_Shape& s, const TopTools_IndexedMapOfShape& faces, int at,
+                      const gp_Ax1& axis) {
+  TopTools_IndexedDataMapOfShapeListOfShape map;
+  TopExp::MapShapesAndAncestors(s, TopAbs_EDGE, TopAbs_FACE, map);
+  std::vector<std::set<int>> near(faces.Extent() + 1);
+  for (int e = 1; e <= map.Extent(); ++e) {
+    std::vector<int> held;
+    for (const auto& f : map(e)) held.push_back(faces.FindIndex(f));
+    for (int a : held)
+      for (int b : held)
+        if (a != b && a > 0 && b > 0) near[a].insert(b);
+  }
+  auto round = [&](int i) { return onAxis(TopoDS::Face(faces(i)), axis); };
+  auto closes = [&](int j) {
+    BRepAdaptor_Surface sj(TopoDS::Face(faces(j)));
+    if (sj.GetType() != GeomAbs_Plane ||
+        !sj.Plane().Axis().Direction().IsParallel(axis.Direction(), 1e-6))
+      return false;
+    double r = 0;
+    for (int k : near[j])
+      if (round(k)) r = std::max(r, reachFrom(TopoDS::Face(faces(k)), axis));
+    return reachFrom(TopoDS::Face(faces(j)), axis) <= r + 1e-6;
+  };
+  std::set<int> region{at};
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (int i : std::vector<int>(region.begin(), region.end()))
+      for (int j : near[i])
+        if (!region.count(j) && (round(j) || closes(j))) region.insert(j), grew = true;
+  }
+  return region;
+}
+
+/// A few points inside a face: its middle and a grid across its bounds.
+std::vector<gp_Pnt> facePoints(const TopoDS_Face& f) {
+  std::vector<gp_Pnt> all{centreOf(f, true)};
+  double u0, u1, v0, v1;
+  BRepTools::UVBounds(f, u0, u1, v0, v1);
+  BRepAdaptor_Surface s(f);
+  for (double a : {0.25, 0.5, 0.75})
+    for (double b : {0.25, 0.5, 0.75}) all.push_back(s.Value(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b));
+  std::vector<gp_Pnt> out;
+  for (const auto& p : all) {
+    BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), f);
+    if (d.IsDone() && d.Value() < 1e-7) out.push_back(p);
+  }
+  return out;
+}
+}  // namespace
+
+/// Lines a face up with a reference face, plane or axis. Faces keep their names.
+json Kernel::align(const json& req) {
+  const Kept& src = get(req["shape"]);
+  const json& ref = req["reference"];
+  const std::string faceName = req["face"];
+  std::vector<std::string> wanted{faceName};
+  if (ref.contains("face")) wanted.push_back(ref["face"]);
+  const auto r = resolveEdges(src.faces, wanted);
+  if (!r.missing.empty()) {
+    std::string list = r.missing[0];
+    for (std::size_t i = 1; i < r.missing.size(); ++i) list += ", " + r.missing[i];
+    throw ServiceError("NOT_FOUND", "missing faces: " + list);
+  }
+  const auto faces = subShapes(src.shape, TopAbs_FACE);
+  const int at = r.positions[0] + 1;
+  const TopoDS_Face face = TopoDS::Face(faces(at));
+  auto solids = [](const TopoDS_Shape& s) { return subShapes(s, TopAbs_SOLID).Extent(); };
+  auto unchanged = [&] { return json{{"shape", keep(BRepBuilderAPI_Copy(src.shape).Shape(), src.faces)}}; };
+
+  if (req["to"] != "concentric") {
+    auto flat = [](const TopoDS_Face& f, const std::string& name) {
+      if (BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane) throw ServiceError("BAD_REQUEST", name + " is not flat");
+      return gp_Vec(normalOf(f));
+    };
+    const gp_Vec nF = flat(face, faceName);
+    const gp_Vec ref_n = ref.contains("face") ? flat(TopoDS::Face(faces(r.positions[1] + 1)), ref["face"])
+                                              : vecOf(ref["normal"]).Normalized();
+    gp_Vec nT;
+    if (req["to"] == "parallel") {
+      const double d = nF.Dot(ref_n);
+      if (std::abs(d) < 1e-9) throw ServiceError("BAD_REQUEST", faceName + " is square to the reference");
+      nT = ref_n * (d > 0 ? 1.0 : -1.0);
+    } else {
+      const gp_Vec along = nF - ref_n * nF.Dot(ref_n);
+      if (along.Magnitude() < 1e-9) throw ServiceError("BAD_REQUEST", faceName + " is parallel to the reference");
+      nT = along.Normalized();
+    }
+    if (std::acos(std::clamp(nF.Dot(nT), -1.0, 1.0)) < 1e-9) return unchanged();
+    // The face turns about k, a line in its plane through its middle. A draft
+    // pivots about where the face crosses its neutral plane and leaves the face
+    // at `angle` to the pull, so pick a pull square to k at that angle to nT.
+    const gp_Vec k = nF.Crossed(nT).Normalized();
+    const gp_Vec u = nT.Crossed(k).Normalized();
+    const gp_Pnt c = centreOf(face, true);
+    std::string last = "the face runs into the part";
+    for (double angle : {0.5, -0.5, 0.2, -0.2}) {
+      const gp_Dir pull(u * std::cos(angle) + nT * std::sin(angle));
+      try {
+        BRepOffsetAPI_DraftAngle op(src.shape);
+        op.Add(face, pull, angle, gp_Pln(c, pull));
+        if (!op.AddDone()) continue;
+        op.Build();
+        if (!op.IsDone()) continue;
+        const TopoDS_Shape result = op.Shape();
+        if (!BRepCheck_Analyzer(result).IsValid() || solids(result) != solids(src.shape)) continue;
+        Names names = carryNames(
+            op, result, {{src.shape, src.faces}},
+            [&](const TopTools_IndexedMapOfShape& out_faces, std::vector<std::optional<std::string>>& out) {
+              for (int i = 1; i <= faces.Extent(); ++i)
+                for (const auto& g : op.Generated(faces(i))) {
+                  const int pos = out_faces.FindIndex(g);
+                  if (pos > 0 && !out[pos - 1]) out[pos - 1] = src.faces[i - 1];
+                }
+            },
+            "align/face");
+        // A turn too far can leave a valid solid with the face somewhere else.
+        const auto after = subShapes(result, TopAbs_FACE);
+        const auto it = std::find(names.begin(), names.end(), faceName);
+        if (it == names.end()) continue;
+        const TopoDS_Face moved = TopoDS::Face(after(int(it - names.begin()) + 1));
+        if (BRepAdaptor_Surface(moved).GetType() != GeomAbs_Plane ||
+            gp_Vec(normalOf(moved)).Dot(nT) < 1 - 1e-9)
+          continue;
+        return {{"shape", keep(result, std::move(names))}};
+      } catch (const Standard_Failure& e) {
+        last = e.GetMessageString() ? e.GetMessageString() : "draft failed";
+      }
+    }
+    throw ServiceError("CONSTRUCTION_FAILED", "align failed: " + last);
+  }
+
+  // Concentric: fill the hole or boss in, work it out as the difference, move
+  // it and take it away or add it again.
+  const auto own = roundAxis(face);
+  if (!own) throw ServiceError("BAD_REQUEST", faceName + " is not round");
+  gp_Ax1 target;
+  if (ref.contains("face")) {
+    const auto t = roundAxis(TopoDS::Face(faces(r.positions[1] + 1)));
+    if (!t) throw ServiceError("BAD_REQUEST", ref["face"].get<std::string>() + " is not round");
+    target = *t;
+  } else {
+    const json& a = ref["axis"];
+    target = gp_Ax1(gp_Pnt(vecOf(a["origin"]).XYZ()), gp_Dir(vecOf(a["direction"])));
+  }
+  if (!own->Direction().IsParallel(target.Direction(), 1e-6))
+    throw ServiceError("BAD_REQUEST", faceName + " and the reference point different ways");
+  const gp_Vec gap(own->Location(), target.Location());
+  const gp_Vec dir(own->Direction());
+  const gp_Vec shift = gap - dir * gap.Dot(dir);
+  if (shift.Magnitude() < 1e-9) return unchanged();
+
+  const std::set<int> region = coaxial(src.shape, faces, at, *own);
+  if (int(region.size()) == faces.Extent())
+    throw ServiceError("BAD_REQUEST", faceName + " is the whole body: move the body instead");
+  BRepAlgoAPI_Defeaturing fill;
+  fill.SetShape(src.shape);
+  for (int i : region) fill.AddFaceToRemove(faces(i));
+  fill.SetRunParallel(Standard_False);
+  fill.Build();
+  if (!fill.IsDone() || fill.HasWarnings())
+    throw ServiceError("CONSTRUCTION_FAILED", "align failed: the faces around it can't close the gap");
+  const TopoDS_Shape filled = fill.Shape();
+  auto volume = [](const TopoDS_Shape& s) {
+    GProp_GProps p;
+    BRepGProp::VolumeProperties(s, p);
+    return p.Mass();
+  };
+  const bool hole = volume(filled) > volume(src.shape);
+  TopoDS_Shape out;
+  try {
+    const TopoDS_Shape lump =
+        hole ? BRepAlgoAPI_Cut(filled, src.shape).Shape() : BRepAlgoAPI_Cut(src.shape, filled).Shape();
+    gp_Trsf t;
+    t.SetTranslation(shift);
+    const TopoDS_Shape moved = BRepBuilderAPI_Transform(lump, t, true).Shape();
+    const TopoDS_Shape joined =
+        hole ? BRepAlgoAPI_Cut(filled, moved).Shape() : BRepAlgoAPI_Fuse(filled, moved).Shape();
+    // Filling and cutting leaves seams where the hole was: merge them away.
+    ShapeUpgrade_UnifySameDomain unify(joined, Standard_True, Standard_True, Standard_True);
+    unify.Build();
+    out = unify.Shape();
+  } catch (const Standard_Failure& e) {
+    throw ServiceError("CONSTRUCTION_FAILED",
+                       std::string("align failed: ") + (e.GetMessageString() ? e.GetMessageString() : "boolean"));
+  }
+  if (out.IsNull() || !BRepCheck_Analyzer(out).IsValid() || solids(out) != solids(src.shape))
+    throw ServiceError("CONSTRUCTION_FAILED", "align failed: the moved face runs into the part");
+  // Name result faces by points sampled inside each source face, moved along
+  // with the region.
+  struct Sample {
+    std::string name;
+    GeomAbs_SurfaceType kind;
+    std::vector<TopoDS_Vertex> pts;
+  };
+  std::vector<Sample> samples;
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    const TopoDS_Face f = TopoDS::Face(faces(i));
+    const gp_Vec by = region.count(i) ? shift : gp_Vec(0, 0, 0);
+    Sample s{src.faces[i - 1], BRepAdaptor_Surface(f).GetType(), {}};
+    for (const auto& p : facePoints(f)) s.pts.push_back(BRepBuilderAPI_MakeVertex(p.Translated(by)).Vertex());
+    samples.push_back(std::move(s));
+  }
+  const auto result = subShapes(out, TopAbs_FACE);
+  std::set<std::string> used;
+  Names names;
+  for (int i = 1; i <= result.Extent(); ++i) {
+    const TopoDS_Face f = TopoDS::Face(result(i));
+    const auto kind = BRepAdaptor_Surface(f).GetType();
+    std::string name = "align/face";
+    for (const auto& s : samples) {
+      if (used.count(s.name) || s.kind != kind) continue;
+      const bool hit = std::any_of(s.pts.begin(), s.pts.end(), [&](const TopoDS_Vertex& v) {
+        BRepExtrema_DistShapeShape d(v, f);
+        return d.IsDone() && d.Value() < 1e-6;
+      });
+      if (hit) {
+        name = s.name;
+        used.insert(name);
+        break;
+      }
+    }
+    names.push_back(name);
+  }
+  return {{"shape", keep(out, dedupe(result, true, std::move(names)))}};
 }
 
 /// Swaps a flat face for a smooth one through its edges: fills the edges with

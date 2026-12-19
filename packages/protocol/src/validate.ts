@@ -4,6 +4,7 @@ import { countersinkDepth } from './holes.js';
 const PLANES = new Set(['XY', 'XZ', 'YZ']);
 const DIRECTIONS = new Set(['one', 'symmetric', 'reverse']);
 const FORMATS = new Set(['step', 'stl']);
+const ALIGN_MODES = new Set(['parallel', 'perpendicular', 'concentric']);
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -13,6 +14,7 @@ const isStr = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 const isOptName = (x: unknown) => x === undefined || (isStr(x) && !/[|#&]/.test(x));
 const isVec2 = (x: unknown) => Array.isArray(x) && x.length === 2 && x.every(isNum);
 const isVec3 = (x: unknown) => Array.isArray(x) && x.length === 3 && x.every(isNum);
+const isUnitish = (x: unknown) => isVec3(x) && Math.hypot(...(x as number[])) > 1e-9;
 
 /**
  * Checks the shape of an incoming request. Returns an error message, or null
@@ -108,6 +110,30 @@ export function validateRequest(req: unknown): string | null {
       if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
         return 'defeature.faces must list at least one face name';
       return null;
+    case 'align': {
+      if (!isStr(r.shape)) return 'align.shape must be a shape id';
+      if (!isStr(r.face)) return 'align.face must be a face name';
+      if (!ALIGN_MODES.has(r.to as string))
+        return 'align.to must be parallel, perpendicular or concentric';
+      const ref = r.reference;
+      if (!isObj(ref)) return 'align.reference must be an object';
+      const round = r.to === 'concentric';
+      if ('face' in ref) {
+        if (!isStr(ref.face)) return 'align.reference.face must be a face name';
+        if (ref.face === r.face) return 'align.reference.face must be another face';
+      } else if (!round && 'normal' in ref) {
+        if (!isUnitish(ref.normal)) return 'align.reference.normal must be a non-zero vector';
+      } else if (round && 'axis' in ref) {
+        const a = ref.axis;
+        if (!isObj(a) || !isVec3(a.origin) || !isUnitish(a.direction))
+          return 'align.reference.axis needs an origin and a non-zero direction';
+      } else {
+        return round
+          ? 'align.reference must be a face or an axis'
+          : 'align.reference must be a face or a normal';
+      }
+      return null;
+    }
     case 'offset':
       if (!isStr(r.shape)) return 'offset.shape must be a shape id';
       if (!Array.isArray(r.faces) || !r.faces.length || !r.faces.every(isStr))
