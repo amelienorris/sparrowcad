@@ -177,6 +177,8 @@ import { RecoverBar } from './RecoverBar';
 import { canShare, hasSharedPart, readSharedPart, shareLink } from '../share';
 import { install, useCanInstall } from '../pwa/register';
 import { ExplainCard, hasExplain } from './Explain';
+import { skinKey } from '../themes';
+import { AppearanceMenu } from './AppearanceMenu';
 
 const PLA_DENSITY = 1.24; // g/cm³
 /** Screens this small get the viewer instead of the editor. */
@@ -2168,6 +2170,7 @@ export function Workspace({
             mesh={result?.body?.mesh ?? null}
             profiles={[]}
             theme={prefs.theme}
+            skin={skinKey(prefs)}
             mouse={prefs.mouse}
             fitKey={fitKey}
             stale={building}
@@ -2530,6 +2533,7 @@ export function Workspace({
           >
             <Icon name="settings" />
           </button>
+          <AppearanceMenu prefs={prefs} onPrefs={onPrefs} />
           <ThemeToggle theme={prefs.theme} onChange={(theme) => onPrefs({ theme })} />
         </div>
       </header>
@@ -2630,6 +2634,7 @@ export function Workspace({
               }
               profiles={profiles}
               theme={prefs.theme}
+              skin={skinKey(prefs)}
               mouse={prefs.mouse}
               fitKey={fitKey}
               stale={building}

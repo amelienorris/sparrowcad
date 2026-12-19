@@ -1,5 +1,7 @@
 /** Stroke icons, 24px grid. Original drawings, matching the mockups. */
 const PATHS = {
+  palette:
+    'M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.2-2.2H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10zM7.5 11.5h.01M10 7.5h.01M15 7.5h.01',
   plane: 'M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8',
   sketch: 'M4 20h4L19 9l-4-4L4 16z',
   extrude: 'M4 14l8 4 8-4M12 18V6M8 10l4-4 4 4',
