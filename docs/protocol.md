@@ -6,35 +6,35 @@ Current version: **1**.
 Every request travels in an envelope `{ v, id, req }` and gets exactly one
 response `{ v, id, ok: true, result }` or `{ v, id, ok: false, error: { code, message } }`.
 
-| Op           | Request                                           | Result                                        |
-| ------------ | ------------------------------------------------- | --------------------------------------------- |
-| `hello`      | `clientVersion`                                   | `protocolVersion`, `service`, `kernel`, `ops` |
-| `extrude`    | `profile` on a plane, `depth`, `direction`        | `shape`                                       |
-| `revolve`    | `profile`, `axis` in the plane, `angle` °         | `shape`                                       |
-| `loft`       | `profiles` (2 or more, no holes), `ruled`         | `shape`                                       |
-| `sweep`      | `profile`, `path` on a plane                      | `shape`                                       |
-| `fuse`       | `shapes` (2 or more)                              | `shape`                                       |
-| `cut`        | `shape`, `tools` (1 or more)                      | `shape`                                       |
-| `fillet`     | `shape`, `radius`, `edges` selector               | `shape`                                       |
-| `shell`      | `shape`, `thickness`, `faces` to open             | `shape`                                       |
-| `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset`    | `shape`                                       |
-| `offset`     | `shape`, `faces`, `distance`                      | `shape` (same face names)                     |
-| `defeature`  | `shape`, `faces`                                  | `shape` (the rest keep their names)           |
-| `thread`     | `shape`, `face` (round), `pitch`, `leadIn`?       | `shape`                                       |
-| `bulge`      | `shape`, `face` (flat, no holes), `height`        | `shape`                                       |
-| `chamfer`    | `shape`, `distance`, `edges` selector             | `shape`                                       |
-| `hole`       | `shape`, `plane`, `start`, `centers`, `hole`      | `shape`                                       |
-| `compose`    | `parts`: `shape`, `position`, `rotation`          | `shape` (a compound)                          |
-| `import`     | `format` (`step`), `data` (file text), `up`?      | `shape`                                       |
-| `move`       | `shape`, `position`, `rotation`                   | `shape` (same face names)                     |
-| `reflect`    | `shape`, `plane`                                  | `shape` (same face names)                     |
-| `project`    | `shape`, `toward`, `right`                        | `visible`, `hidden` 2D segments               |
-| `tessellate` | `shape`, optional `tolerance`                     | `positions`, `normals`, `indices`, `edges`    |
-| `measure`    | `shape`                                           | `volume` (mm³), `bbox` (mm), `solids`         |
-| `distance`   | `shape`, `a`, `b`: each a `face`, `edge`, `point` | `distance` (mm), `angle` ° if flat/straight   |
-| `thickness`  | `shape`, `face`, `at` (a point on the face)       | `thickness` (mm) or null, `exit` point        |
-| `export`     | `shape`, `format` (`step`, `stl`)                 | `data` bytes, `mimeType`                      |
-| `release`    | `shapes`                                          | `released` count                              |
+| Op           | Request                                           | Result                                             |
+| ------------ | ------------------------------------------------- | -------------------------------------------------- |
+| `hello`      | `clientVersion`                                   | `protocolVersion`, `service`, `kernel`, `ops`      |
+| `extrude`    | `profile` on a plane, `depth`, `direction`        | `shape`                                            |
+| `revolve`    | `profile`, `axis` in the plane, `angle` °         | `shape`                                            |
+| `loft`       | `profiles` (2 or more, no holes), `ruled`         | `shape`                                            |
+| `sweep`      | `profile`, `path` on a plane                      | `shape`                                            |
+| `fuse`       | `shapes` (2 or more)                              | `shape`                                            |
+| `cut`        | `shape`, `tools` (1 or more)                      | `shape`                                            |
+| `fillet`     | `shape`, `radius`, `edges` selector               | `shape`                                            |
+| `shell`      | `shape`, `thickness`, `faces` to open             | `shape`                                            |
+| `draft`      | `shape`, `faces`, `angle` °, `plane`, `offset`    | `shape`                                            |
+| `offset`     | `shape`, `faces`, `distance`                      | `shape` (same face names)                          |
+| `defeature`  | `shape`, `faces`                                  | `shape` (the rest keep their names)                |
+| `thread`     | `shape`, `face` (round), `pitch`, `leadIn`?       | `shape`                                            |
+| `bulge`      | `shape`, `face` (flat, no holes), `height`        | `shape`                                            |
+| `chamfer`    | `shape`, `distance`, `edges` selector             | `shape`                                            |
+| `hole`       | `shape`, `plane`, `start`, `centers`, `hole`      | `shape`                                            |
+| `import`     | `format` (`step`), `data` (file text), `up`?      | `shape`                                            |
+| `compose`    | `parts`: `shape`, `position`, `rotation`          | `shape` (a compound)                               |
+| `move`       | `shape`, `position`, `rotation`                   | `shape` (same face names)                          |
+| `reflect`    | `shape`, `plane`                                  | `shape` (same face names)                          |
+| `project`    | `shape`, `toward`, `right`                        | `visible`, `hidden` 2D segments                    |
+| `tessellate` | `shape`, optional `tolerance`                     | `positions`, `normals`, `indices`, `edges`         |
+| `measure`    | `shape`                                           | `volume` (mm³), `bbox` (mm), `solids`, `thinEdges` |
+| `distance`   | `shape`, `a`, `b`: each a `face`, `edge`, `point` | `distance` (mm), `angle` ° if flat/straight        |
+| `thickness`  | `shape`, `face`, `at` (a point on the face)       | `thickness` (mm) or null, `exit` point             |
+| `export`     | `shape`, `format` (`step`, `stl`)                 | `data` bytes, `mimeType`                           |
+| `release`    | `shapes`                                          | `released` count                                   |
 
 Error codes: `BAD_REQUEST`, `VERSION_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
 `CONSTRUCTION_FAILED`, `INTERNAL`.

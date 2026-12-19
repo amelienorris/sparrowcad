@@ -637,8 +637,8 @@ function checkMate(instances: Instance[], m: Mate) {
 
 const EDITABLE: Record<Feature['type'], string[]> = {
   sketch: ['plane', 'offset'],
-  extrude: ['depth', 'direction', 'merge'],
-  cut: ['depth', 'direction', 'keep'],
+  extrude: ['depth', 'direction', 'merge', 'gap'],
+  cut: ['depth', 'direction', 'keep', 'gap'],
   revolve: ['axis', 'angle', 'merge'],
   loft: ['sketches', 'ruled'],
   sweep: ['sketch', 'path'],
@@ -766,6 +766,8 @@ function checkFeature(doc: SparrowDocument, f: Feature): void {
         throw new CommandError('Merge is on or off.');
       if (f.type === 'cut' && f.keep !== undefined && typeof f.keep !== 'boolean')
         throw new CommandError('Keep is on or off.');
+      if (f.gap !== undefined && !(positive(f.gap) && f.gap <= 1))
+        throw new CommandError('Gap must be more than 0 mm and at most 1 mm.');
       const sketch = findFeature(doc, f.sketch);
       if (!sketch || sketch.type !== 'sketch')
         throw new CommandError(

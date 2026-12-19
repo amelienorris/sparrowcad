@@ -130,6 +130,8 @@ export interface ExtrudeFeature extends FeatureBase {
   direction: ExtrudeDirection;
   /** false: a new body of its own instead of joining the part. Left out means true. */
   merge?: boolean;
+  /** mm the solid shrinks by all round, so it stops just short of what it would only touch. */
+  gap?: number;
 }
 
 /** Removes material: the sketch's profile, extruded, is cut out of the body. */
@@ -141,6 +143,8 @@ export interface CutFeature extends FeatureBase {
   direction: ExtrudeDirection;
   /** Keep what the cut takes off as a body of its own, like a lid cut from a box. */
   keep?: boolean;
+  /** mm the cut grows by all round, so it leaves no wall of zero thickness. */
+  gap?: number;
 }
 
 export interface FilletFeature extends FeatureBase {
@@ -412,9 +416,9 @@ export type FeatureType = Feature['type'];
 export type FeatureParams<T extends FeatureType> = T extends 'sketch'
   ? { plane?: PlaneId; offset?: number }
   : T extends 'extrude'
-    ? { depth?: number; direction?: ExtrudeDirection; merge?: boolean }
+    ? { depth?: number; direction?: ExtrudeDirection; merge?: boolean; gap?: number }
     : T extends 'cut'
-      ? { depth?: number; direction?: ExtrudeDirection; keep?: boolean }
+      ? { depth?: number; direction?: ExtrudeDirection; keep?: boolean; gap?: number }
       : T extends 'revolve'
         ? { axis?: RevolveAxis; angle?: number; merge?: boolean }
         : T extends 'fillet'
