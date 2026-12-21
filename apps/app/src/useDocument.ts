@@ -41,6 +41,8 @@ export function useDocument(geometry: GeometryClient) {
   const latest = useRef(shown);
   latest.current = shown;
   const busy = useRef(false);
+  /** Bumped when a different document is opened, so its old rebuilds never show. */
+  const epoch = useRef(0);
 
   useEffect(() => {
     geometry.hello().then(
@@ -56,18 +58,21 @@ export function useDocument(geometry: GeometryClient) {
   useEffect(() => setPreviewDoc(null), [doc]);
 
   // One rebuild at a time. While one runs, edits pile up and only the newest is
-  // rebuilt next, so dragging a slider never queues a backlog.
+  // rebuilt next, so dragging a slider never queues a backlog. Each result is
+  // shown even if an edit has landed since, so a slow part still follows the
+  // slider instead of freezing until it is let go; it shows as stale meanwhile.
   useEffect(() => {
     if (service !== 'ready') return;
     const kick = () => {
       if (busy.current) return;
       busy.current = true;
       const target = latest.current;
+      const started = epoch.current;
       rebuilder
         .rebuild(target)
         .then(
           (r) => {
-            if (r.doc === latest.current) setResult(r);
+            if (started === epoch.current) setResult(r);
           },
           (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
         )
@@ -121,12 +126,14 @@ export function useDocument(geometry: GeometryClient) {
   };
 
   const open = (next: SparrowDocument) => {
+    epoch.current++;
     bus.reset(next);
     setResult(null);
   };
 
   /** Goes back to a saved bus state, undo and all. */
   const restore = (snap: BusSnapshot) => {
+    epoch.current++;
     bus.restore(snap);
     setResult(null);
   };
