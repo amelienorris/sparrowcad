@@ -119,6 +119,7 @@ import {
 } from '../files';
 import { isLearner, type Prefs } from '../prefs';
 import { CoachMark } from './CoachMark';
+import { DONE_HINT, tourStep, type CoachTip } from '../coach';
 import { FeatureTree } from './FeatureTree';
 import { Bodies } from './Bodies';
 import { Icon, type IconName } from './Icon';
@@ -607,12 +608,21 @@ export function Workspace({
           status: result.status,
           measure: result.body?.measure ?? null,
           editing,
+          selected,
           exported,
         }
       : null;
   const lastCourseAt = useRef(0);
   const [courseHintOff, setCourseHintOff] = useState<string | null>(null);
-  if (course && courseState) lastCourseAt.current = courseProgress(course, courseState);
+  // A step made by a tool waits for its settings to close, so what to do stays
+  // on screen while they are being set.
+  const settingsOpen = !!feature && feature.type !== 'sketch';
+  let courseHeld = false;
+  if (course && courseState) {
+    const next = courseProgress(course, courseState);
+    courseHeld = settingsOpen && next > lastCourseAt.current && next < course.steps.length;
+    if (!courseHeld) lastCourseAt.current = next;
+  }
   const courseAt = course ? lastCourseAt.current : 0;
   const courseStep =
     course && courseState && courseAt < course.steps.length ? course.steps[courseAt] : null;
@@ -680,6 +690,8 @@ export function Workspace({
     if (!run({ type: 'feature.add', feature: f }, `Add ${f.name}`)) return;
     setSelected(f.id);
     if (f.type === 'sketch') setEditing(f.id);
+    // Off the toolbar button, so Enter means Done and not the same tool again.
+    else propsDrawer.current?.querySelector<HTMLElement>('[data-ui-id="properties"]')?.focus();
   };
   const tools: { id: string; icon: IconName; label: string; enabled: boolean; act: () => void }[] =
     [
@@ -1316,6 +1328,7 @@ export function Workspace({
     }
     setActiveId(null);
     setCourseId(c.id);
+    lastCourseAt.current = 0;
     setExported(false);
     const next = createDocument(c.name);
     open(next);
@@ -2274,6 +2287,39 @@ export function Workspace({
     return () => window.removeEventListener('keydown', onKey);
   }, [picking]);
 
+  const closeProperties = () => {
+    setPreview(null);
+    setSelected(null);
+  };
+  // Enter or Escape is Done for the open settings. Capture runs before menus
+  // and panels close themselves, so one press never closes two things.
+  const doneKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  doneKey.current = (e) => {
+    if (!feature || editing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (measuring || tutorOpen || treeOpen) return;
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+    const t = e.target instanceof HTMLElement ? e.target : document.body;
+    // Typing keeps its own Enter and Escape.
+    if (t.matches('textarea, select, input:not([type="range"], [type="checkbox"])')) return;
+    if (e.key === 'Enter') {
+      if (t !== document.body && !t.closest('[data-ui-id="properties"]')) return;
+      if (t.closest('button, a, summary')) return;
+    }
+    if (picking) {
+      // Escape cancels the pick on its own.
+      if (e.key === 'Enter' && picking.id === feature.id && picking.picked.size) finishPicking();
+      return;
+    }
+    e.preventDefault();
+    closeProperties();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => doneKey.current(e);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // Drop a selection whose feature was removed, for example by undo.
   useEffect(() => {
     if (selected && !part.features.some((f) => f.id === selected)) setSelected(null);
@@ -2299,27 +2345,27 @@ export function Workspace({
       // Private mode: the tips just come back next time.
     }
   }, []);
-  let coach: { target: string; text: string } | null = null;
+  let coach: CoachTip | null = null;
   if (courseStep && courseHintOff !== courseStep.id) {
-    coach = { target: courseStep.target(courseState!), text: courseStep.title };
-  } else if (prefs.experience === 'new' && !coachDone) {
-    if (editingSketch) {
-      coach = editingSketch.sketch.geometry.length
-        ? { target: 'sketch.done', text: 'Done? Finish the sketch' }
-        : { target: 'sketch.tool.rect', text: 'Pick Rectangle, then click two corners' };
-    } else if (part.features.length === 0) {
-      coach = { target: 'toolbar.sketch', text: 'Start here: draw a sketch' };
-    } else if (freeSketch && !hasBody) {
-      coach = { target: 'toolbar.extrude', text: 'Extrude it into 3D' };
-    } else if (hasBody && !part.features.some((f) => f.type === 'fillet')) {
-      coach = { target: 'toolbar.fillet', text: 'Round the edges' };
-    }
+    coach = courseHeld
+      ? { target: 'properties.done', text: DONE_HINT }
+      : { target: courseStep.target(courseState!), text: courseStep.title };
+  } else if (prefs.experience === 'new' && !coachDone && !courseStep) {
+    coach = tourStep({
+      features: part.features,
+      sketching: editingSketch ?? null,
+      selected: feature,
+      picking: !!picking,
+      status,
+      canExtrude: !!freeSketch,
+      hasBody,
+    });
   }
-  // Finishing the last step ends the tour.
+  // The last tip points at Learn, so opening it finishes the tour.
+  const tourOver = !!coach?.last && !!skillsOpen;
   useEffect(() => {
-    if (prefs.experience === 'new' && !coachDone && part.features.some((f) => f.type === 'fillet'))
-      endCoach();
-  }, [prefs.experience, coachDone, part, endCoach]);
+    if (tourOver) endCoach();
+  }, [tourOver, endCoach]);
 
   // Leaving a sketch fades the 3D view back in instead of cutting to it.
   const [returning, setReturning] = useState(false);
@@ -2779,7 +2825,8 @@ export function Workspace({
             data-ui-id="header.skills"
             aria-label="Skills"
             title="Skills"
-            onClick={() => setSkillsOpen('skills')}
+            // The tour's closing tip sends people here for something to make.
+            onClick={() => setSkillsOpen(coach?.last ? 'challenges' : 'skills')}
           >
             <Icon name="skills" /> <span className="hdr-label hdr-wide">Skills</span>
           </button>
@@ -3221,11 +3268,12 @@ export function Workspace({
               data-ui-id="properties.close"
               aria-label="Close properties"
               title="Close"
-              onClick={() => setSelected(null)}
+              onClick={closeProperties}
             >
               <Icon name="close" />
             </button>
             <Properties
+              onDone={closeProperties}
               comments={
                 feature && (
                   <FeatureComments

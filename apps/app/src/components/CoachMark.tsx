@@ -7,10 +7,13 @@ import { useEffect, useState } from 'react';
 export function CoachMark({
   target,
   text,
+  last,
   onDismiss,
 }: {
   target: string;
   text: string;
+  /** The closing tip: nothing is left to hide. */
+  last?: boolean;
   onDismiss: () => void;
 }) {
   const [box, setBox] = useState<DOMRect | null>(null);
@@ -33,6 +36,8 @@ export function CoachMark({
   }, [target]);
   if (!box) return null;
   const left = Math.min(Math.max(box.left + box.width / 2, 140), window.innerWidth - 140);
+  // Under the control, or over it when the window ends there.
+  const above = box.bottom + 72 > window.innerHeight;
   return (
     <>
       <span
@@ -53,7 +58,7 @@ export function CoachMark({
         style={{
           position: 'fixed',
           zIndex: 30,
-          top: box.bottom + 12,
+          ...(above ? { bottom: window.innerHeight - box.top + 12 } : { top: box.bottom + 12 }),
           left: left - 130,
           width: 260,
           display: 'flex',
@@ -79,7 +84,7 @@ export function CoachMark({
             fontSize: 'var(--text-sm)',
           }}
         >
-          Hide tips
+          {last ? 'Got it' : 'Hide tips'}
         </button>
       </div>
     </>

@@ -42,6 +42,8 @@ describe('phone stand course', () => {
     const bus = new CommandBus(createDocument('Stand'));
     const rebuilder = new Rebuilder(geometry);
     let editing: string | null = null;
+    let selected: string | null = null;
+    let ring: string | undefined;
     let exported = false;
     const at = async () => {
       const r = await rebuilder.rebuild(bus.doc);
@@ -50,8 +52,10 @@ describe('phone stand course', () => {
         status: r.status,
         measure: r.body?.measure ?? null,
         editing,
+        selected,
         exported,
       };
+      ring = PHONE_STAND.steps[courseProgress(PHONE_STAND, s)]?.target(s);
       return PHONE_STAND.steps[courseProgress(PHONE_STAND, s)]?.id ?? 'done';
     };
     expect(await at()).toBe('side-sketch');
@@ -74,6 +78,18 @@ describe('phone stand course', () => {
     expect(await at()).toBe('side-finish');
     editing = null;
     expect(await at()).toBe('extrude');
+    expect(ring).toBe('toolbar.extrude');
+
+    // Too thin yet: the ring finds the depth, or the feature when it is closed.
+    const thin = { ...extrude(bus.doc, side, 10), sketch: empty.id };
+    bus.execute({ type: 'feature.add', feature: thin });
+    selected = thin.id;
+    expect(await at()).toBe('extrude');
+    expect(ring).toBe('properties.depth');
+    selected = null;
+    await at();
+    expect(ring).toBe(`tree.feature:${thin.name}`);
+    bus.undo();
 
     const body = {
       ...extrude(bus.doc, side, 70),
@@ -82,10 +98,20 @@ describe('phone stand course', () => {
     };
     bus.execute({ type: 'feature.add', feature: body });
     expect(await at()).toBe('slot');
+    expect(ring).toBe('toolbar.sketch');
 
     const slotSketch = sketch(bus.doc, 'YZ');
     const r = addRectangle(slotSketch.sketch, 50, 6, 58, 30);
-    bus.execute({ type: 'feature.add', feature: { ...slotSketch, sketch: r.sketch } });
+    bus.execute({ type: 'feature.add', feature: slotSketch });
+    editing = slotSketch.id;
+    await at();
+    expect(ring).toBe('sketch.tool.rect');
+    bus.execute({ type: 'sketch.set', id: slotSketch.id, sketch: r.sketch });
+    await at();
+    expect(ring).toBe('sketch.done');
+    editing = null;
+    await at();
+    expect(ring).toBe('toolbar.cut');
     bus.execute({
       type: 'feature.add',
       feature: { ...cut(bus.doc, slotSketch, 100), direction: 'symmetric' },

@@ -39,6 +39,8 @@ interface Props {
   picking: number | null;
   onPickEdges: (on: boolean) => void;
   onCancelPick: () => void;
+  /** Closes the settings: the feature is finished. */
+  onDone: () => void;
   /** Lines a revolve can turn round, from its sketch. */
   axisLines: { id: string; label: string }[];
   /** The part's axes that lie in a revolve's sketch plane. */
@@ -80,6 +82,7 @@ export function Properties({
   picking,
   onPickEdges,
   onCancelPick,
+  onDone,
   axisLines,
   datumAxes,
   patternSeeds,
@@ -98,7 +101,9 @@ export function Properties({
       <aside
         aria-label="Properties"
         data-ui-id="properties"
+        tabIndex={-1}
         style={{
+          outline: 'none',
           width: 312,
           flex: 'none',
           background: 'var(--surface)',
@@ -884,7 +889,7 @@ export function Properties({
                         )}
                         <button
                           type="button"
-                          className="btn cta"
+                          className="btn"
                           data-ui-id="properties.pickEdges"
                           onClick={() => onPickEdges(true)}
                         >
@@ -919,6 +924,37 @@ export function Properties({
                 </>
               )}
             </div>
+            {!editing && picking === null && (
+              <div
+                style={{
+                  // Right under the settings, and still in reach when they scroll.
+                  position: 'sticky',
+                  bottom: 0,
+                  zIndex: 1,
+                  padding: 'var(--space-3) var(--space-4)',
+                  background: 'var(--surface)',
+                  borderTop: '1px solid var(--line)',
+                }}
+              >
+                <button
+                  type="button"
+                  className={feature.type === 'sketch' ? 'btn' : 'btn cta'}
+                  data-ui-id="properties.done"
+                  title="Done (Enter)"
+                  // A field being typed in saves on the click, not on the press:
+                  // saving can move this button out from under the pointer.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (document.activeElement instanceof HTMLElement)
+                      document.activeElement.blur();
+                    onDone();
+                  }}
+                  style={{ width: '100%', justifyContent: 'center' }}
+                >
+                  Done
+                </button>
+              </div>
+            )}
             {!editing && comments}
           </>
         )}
@@ -1556,7 +1592,7 @@ function FacePick({
         {picking === null ? (
           <button
             type="button"
-            className="btn cta"
+            className={count ? 'btn' : 'btn cta'}
             data-ui-id="properties.pickFaces"
             onClick={() => onPick(true)}
           >
