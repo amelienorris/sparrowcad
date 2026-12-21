@@ -7,7 +7,8 @@ name: Installers
 # Pushing a tag like v0.1.0 also publishes a GitHub release with the installers
 # under fixed names, so links like
 # https://github.com/amelienorris/sparrowcad/releases/latest/download/SparrowCAD-windows-setup.exe
-# always point at the newest version.
+# always point at the newest version. A release published from GitHub's
+# Releases page (which creates the tag) gets the installers added to it.
 
 on:
   workflow_dispatch:
@@ -132,10 +133,15 @@ jobs:
           cp "$(find artifacts -name '*.AppImage' | head -1)" release/SparrowCAD-linux.AppImage
           cp "$(find artifacts -name '*.deb' | head -1)" release/SparrowCAD-linux.deb
           ls -la release
-      - name: Create the release
+      - name: Create the release, or add the installers to one made on GitHub
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY"
-          --title "SparrowCAD $GITHUB_REF_NAME" --generate-notes
-          $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            PRE=""
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then PRE="--prerelease"; fi
+            gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+              --title "SparrowCAD $GITHUB_REF_NAME" --generate-notes $PRE
+          fi
