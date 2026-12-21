@@ -110,7 +110,9 @@ pnpm --filter @sparrowcad/desktop tauri build --config src-tauri/tauri.native.co
 ```
 
 To host the browser app, run `pnpm build` and serve `apps/app/dist` from any
-static host over HTTPS. See [Browser app](docs/guide.md#browser-app).
+static host over HTTPS. See [Browser app](docs/guide.md#browser-app). Every push to
+`main` publishes it to GitHub Pages, and pushing a `v*` tag publishes a release with
+the installers.
 
 ## Quickstart
 
