@@ -11,13 +11,36 @@ const STORE = 'autosave';
 const KEY = 'current';
 const SNAPSHOTS = 'snapshots';
 
+// One connection for the whole visit. Opening one per write left hundreds
+// open after a long session.
+let conn: Promise<IDBDatabase> | undefined;
+
 function db(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (conn) return conn;
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const d = req.result;
+      // Another tab upgrading, or the browser closing it: open afresh next time.
+      const forget = () => {
+        if (conn === opening) conn = undefined;
+      };
+      d.onversionchange = () => {
+        d.close();
+        forget();
+      };
+      d.onclose = forget;
+      resolve(d);
+    };
     req.onerror = () => reject(req.error);
   });
+  conn = opening;
+  // A failed open is tried again on the next call.
+  opening.catch(() => {
+    if (conn === opening) conn = undefined;
+  });
+  return opening;
 }
 
 function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
