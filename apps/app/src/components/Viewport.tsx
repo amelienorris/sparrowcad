@@ -149,6 +149,8 @@ interface Scene {
   corners: Vec3[];
   /** Picks, hover and dimension lines of the measure tool. */
   measureMarks: THREE.Group;
+  /** Asks for a frame. The view only draws when something changed. */
+  invalidate: () => void;
 }
 
 /** three.js viewport. Z is up, units are mm. */
@@ -298,9 +300,16 @@ export function Viewport({
       if (s.current) s.current.move = null;
     });
 
+    // Draw on demand: an idle view costs nothing. Scene changes, pointer
+    // input and resizes ask for a frame; camera moves are caught in the loop.
+    let dirty = true;
+    const invalidate = () => {
+      dirty = true;
+    };
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = el;
       if (!w || !h) return;
+      invalidate();
       renderer.setSize(w, h, false);
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
@@ -316,18 +325,28 @@ export function Viewport({
     ro.observe(el);
     resize();
 
+    for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointerleave', 'wheel'])
+      el.addEventListener(type, invalidate, { passive: true });
+    const lastPos = new THREE.Vector3(NaN, NaN, NaN);
+    const lastQuat = new THREE.Quaternion();
+
     let frame = 0;
     const loop = () => {
       frame = requestAnimationFrame(loop);
       const v = s.current;
       if (v?.move) step(v, performance.now());
+      controls.update();
+      const moved = !camera.position.equals(lastPos) || !camera.quaternion.equals(lastQuat);
+      if (!dirty && !moved) return;
+      dirty = false;
+      lastPos.copy(camera.position);
+      lastQuat.copy(camera.quaternion);
       if (v) {
         // Fade the grid from 1.5x to 3x the viewing distance.
         const d = camera.position.distanceTo(controls.target);
         v.grid.material.uniforms.fadeFrom!.value = d * 1.5;
         v.grid.material.uniforms.fadeTo!.value = d * 3;
       }
-      controls.update();
       renderer.render(scene, camera);
       if (v) placeBar(v, bar.current, el, coverRef.current?.current ?? null);
       if (v) placeLabels(v, labels.current, linesRef.current, el);
@@ -354,10 +373,13 @@ export function Viewport({
       anchorBox: null,
       corners: [],
       measureMarks,
+      invalidate,
     };
     return () => {
       cancelAnimationFrame(frame);
       ro.disconnect();
+      for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointerleave', 'wheel'])
+        el.removeEventListener(type, invalidate);
       controls.dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -908,6 +930,12 @@ export function Viewport({
     });
     v.anchorBox = box.isEmpty() ? new THREE.Box3().setFromObject(v.body) : box;
   }, [anchor, mesh, profiles]);
+
+  // Every commit may have changed the scene or the overlays: draw once more.
+  // Declared last so it runs after the effects above.
+  useEffect(() => {
+    s.current?.invalidate();
+  });
 
   return (
     <div
