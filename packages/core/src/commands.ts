@@ -36,7 +36,18 @@ import { SHEETS } from './drawing.js';
  * commands, and every command can produce its own inverse, which powers undo.
  */
 export type Command =
-  | { type: 'feature.add'; feature: Feature; index?: number }
+  | {
+      type: 'feature.add';
+      feature: Feature;
+      index?: number;
+      /** Its comments, with their places in the list: undoing a delete brings them back. */
+      comments?: { comment: FeatureComment; index: number }[];
+      /**
+       * Where the rollback bar goes afterwards. Undoing a delete passes the
+       * bar's old place, since a feature right at the bar fits either side.
+       */
+      rollback?: number | null;
+    }
   | { type: 'feature.remove'; id: Id }
   | { type: 'feature.update'; id: Id; params: Record<string, unknown> }
   /** Replaces a sketch's geometry and constraints (already solved). */
@@ -53,7 +64,15 @@ export type Command =
    * Adds, renames or (name null) removes a tree folder. With `features`, they
    * become exactly its members. Removing a folder keeps its features.
    */
-  | { type: 'folder.set'; id: Id; name: string | null; features?: Id[]; index?: number }
+  | {
+      type: 'folder.set';
+      id: Id;
+      name: string | null;
+      features?: Id[];
+      index?: number;
+      /** Features to put back in the folders they came from, by id. Undo passes this. */
+      restore?: Record<Id, Id>;
+    }
   /** Adds or replaces a comment by id; null deletes it. */
   | { type: 'comment.set'; id: Id; comment: FeatureComment | null; index?: number }
   /** Puts a feature in a folder, or with null takes it out. */
@@ -65,7 +84,7 @@ export type Command =
   | { type: 'variable.set'; name: string; expr: string | null; index?: number }
   /**
    * Adds or replaces a variant; values null removes it. Pass `active` to
-   * mark it as the one in use (undo uses this).
+   * mark it as the one in use.
    */
   | {
       type: 'variant.set';
@@ -73,6 +92,11 @@ export type Command =
       values: Record<string, string> | null;
       index?: number;
       active?: boolean;
+      /**
+       * The variant in use afterwards, whatever `active` says. Undo passes the
+       * one that was in use before, which may be another variant or none.
+       */
+      inUse?: string | null;
     }
   /**
    * Marks the variant in use. Only the mark: use switchVariant() to set the
@@ -147,8 +171,26 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       if (index < 0 || index > part.features.length)
         throw new CommandError('That position is outside the feature tree.');
       part.features.splice(index, 0, structuredClone(cmd.feature));
+      // Above the bar can still be above its own sketch, when that is rolled back.
+      checkOrder(next);
+      if (cmd.rollback !== undefined) {
+        const r = cmd.rollback;
+        if (r !== null && (!Number.isInteger(r) || r < 0 || r > part.features.length))
+          throw new CommandError('The rollback bar must sit between features.');
+        part.rollback = r === part.features.length ? null : r;
+      }
       // Adding in front of the rollback bar moves the bar down by one.
-      if (part.rollback !== null && index <= part.rollback) part.rollback++;
+      else if (part.rollback !== null && index <= part.rollback) part.rollback++;
+      if (cmd.comments?.length) {
+        const list = (part.comments ??= []);
+        for (const { comment, index: at } of [...cmd.comments].sort((a, b) => a.index - b.index)) {
+          if (comment.feature !== cmd.feature.id)
+            throw new CommandError('Those comments belong to another feature.');
+          if (list.some((c) => c.id === comment.id))
+            throw new CommandError(`A comment with id ${comment.id} already exists.`);
+          list.splice(Math.min(Math.max(at, 0), list.length), 0, structuredClone(comment));
+        }
+      }
       return { doc: next, inverse: { type: 'feature.remove', id: cmd.feature.id } };
     }
     case 'feature.remove': {
@@ -167,8 +209,28 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
           `${patterns.map((d) => d.name).join(', ')} repeats this feature. Delete ${patterns.length > 1 ? 'those' : 'it'} first.`,
         );
       const [removed] = part.features.splice(index, 1);
+      const bar = part.rollback;
       if (part.rollback !== null && index < part.rollback) part.rollback--;
-      return { doc: next, inverse: { type: 'feature.add', feature: removed!, index } };
+      // A bar left after the last feature is no bar.
+      if (part.rollback === part.features.length) part.rollback = null;
+      // Its comments go with it, so none point at a feature that is gone.
+      const comments = (part.comments ?? [])
+        .map((comment, at) => ({ comment, index: at }))
+        .filter((c) => c.comment.feature === cmd.id);
+      if (comments.length) {
+        part.comments = part.comments!.filter((c) => c.feature !== cmd.id);
+        if (!part.comments.length) delete part.comments;
+      }
+      return {
+        doc: next,
+        inverse: {
+          type: 'feature.add',
+          feature: removed!,
+          index,
+          ...(comments.length ? { comments } : {}),
+          ...(bar !== null ? { rollback: bar } : {}),
+        },
+      };
     }
     case 'feature.update': {
       const f = findFeature(next, cmd.id);
@@ -207,17 +269,32 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       const folders = (part.folders ??= []);
       const at = folders.findIndex((f) => f.id === cmd.id);
       const members = part.features.filter((f) => f.folder === cmd.id).map((f) => f.id);
+      // Features taken from another folder, so undo can put them back.
+      const taken: Record<Id, Id> = {};
       const setMembers = (ids: Id[]) => {
         for (const f of part.features) {
-          if (ids.includes(f.id)) f.folder = cmd.id;
-          else if (f.folder === cmd.id) delete f.folder;
+          if (ids.includes(f.id)) {
+            if (f.folder && f.folder !== cmd.id) taken[f.id] = f.folder;
+            f.folder = cmd.id;
+          } else if (f.folder === cmd.id) delete f.folder;
         }
       };
+      const putBack = () => {
+        for (const [id, folder] of Object.entries(cmd.restore ?? {})) {
+          const f = findFeature(next, id);
+          if (!f) throw new CommandError('That feature no longer exists.');
+          if (!folders.some((x) => x.id === folder))
+            throw new CommandError('That folder no longer exists.');
+          f.folder = folder;
+        }
+      };
+      const withTaken = () => (Object.keys(taken).length ? { restore: taken } : {});
       if (cmd.name === null) {
         if (at < 0) throw new CommandError('That folder no longer exists.');
         const old = folders[at]!;
         folders.splice(at, 1);
         setMembers([]);
+        putBack();
         if (!folders.length) delete part.folders;
         return {
           doc: next,
@@ -234,14 +311,19 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
           name,
         });
         setMembers(cmd.features ?? []);
-        return { doc: next, inverse: { type: 'folder.set', id: cmd.id, name: null } };
+        putBack();
+        return {
+          doc: next,
+          inverse: { type: 'folder.set', id: cmd.id, name: null, ...withTaken() },
+        };
       }
       const old = folders[at]!.name;
       folders[at]!.name = name;
       if (cmd.features) setMembers(cmd.features);
+      putBack();
       return {
         doc: next,
-        inverse: { type: 'folder.set', id: cmd.id, name: old, features: members },
+        inverse: { type: 'folder.set', id: cmd.id, name: old, features: members, ...withTaken() },
       };
     }
     case 'comment.set': {
@@ -351,9 +433,10 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
       const at = list.findIndex((v) => v.name === cmd.name);
       const old = at >= 0 ? list[at]! : null;
       const wasActive = part.variant === cmd.name;
+      const before = part.variant ?? null;
       const inverse: Command = old
-        ? { type: 'variant.set', name: cmd.name, values: old.values, index: at, active: wasActive }
-        : { type: 'variant.set', name: cmd.name, values: null };
+        ? { type: 'variant.set', name: cmd.name, values: old.values, index: at, inUse: before }
+        : { type: 'variant.set', name: cmd.name, values: null, inUse: before };
       if (cmd.values === null) {
         if (!old) throw new CommandError(`There is no variant called ${cmd.name}.`);
         list.splice(at, 1);
@@ -367,6 +450,12 @@ export function applyCommand(doc: SparrowDocument, cmd: Command): Applied {
         if (old) list[at] = v;
         else list.splice(Math.min(cmd.index ?? list.length, list.length), 0, v);
         if (cmd.active) part.variant = name;
+      }
+      if (cmd.inUse !== undefined) {
+        if (cmd.inUse !== null && !list.some((v) => v.name === cmd.inUse))
+          throw new CommandError(`There is no variant called ${cmd.inUse}.`);
+        if (cmd.inUse === null) delete part.variant;
+        else part.variant = cmd.inUse;
       }
       if (!list.length) delete part.variants;
       return { doc: next, inverse };
