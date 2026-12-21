@@ -135,6 +135,8 @@ function stamp(out: Body | null, prev: Body | null, fid: Id): Body | null {
  */
 export class Rebuilder {
   private shapeCache = new Map<string, ShapeId>();
+  /** Keys the latest rebuild used. They stay cached whatever the cache size. */
+  private live = new Set<string>();
   private meshCache = new Map<string, { mesh: MeshData; measure: MeasureResult }>();
   private queue: Promise<unknown> = Promise.resolve();
   /** Trial results behind size explanations, which take several kernel calls each. */
@@ -178,6 +180,7 @@ export class Rebuilder {
 
   private async run(doc: SparrowDocument): Promise<RebuildResult> {
     const t0 = performance.now();
+    this.live.clear();
     const status = new Map<Id, FeatureStatus>();
     const before = new Map<Id, BodyRef>();
     const active = new Set(activeFeatures(doc.part).map((f) => f.id));
@@ -1120,6 +1123,7 @@ export class Rebuilder {
   private async cached(key: string, make: () => Promise<{ shape: ShapeId }>): Promise<ShapeId> {
     const hit = this.shapeCache.get(key);
     if (hit) {
+      this.live.add(key);
       // Refresh recency.
       this.shapeCache.delete(key);
       this.shapeCache.set(key, hit);
@@ -1127,16 +1131,22 @@ export class Rebuilder {
     }
     const { shape } = await make();
     this.shapeCache.set(key, shape);
+    this.live.add(key);
     return shape;
   }
 
-  /** Releases the least recently used shapes beyond the cache size. */
+  /**
+   * Releases the least recently used shapes beyond the cache size. Shapes the
+   * latest rebuild used are kept on top of it: a long part would otherwise
+   * push its own early features out and rebuild them every time.
+   */
   private async trim() {
-    const extra = this.shapeCache.size - this.cacheSize;
+    const extra = this.shapeCache.size - this.live.size - this.cacheSize;
     if (extra <= 0) return;
     const drop: ShapeId[] = [];
     for (const [key, shape] of this.shapeCache) {
       if (drop.length >= extra) break;
+      if (this.live.has(key)) continue;
       drop.push(shape);
       this.shapeCache.delete(key);
       this.meshCache.delete(key);
