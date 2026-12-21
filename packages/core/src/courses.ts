@@ -15,6 +15,8 @@ export interface CourseState {
   measure: MeasureResult | null;
   /** The sketch open for editing, if any. */
   editing: Id | null;
+  /** The feature whose settings are open, if any. */
+  selected?: Id | null;
   /** The part has been exported this session. */
   exported: boolean;
 }
@@ -69,6 +71,15 @@ const afterBody = (s: CourseState, type: string) => {
   return list.slice(list.indexOf(body) + 1).find((f) => f.type === type && ok(s, f.id));
 };
 
+/** A drawn sketch no feature uses yet. */
+const unusedSketch = (s: CourseState) =>
+  live(s).some(
+    (f) =>
+      f.type === 'sketch' &&
+      f.sketch.geometry.length > 0 &&
+      !live(s).some((g) => 'sketch' in g && g.type !== 'sketch' && g.sketch === f.id),
+  );
+
 export const PHONE_STAND: Course = {
   id: 'course:phone-stand',
   name: 'Phone stand',
@@ -80,7 +91,7 @@ export const PHONE_STAND: Course = {
       tool: 'sketch',
       title: 'Sketch on the Right plane',
       text: 'The stand starts as its side view. Start a sketch and pick the Right plane.',
-      target: (s) => (s.editing ? 'sketch.done' : 'toolbar.sketch'),
+      target: (s) => (s.editing ? 'properties.plane' : 'toolbar.sketch'),
       done: (s) => live(s).some((f) => f.type === 'sketch' && f.plane === 'YZ'),
     },
     {
@@ -106,8 +117,11 @@ export const PHONE_STAND: Course = {
       tool: 'extrude',
       title: 'Give it width',
       text: 'Extrude the side 70 mm. Pick "Both ways" so it stays centred.',
-      target: (s) =>
-        live(s).some((f) => f.type === 'extrude') ? 'properties.depth' : 'context.extrude',
+      target: (s) => {
+        const made = live(s).find((f) => f.type === 'extrude');
+        if (!made) return 'toolbar.extrude';
+        return s.selected === made.id ? 'properties.depth' : `tree.feature:${made.name}`;
+      },
       done: (s) => !!sideBody(s),
     },
     {
@@ -115,7 +129,12 @@ export const PHONE_STAND: Course = {
       tool: 'cut',
       title: 'Cut the phone slot',
       text: 'Sketch a small rectangle on the Right plane where the phone sits, then Cut it both ways, all the way through.',
-      target: (s) => (s.editing ? 'sketch.tool.rect' : 'toolbar.sketch'),
+      target: (s) => {
+        const open = live(s).find((f) => f.id === s.editing);
+        if (open?.type === 'sketch')
+          return open.sketch.geometry.length ? 'sketch.done' : 'sketch.tool.rect';
+        return unusedSketch(s) ? 'toolbar.cut' : 'toolbar.sketch';
+      },
       done: (s) => !!afterBody(s, 'cut'),
     },
     {
