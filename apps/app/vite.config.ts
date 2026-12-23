@@ -8,6 +8,9 @@ function serviceWorker(): Plugin {
   return {
     name: 'sparrowcad-service-worker',
     apply: 'build',
+    // Run after Vite drops the empty JS chunks left by CSS-only imports, so sw.js
+    // never lists a file that isn't in dist.
+    enforce: 'post',
     generateBundle(_, bundle) {
       const publicFiles = readdirSync(new URL('./public', import.meta.url));
       this.emitFile({
