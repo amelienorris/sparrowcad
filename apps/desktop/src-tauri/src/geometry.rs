@@ -6,8 +6,9 @@
 //! 3. next to the app executable (`sparrow-geometry` / `sparrow-geometry.exe`),
 //! 4. in debug builds, the repo's `geometry-service/build` folder.
 //!
-//! The binary's own folder goes first on the library path, so the Open
-//! CASCADE libraries shipped beside it are used even where none are installed.
+//! The installed binary looks for its libraries in its own folder, so the Open
+//! CASCADE libraries shipped beside it are used even where none are installed
+//! (see the install rules in `geometry-service/CMakeLists.txt`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;

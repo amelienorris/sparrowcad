@@ -125,12 +125,22 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$MNT/SparrowCAD.app"
           node .github/scripts/smoke-native.mjs "$MNT/SparrowCAD.app/Contents/Resources/native"
           hdiutil detach "$MNT"
+      - name: Check the engine inside the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          BUNDLE=$PWD/apps/desktop/src-tauri/target/release/bundle
+          TMP=$(mktemp -d)
+          dpkg-deb -x "$BUNDLE"/deb/*.deb "$TMP/deb"
+          (cd "$TMP" && "$BUNDLE"/appimage/SparrowCAD_*.AppImage --appimage-extract > /dev/null)
+          for root in "$TMP/deb" "$TMP/squashfs-root"; do
+            node .github/scripts/smoke-native.mjs "$root/usr/lib/SparrowCAD/native"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: sparrowcad-${{ runner.os }}
           path: |
             apps/desktop/src-tauri/target/release/bundle/**/*.deb
-            apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
+            apps/desktop/src-tauri/target/release/bundle/appimage/SparrowCAD_*.AppImage
             apps/desktop/src-tauri/target/release/bundle/**/*.dmg
             apps/desktop/src-tauri/target/release/bundle/**/*-setup.exe
           if-no-files-found: error
@@ -151,7 +161,7 @@ jobs:
           mkdir release
           cp "$(find artifacts -name '*-setup.exe' | head -1)" release/SparrowCAD-windows-setup.exe
           cp "$(find artifacts -name '*.dmg' | head -1)" release/SparrowCAD-mac.dmg
-          cp "$(find artifacts -name '*.AppImage' | head -1)" release/SparrowCAD-linux.AppImage
+          cp "$(find artifacts -name 'SparrowCAD_*.AppImage' | head -1)" release/SparrowCAD-linux.AppImage
           cp "$(find artifacts -name '*.deb' | head -1)" release/SparrowCAD-linux.deb
           ls -la release
       - name: Create the release, or add the installers to one made on GitHub

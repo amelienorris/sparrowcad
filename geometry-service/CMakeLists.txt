@@ -93,10 +93,11 @@ endif()
 # in one folder, found next to the binary at run time. System libraries stay
 # out. Used by .github/workflows/installers.yml:
 #   cmake --install geometry-service/build --prefix apps/desktop/src-tauri/native
-if(APPLE)
-  set_target_properties(sparrow-geometry PROPERTIES INSTALL_RPATH "@loader_path")
-elseif(UNIX)
+if(UNIX AND NOT APPLE)
   set_target_properties(sparrow-geometry PROPERTIES INSTALL_RPATH "$ORIGIN")
+  # RPATH, unlike the default RUNPATH, also applies to the libraries' own
+  # dependencies.
+  target_link_options(sparrow-geometry PRIVATE "LINKER:--disable-new-dtags")
 endif()
 set(SPARROW_DEP_DIRS "" CACHE STRING "Extra folders to search for shared libraries when installing")
 install(TARGETS sparrow-geometry
@@ -113,3 +114,9 @@ install(TARGETS sparrow-geometry
   LIBRARY DESTINATION .
   FRAMEWORK DESTINATION .
 )
+if(APPLE)
+  # Homebrew's libraries refer to each other by their full Homebrew paths.
+  install(CODE "execute_process(
+    COMMAND bash \"${CMAKE_CURRENT_SOURCE_DIR}/relocate-macos.sh\" \"\${CMAKE_INSTALL_PREFIX}\"
+    COMMAND_ERROR_IS_FATAL ANY)")
+endif()
