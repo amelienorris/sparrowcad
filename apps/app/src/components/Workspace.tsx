@@ -124,6 +124,7 @@ import { FeatureTree } from './FeatureTree';
 import { Bodies } from './Bodies';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
+import { accountPageFor } from '../account';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
@@ -228,6 +229,8 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   bulge: { words: ['dome', 'curve', 'surface', 'pillow', 'dish', 'organic', 'fill'] },
   chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
 };
+
+const accountPage = accountPageFor(location.hostname);
 
 export function Workspace({
   geometry,
@@ -2839,6 +2842,20 @@ export function Workspace({
           >
             <Icon name="settings" />
           </button>
+          {accountPage && (
+            <a
+              className="btn ghost icon"
+              data-ui-id="header.account"
+              aria-label="Account and leaderboard"
+              title="Account and leaderboard"
+              href={accountPage}
+              target="_blank"
+              rel="noopener"
+              style={{ color: 'inherit' }}
+            >
+              <Icon name="account" />
+            </a>
+          )}
           <AppearanceMenu prefs={prefs} onPrefs={onPrefs} />
           <ThemeToggle theme={prefs.theme} onChange={(theme) => onPrefs({ theme })} />
         </div>

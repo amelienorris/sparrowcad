@@ -1,6 +1,7 @@
 # Hosting, accounts and paid models (later)
 
-Not built yet. This note keeps the open source app ready for it.
+Only GitHub sign-in and the contributor leaderboard exist so far, on
+sparrowcad.app. This note keeps the open source app ready for the rest.
 
 ## Boundary
 
@@ -19,6 +20,9 @@ Not built yet. This note keeps the open source app ready for it.
 - Storage goes through file open and save today; a sync provider can sit beside it.
 - Co-editing talks to a relay by address (`packages/relay`, self-hosted, opt-in).
   A hosted relay would be one more address, never a requirement.
+
+- The copy at sparrowcad.app links to the account page (`apps/app/src/account.ts`).
+  Every other copy hides the link, and the app itself never signs anyone in.
 
 ## Before launch
 

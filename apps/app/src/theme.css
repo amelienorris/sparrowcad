@@ -441,6 +441,12 @@ button[aria-disabled='true'] {
     display: none;
   }
 }
+/* The hosted copy's account link takes one more button's width. */
+@media (max-width: 1359px) {
+  header:has([data-ui-id='header.account']) .hdr-wide {
+    display: none;
+  }
+}
 
 /* Narrow windows: side panels become drawers over the viewport. */
 .drawer {
