@@ -11,6 +11,7 @@ const PATHS = {
   shell: 'M4 7l8-4 8 4v10l-8 4-8-4zM8 9l4-2 4 2v6l-4 2-4-2z',
   chamfer: 'M5 19v-8l6-6h8',
   thread: 'M8 3h8v18H8zM8 7l8-2M8 11l8-2M8 15l8-2M8 19l8-2',
+  account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6',
   people:
     'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a6 6 0 0 1 4 6',
   bulge: 'M3 20V13h18v7zM3 13q9-10 18 0',
