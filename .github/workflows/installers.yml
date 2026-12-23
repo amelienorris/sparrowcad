@@ -43,6 +43,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION in tauri.conf.json"
+            exit 1
+          fi
+
       - name: Open CASCADE (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -104,6 +113,18 @@ jobs:
         run: >
           pnpm --filter @sparrowcad/desktop tauri build --verbose
           --config src-tauri/tauri.native.conf.json --bundles ${{ matrix.bundles }}
+      # An app whose signature doesn't verify is reported as damaged once a
+      # browser has downloaded it, with no way to open it from System Settings.
+      - name: Check the signature of the app in the disk image
+        if: runner.os == 'macOS'
+        run: |
+          MNT=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" \
+            apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          codesign -dv --verbose=2 "$MNT/SparrowCAD.app"
+          codesign --verify --deep --strict --verbose=2 "$MNT/SparrowCAD.app"
+          node .github/scripts/smoke-native.mjs "$MNT/SparrowCAD.app/Contents/Resources/native"
+          hdiutil detach "$MNT"
       - uses: actions/upload-artifact@v4
         with:
           name: sparrowcad-${{ runner.os }}
