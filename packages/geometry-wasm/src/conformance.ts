@@ -118,6 +118,51 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(m.bbox.max[0]).toBeCloseTo(10, 4);
       });
 
+      it('boxes round faces exactly, whether or not they reach furthest', async () => {
+        // A ring: nothing but round faces, which reach furthest every way.
+        const ring = await client.request({
+          op: 'revolve',
+          angle: 360,
+          axis: { origin: [0, 0], direction: [0, 1] },
+          profile: {
+            kind: 'region',
+            plane: 'XZ',
+            outer: { kind: 'circle', center: [10, 0], radius: 3 },
+            holes: [],
+          },
+        });
+        const r = await client.request({ op: 'measure', shape: ring.shape });
+        [-13, -13, -3].forEach((v, i) => expect(r.bbox.min[i]).toBeCloseTo(v, 4));
+        [13, 13, 3].forEach((v, i) => expect(r.bbox.max[i]).toBeCloseTo(v, 4));
+        // A plate with every edge rounded: the flats still reach furthest.
+        const plate = await client.request({
+          op: 'extrude',
+          profile: rect(40, 20),
+          depth: 10,
+          direction: 'one',
+        });
+        const soft = await client.request({
+          op: 'fillet',
+          shape: plate.shape,
+          radius: 2,
+          edges: { kind: 'all' },
+        });
+        const s = await client.request({ op: 'measure', shape: soft.shape });
+        [0, 0, 0].forEach((v, i) => expect(s.bbox.min[i]).toBeCloseTo(v, 4));
+        [40, 20, 10].forEach((v, i) => expect(s.bbox.max[i]).toBeCloseTo(v, 4));
+        // A ring on top of it: now a round face reaches furthest up.
+        const up = await client.request({
+          op: 'move',
+          shape: ring.shape,
+          position: [20, 10, 9],
+          rotation: [0, 0, 0, 1],
+        });
+        const both = await client.request({ op: 'fuse', shapes: [soft.shape, up.shape] });
+        const b = await client.request({ op: 'measure', shape: both.shape });
+        [0, -3, 0].forEach((v, i) => expect(b.bbox.min[i]).toBeCloseTo(v, 4));
+        [40, 23, 12].forEach((v, i) => expect(b.bbox.max[i]).toBeCloseTo(v, 4));
+      });
+
       it('extrudes and revolves on an offset plane', async () => {
         const up = await client.request({
           op: 'extrude',
