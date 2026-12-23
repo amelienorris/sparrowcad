@@ -442,10 +442,24 @@ button[aria-disabled='true'] {
   }
 }
 /* The hosted copy's account link takes one more button's width. */
-@media (max-width: 1359px) {
+@media (max-width: 1459px) {
+  header:has([data-ui-id='header.account']) .btn {
+    padding: 0 10px;
+  }
+}
+@media (max-width: 1429px) {
   header:has([data-ui-id='header.account']) .hdr-wide {
     display: none;
   }
+}
+@media (max-width: 1269px) {
+  header:has([data-ui-id='header.account']) .hdr-label {
+    display: none;
+  }
+}
+
+.hdr-label {
+  white-space: nowrap;
 }
 
 /* Narrow windows: side panels become drawers over the viewport. */
