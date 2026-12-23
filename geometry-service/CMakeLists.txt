@@ -76,6 +76,10 @@ endif()
 
 add_executable(sparrow-geometry src/main.cpp)
 target_link_libraries(sparrow-geometry PRIVATE sparrow_geometry_core)
+if(MSVC)
+  # Windows' newer heap: Open CASCADE makes very many small allocations.
+  target_sources(sparrow-geometry PRIVATE src/sparrow-geometry.manifest)
+endif()
 
 if(SPARROW_BUILD_TESTS)
   enable_testing()

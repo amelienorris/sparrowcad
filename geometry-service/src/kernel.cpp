@@ -49,6 +49,7 @@
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepTools.hxx>
 #include <Geom2d_Line.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <ShapeFix_Shell.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
@@ -1503,12 +1504,74 @@ json Kernel::project(const json& req) {
           {"hidden", bytes(segments({lines.HCompound(), lines.OutLineHCompound()}), "f32")}};
 }
 
+namespace {
+/// A box that always holds a face, found without searching its surface. A
+/// spline patch stays inside the box of its control points, which for a fillet
+/// ends level with the faces it joins; anything else gets Open CASCADE's box.
+Bnd_Box looseBox(const TopoDS_Face& face) {
+  Bnd_Box box;
+  BRepAdaptor_Surface s(face, Standard_False);
+  if (s.GetType() == GeomAbs_BSplineSurface && !s.IsUPeriodic() && !s.IsVPeriodic()) {
+    const Handle(Geom_BSplineSurface) patch =
+        Handle(Geom_BSplineSurface)::DownCast(s.BSpline()->Copy());
+    double u0, u1, v0, v1, su0, su1, sv0, sv1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    patch->Bounds(su0, su1, sv0, sv1);
+    u0 = std::max(u0, su0), u1 = std::min(u1, su1);
+    v0 = std::max(v0, sv0), v1 = std::min(v1, sv1);
+    if (u1 - u0 > 1e-9 && v1 - v0 > 1e-9) {
+      patch->Segment(u0, u1, v0, v1);
+      for (int i = 1; i <= patch->NbUPoles(); ++i)
+        for (int j = 1; j <= patch->NbVPoles(); ++j) box.Add(patch->Pole(i, j));
+      return box;
+    }
+  }
+  BRepBndLib::Add(face, box, Standard_False);
+  return box;
+}
+
+/// The exact box of a shape, as BRepBndLib::AddOptimal gives it. That searches
+/// every curved face for its extremes, which took most of a rebuild on parts
+/// with many fillets. Few of them reach past the rest of the part, so take the
+/// simple faces first and skip each other face whose loose box adds nothing.
+Bnd_Box exactBox(const TopoDS_Shape& shape) {
+  Bnd_Box box;
+  const auto faces = subShapes(shape, TopAbs_FACE);
+  if (faces.Extent() == 0) {
+    BRepBndLib::AddOptimal(shape, box, Standard_False, Standard_False);
+    return box;
+  }
+  std::vector<int> curved;
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    const auto type = BRepAdaptor_Surface(TopoDS::Face(faces(i)), Standard_False).GetType();
+    if (type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone)
+      BRepBndLib::AddOptimal(faces(i), box, Standard_False, Standard_False);
+    else
+      curved.push_back(i);
+  }
+  for (int i : curved) {
+    if (!box.IsVoid()) {
+      const Bnd_Box loose = looseBox(TopoDS::Face(faces(i)));
+      if (!loose.IsVoid() && !loose.IsOpen()) {
+        const gp_Pnt lo = box.CornerMin(), hi = box.CornerMax();
+        const gp_Pnt a = loose.CornerMin(), b = loose.CornerMax();
+        constexpr double tol = 1e-9;
+        if (a.X() >= lo.X() - tol && a.Y() >= lo.Y() - tol && a.Z() >= lo.Z() - tol &&
+            b.X() <= hi.X() + tol && b.Y() <= hi.Y() + tol && b.Z() <= hi.Z() + tol)
+          continue;
+      }
+    }
+    BRepBndLib::AddOptimal(faces(i), box, Standard_False, Standard_False);
+  }
+  return box;
+}
+}  // namespace
+
 json Kernel::measure(const json& req) {
   const Kept& k = get(req["shape"]);
   GProp_GProps props;
   BRepGProp::VolumeProperties(k.shape, props);
-  Bnd_Box box;
-  BRepBndLib::AddOptimal(k.shape, box, Standard_False, Standard_False);
+  const Bnd_Box box = exactBox(k.shape);
   double x0, y0, z0, x1, y1, z1;
   box.Get(x0, y0, z0, x1, y1, z1);
   return {{"volume", props.Mass()},
