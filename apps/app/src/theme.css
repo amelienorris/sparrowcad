@@ -891,3 +891,74 @@ button[aria-disabled='true'] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Saved builds, under the account button on the hosted copy. */
+.builds {
+  position: absolute;
+  right: 0;
+  top: 42px;
+  z-index: 10;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(22, 33, 58, 0.18);
+  font-size: var(--text-md);
+}
+.builds p {
+  margin: 0;
+}
+.builds > .btn {
+  justify-content: center;
+  text-decoration: none;
+}
+.builds-note,
+.builds small {
+  color: var(--muted);
+}
+.builds-problem {
+  color: var(--red);
+}
+.builds ul {
+  list-style: none;
+  margin: 0 -6px;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+.builds li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.builds li > span {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  overflow-wrap: anywhere;
+}
+.builds-open {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+}
+.builds-open span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.builds-account {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: inherit;
+}

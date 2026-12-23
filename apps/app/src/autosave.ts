@@ -1,4 +1,5 @@
 import { readSpcad, writeSpcad, type HistoryEntry, type SparrowDocument } from '@sparrowcad/core';
+import type { BuildLink } from './builds';
 import { placeSnapshot, startAction, type SnapshotMeta } from './recovery';
 
 /**
@@ -117,7 +118,11 @@ async function readMeta(): Promise<SnapshotMeta[]> {
 // Writes run one after another so two never read the same list.
 let queue: Promise<unknown> = Promise.resolve();
 
-export function writeAutosave(doc: SparrowDocument, history: HistoryEntry[]) {
+export function writeAutosave(
+  doc: SparrowDocument,
+  history: HistoryEntry[],
+  build: BuildLink | null = null,
+) {
   const write = async () => {
     const bytes = writeSpcad(doc, history, 'sparrowcad-app');
     await run('readwrite', (s) => s.put(bytes, KEY));
@@ -129,6 +134,7 @@ export function writeAutosave(doc: SparrowDocument, history: HistoryEntry[]) {
       session: SESSION,
       features,
       name: doc.name,
+      ...(build ? { build } : {}),
     });
     await run('readwrite', (s) => s.put(bytes, placed.key));
     await run('readwrite', (s) => s.put(placed.list, SNAPSHOTS));
@@ -165,7 +171,9 @@ export async function listSnapshots(): Promise<SnapshotMeta[]> {
  * offer its snapshots when it didn't.
  */
 export async function readStart(): Promise<
-  { kind: 'none' } | { kind: 'restore'; file: SavedFile } | { kind: 'offer'; list: SnapshotMeta[] }
+  | { kind: 'none' }
+  | { kind: 'restore'; file: SavedFile; build?: BuildLink | undefined }
+  | { kind: 'offer'; list: SnapshotMeta[] }
 > {
   try {
     const list = await readMeta();
@@ -178,7 +186,7 @@ export async function readStart(): Promise<
     const action = startAction(list, endedCleanly(newest.session));
     if (action.kind !== 'restore') return action;
     const file = (await readSnapshot(KEY)) ?? (await readSnapshot(action.key));
-    return file ? { kind: 'restore', file } : { kind: 'none' };
+    return file ? { kind: 'restore', file, build: newest.build } : { kind: 'none' };
   } catch {
     // Storage can be blocked (private browsing) or hold an older format.
     return { kind: 'none' };
