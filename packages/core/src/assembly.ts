@@ -1,7 +1,7 @@
 import type { MeshData } from '@sparrowcad/protocol';
 import type { Id, Part } from './model.js';
 import type { HardwareSpec } from './hardware.js';
-import { namedAt } from './points.js';
+import { namedAt } from './names.js';
 
 /**
  * Assemblies: parts placed together and held by mates. An assembly keeps its

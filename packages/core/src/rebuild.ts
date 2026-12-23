@@ -19,7 +19,7 @@ import {
   type GeometryOp,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
-import { baseName, pointOnBody } from './points.js';
+import { pointOnBody } from './points.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
@@ -43,6 +43,7 @@ import {
   usesFaces,
   usesSketch,
 } from './model.js';
+import { baseName } from './names.js';
 
 export type FeatureStatus =
   /** `note` says what the feature did differently to build, such as rounds it left out. */
