@@ -55,7 +55,9 @@ describe('rebuild cache', () => {
       expect(r.failed).toBeNull();
       return { ...ops };
     };
-    await rebuild();
+    const full = await rebuild();
+    // The block and what each cut left: every body is measured once.
+    expect(full.measure).toBe(41);
     // Nothing changed: nothing is built again.
     expect(await rebuild()).toEqual({});
     // Only the edited cut is built again, not the features above it.
@@ -63,5 +65,6 @@ describe('rebuild cache', () => {
     const edit = await rebuild();
     expect(edit.cut).toBe(1);
     expect(edit.extrude).toBe(1);
+    expect(edit.measure).toBe(1);
   }, 60_000);
 });

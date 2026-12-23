@@ -141,7 +141,8 @@ export class Rebuilder {
   private queue: Promise<unknown> = Promise.resolve();
   /** Trial results behind size explanations, which take several kernel calls each. */
   private probes = new Map<string, unknown>();
-  private measures = new Map<string, MeasureResult>();
+  /** Measurements by shape. A kept shape never changes, so each needs only one. */
+  private measures = new Map<ShapeId, MeasureResult>();
   /** Notes for the status of features that built in a forgiving way, by feature id. */
   private notes = new Map<Id, string>();
   /** The top-level feature being built: it names any body it starts. */
@@ -165,7 +166,7 @@ export class Rebuilder {
     if (!cached) {
       const [mesh, measure] = await Promise.all([
         this.geometry.request({ op: 'tessellate', shape: body.shape }),
-        this.geometry.request({ op: 'measure', shape: body.shape }),
+        this.measure(body.shape),
       ]);
       cached = { mesh, measure };
       this.meshCache.set(body.key, cached);
@@ -229,7 +230,7 @@ export class Rebuilder {
       if (!cached) {
         const [mesh, measure] = await Promise.all([
           this.geometry.request({ op: 'tessellate', shape: body.shape }),
-          this.geometry.request({ op: 'measure', shape: body.shape }),
+          this.measure(body.shape),
         ]);
         cached = { mesh, measure };
         this.meshCache.set(body.key, cached);
@@ -455,7 +456,7 @@ export class Rebuilder {
               'Add a point to the sketch for each hole.',
             );
         }
-        const m = await this.geometry.request({ op: 'measure', shape: body.shape });
+        const m = await this.measure(body.shape);
         const n = PLANE_FRAMES[plane].normal;
         const along = [0, 1, 2].map((i) => {
           const lo = m.bbox.min[i]! * n[i]!;
@@ -943,14 +944,23 @@ export class Rebuilder {
     );
   }
 
-  /** Measures a body once; bodies are measured again and again while merging. */
-  private async measureOf(b: Body): Promise<MeasureResult> {
-    const hit = this.meshCache.get(b.key)?.measure ?? this.measures.get(b.key);
+  private measureOf(b: Body): Promise<MeasureResult> {
+    return this.measure(b.shape);
+  }
+
+  /** Measures a shape once; the same one is asked about again and again while building. */
+  private async measure(shape: ShapeId): Promise<MeasureResult> {
+    const hit = this.measures.get(shape);
     if (hit) return hit;
-    const m = await this.geometry.request({ op: 'measure', shape: b.shape });
-    if (this.measures.size >= 256) this.measures.delete(this.measures.keys().next().value!);
-    this.measures.set(b.key, m);
+    const m = await this.geometry.request({ op: 'measure', shape });
+    if (this.measures.size >= 1024) this.measures.delete(this.measures.keys().next().value!);
+    this.measures.set(shape, m);
     return m;
+  }
+
+  private async release(shapes: ShapeId[]): Promise<void> {
+    for (const s of shapes) this.measures.delete(s);
+    await this.geometry.request({ op: 'release', shapes });
   }
 
   /** Bodies side by side in one part, each kept whole: nothing is fused. */
@@ -1105,16 +1115,16 @@ export class Rebuilder {
   ): Promise<{ shape: ShapeId }> {
     const result = await run;
     const [before, after] = await Promise.all([
-      this.geometry.request({ op: 'measure', shape }),
+      this.measure(shape),
       // Nothing left has no bounding box, so measuring it fails.
-      this.geometry.request({ op: 'measure', shape: result.shape }).catch(() => null),
+      this.measure(result.shape).catch(() => null),
     ]);
     let problem: FriendlyError | null = null;
     if (!after || after.volume < 1e-9) problem = new FriendlyError(...say.all);
     else if (Math.abs(before.volume - after.volume) <= 1e-9 * Math.max(1, before.volume))
       problem = new FriendlyError(...say.none);
     if (problem) {
-      await this.geometry.request({ op: 'release', shapes: [result.shape] });
+      await this.release([result.shape]);
       throw problem;
     }
     return result;
@@ -1151,14 +1161,14 @@ export class Rebuilder {
       this.shapeCache.delete(key);
       this.meshCache.delete(key);
     }
-    await this.geometry.request({ op: 'release', shapes: drop });
+    await this.release(drop);
   }
 
   /** True when the request builds. The trial shape is released straight away. */
   private async builds(req: GeometryRequest): Promise<boolean> {
     try {
       const r = (await this.geometry.request(req)) as { shape: ShapeId };
-      await this.geometry.request({ op: 'release', shapes: [r.shape] });
+      await this.release([r.shape]);
       return true;
     } catch {
       return false;
