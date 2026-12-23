@@ -1,5 +1,5 @@
 // Starts the staged native geometry service the way the desktop shell does
-// (its own folder first on the library path) and checks it can model.
+// (no library path set) and checks it can model.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -9,15 +9,7 @@ const exe = path.join(
   dir,
   process.platform === 'win32' ? 'sparrow-geometry.exe' : 'sparrow-geometry',
 );
-const libVar =
-  process.platform === 'darwin'
-    ? 'DYLD_LIBRARY_PATH'
-    : process.platform === 'win32'
-      ? 'PATH'
-      : 'LD_LIBRARY_PATH';
-const env = { ...process.env, [libVar]: [dir, process.env[libVar] ?? ''].join(path.delimiter) };
-
-const child = spawn(exe, [], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+const child = spawn(exe, [], { stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
 const ask = async (id, req) => {
   child.stdin.write(JSON.stringify({ v: 1, id, req }) + '\n');
