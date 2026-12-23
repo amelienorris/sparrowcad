@@ -84,10 +84,10 @@ const DRAFTED = {
     d: 'M3.5 21L6.5 14V9.5a5.5 5.5 0 0 1 10.7-1.8L21.5 9.8l-4.2 2v2.7L20.5 21zM6.5 14l7 7',
     dot: [12.8, 9, 1.3],
   },
-  /** Opening a build: the part coming out of its box. */
+  /** Opening a build: an egg hatching. */
   open: {
-    d: 'M3.5 12L12 8l8.5 4v5.5L12 21.5l-8.5-4zM3.5 12l8.5 4 8.5-4M12 16v5.5',
-    dot: [12, 4, 2],
+    d: 'M4.5 12.5l3.8 2.5 2.5-2.7 2.7 2.7 2.5-2.7 3.5 1.7c-.5 4.2-3.5 7-7.3 7-4.3 0-7.7-3.5-7.7-8.5zM6.3 8.5C7.3 5 9.5 2.5 12.2 2.5s4.9 2.5 6 6',
+    dot: [12.2, 8.5, 1.7],
   },
 } as const satisfies Record<string, { d: string; dot: readonly [number, number, number] }>;
 
