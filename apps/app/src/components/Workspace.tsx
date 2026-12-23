@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FocusEvent,
   type MouseEvent,
 } from 'react';
@@ -124,7 +125,9 @@ import { FeatureTree } from './FeatureTree';
 import { Bodies } from './Bodies';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
-import { accountPageFor } from '../account';
+import { hasAccounts } from '../account';
+import { BuildSync, buildsApi, type BuildLink } from '../builds';
+import { BuildsMenu } from './BuildsMenu';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
@@ -230,7 +233,7 @@ const TOOL_KEYWORDS: Record<string, { words: string[]; needs?: 'sketch' | 'featu
   chamfer: { words: ['bevel', 'edges', 'angle', 'corner'] },
 };
 
-const accountPage = accountPageFor(location.hostname);
+const accounts = hasAccounts(location.hostname);
 
 export function Workspace({
   geometry,
@@ -259,16 +262,26 @@ export function Workspace({
     rebuilder,
     setPreview,
   } = useDocument(geometry);
+  // The account build this document saves to, if someone chose to save it there.
+  const sync = useMemo(() => new BuildSync(), []);
+  const synced = useSyncExternalStore(sync.subscribe, () => sync.state);
+  const [buildsOpen, setBuildsOpen] = useState(false);
   // Co-editing: off until the person starts or joins a session.
   const coedit = useCoedit(bus);
   const [coeditOpen, setCoeditOpen] = useState(false);
-  /** Opens another document; a co-editing session can't follow, so it ends. */
-  const open = (next: Parameters<typeof openDoc>[0]) => {
+  /** Shows another document; a co-editing session can't follow, so it ends. */
+  const show = (next: SparrowDocument) => {
     if (coedit.status !== 'off') {
       coedit.leave();
       setNotice('Left the co-editing session.');
     }
     openDoc(next);
+  };
+  /** Opens another document, which saves to `build` in the account when given. */
+  const open = (next: SparrowDocument, build?: BuildLink) => {
+    if (build) sync.attach(build, next, true);
+    else sync.detach();
+    show(next);
   };
   // Editing one part of an assembly: the assembly waits here, undo and all.
   const [editingIn, setEditingIn] = useState<{
@@ -293,7 +306,8 @@ export function Workspace({
   const [hiddenBodies, setHiddenBodies] = useState<ReadonlySet<string>>(new Set());
   const [fitKey, setFitKey] = useState(0);
   const [savedDoc, setSavedDoc] = useState(doc);
-  const unsaved = savedDoc !== doc;
+  const inAccount = !!synced.link && synced.savedDoc === doc;
+  const unsaved = savedDoc !== doc && !inAccount;
   // Only a part that has been saved or opened has a file to be in step with.
   const [onDisk, setOnDisk] = useState(false);
   useEffect(() => {
@@ -1057,7 +1071,7 @@ export function Workspace({
     void openShared().then((shared) => {
       if (shared) return;
       void readStart().then((start) => {
-        if (start.kind === 'restore') return restore(start.file);
+        if (start.kind === 'restore') return restore(start.file, start.build);
         if (start.kind === 'offer' && !restored.current && !bus.doc.part.features.length)
           setRecover({ list: start.list, crashed: true });
         restored.current = true;
@@ -1065,12 +1079,14 @@ export function Workspace({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const restore = (file: Awaited<ReturnType<typeof readAutosave>>) => {
+  const restore = (file: Awaited<ReturnType<typeof readAutosave>>, build?: BuildLink) => {
     if (restored.current) return;
     restored.current = true;
     if (!file || bus.doc.part.features.length) return;
     if (!file.doc.part.features.length && !file.doc.assembly?.components.length) return;
     open(file.doc);
+    // It may hold edits the account doesn't have yet, so it is saved again.
+    if (accounts && build) sync.attach(build, file.doc, false);
     setFitKey((k) => k + 1);
     setNotice('Restored your last session');
   };
@@ -1115,9 +1131,39 @@ export function Workspace({
   useEffect(() => {
     // Inside a part of an assembly, the assembly's last autosave stands.
     if (!restored.current || editingIn) return;
-    const t = setTimeout(() => void writeAutosave(doc, bus.history).catch(() => {}), 400);
+    const t = setTimeout(
+      () => void writeAutosave(doc, bus.history, synced.link).catch(() => {}),
+      400,
+    );
     return () => clearTimeout(t);
-  }, [doc, bus, editingIn]);
+  }, [doc, bus, editingIn, synced.link]);
+  // Inside a part of an assembly, the document is only that part, so saving waits.
+  useEffect(() => sync.update(editingIn ? null : doc), [sync, doc, editingIn]);
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') void sync.flush();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, [sync]);
+  const saveBuild = async () => {
+    await sync.saveNew(doc);
+    setNotice(`Saved ${doc.name} to your account`);
+  };
+  const openBuild = async (id: string) => {
+    if (editingIn) throw new Error('Finish editing the part first: press Done.');
+    // Keep the open build's last edits before leaving it.
+    await sync.flush();
+    const build = await buildsApi.open(id);
+    open(build.doc, build.link);
+    fileHandle.current = null;
+    setOnDisk(false);
+    setSelected(null);
+    setEditing(null);
+    setFitKey((k) => k + 1);
+    setBuildsOpen(false);
+    setNotice(`Opened ${build.doc.name}`);
+  };
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 2500);
@@ -1161,7 +1207,9 @@ export function Workspace({
     if (!comp || editingIn) return;
     const outside = bus.snapshot();
     const { assembly: _assembly, branches: _branches, ...rest } = doc;
-    open({ ...rest, name: comp.name, part: comp.part });
+    // The assembly stays linked to its account build; see sync.update above.
+    sync.update(null);
+    show({ ...rest, name: comp.name, part: comp.part });
     setEditingIn({
       outside,
       component: comp.id,
@@ -1690,6 +1738,17 @@ export function Workspace({
               group: 'View' as const,
               keywords: ['measure', 'remove', 'dimensions'],
               run: () => setPins([]),
+            },
+          ]
+        : []),
+      ...(accounts
+        ? [
+            {
+              id: 'file.builds',
+              title: 'My saved builds',
+              group: 'File' as const,
+              keywords: ['account', 'cloud', 'online', 'save', 'sign in', 'github', 'open'],
+              run: () => setBuildsOpen(true),
             },
           ]
         : []),
@@ -2554,7 +2613,17 @@ export function Workspace({
           <DocName
             name={doc.name}
             onRename={(name) => run({ type: 'document.rename', name })}
-            saved={onDisk && !unsaved}
+            status={
+              synced.link
+                ? synced.problem
+                  ? 'Not saved to account'
+                  : inAccount
+                    ? 'Saved to account'
+                    : 'Saving to account…'
+                : onDisk && !unsaved
+                  ? 'Saved'
+                  : 'Not saved'
+            }
           />
         )}
         {!doc.assembly && !editingIn && (doc.branches || !isLearner(prefs.experience)) && (
@@ -2842,19 +2911,25 @@ export function Workspace({
           >
             <Icon name="settings" />
           </button>
-          {accountPage && (
-            <a
-              className="btn ghost icon"
-              data-ui-id="header.account"
-              aria-label="Account and leaderboard"
-              title="Account and leaderboard"
-              href={accountPage}
-              target="_blank"
-              rel="noopener"
-              style={{ color: 'inherit' }}
-            >
-              <Icon name="account" />
-            </a>
+          {accounts && (
+            <BuildsMenu
+              doc={doc}
+              sync={synced}
+              open={buildsOpen}
+              onToggle={setBuildsOpen}
+              disabledReason={
+                editingIn
+                  ? 'Finish editing the part first'
+                  : doc.part.features.length || doc.assembly?.components.length
+                    ? undefined
+                    : 'Add a feature first'
+              }
+              onSave={saveBuild}
+              onOpen={openBuild}
+              onDeleted={(id) => {
+                if (synced.link?.id === id) sync.detach();
+              }}
+            />
           )}
           <AppearanceMenu prefs={prefs} onPrefs={onPrefs} />
           <ThemeToggle theme={prefs.theme} onChange={(theme) => onPrefs({ theme })} />
@@ -3716,11 +3791,11 @@ function sketchOutlines(f: SketchFeature): PolygonProfile[] {
 
 function DocName({
   name,
-  saved,
+  status,
   onRename,
 }: {
   name: string;
-  saved: boolean;
+  status: string;
   onRename: (n: string) => void;
 }) {
   const [draft, setDraft] = useState(name);
@@ -3743,9 +3818,7 @@ function DocName({
           fontWeight: 600,
         }}
       />
-      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
-        {saved ? 'Saved' : 'Not saved'}
-      </span>
+      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{status}</span>
     </div>
   );
 }

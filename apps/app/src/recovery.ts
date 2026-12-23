@@ -21,6 +21,8 @@ export interface SnapshotMeta {
   /** Features in the part (or every component, in an assembly). */
   features: number;
   name: string;
+  /** The account build this document was saving to, on the hosted copy. */
+  build?: { id: string; rev: number };
 }
 
 /**

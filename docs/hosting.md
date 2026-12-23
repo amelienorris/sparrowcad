@@ -1,6 +1,6 @@
 # Hosting, accounts and paid models (later)
 
-Only GitHub sign-in and the contributor leaderboard exist so far, on
+GitHub sign-in, the contributor leaderboard and saved builds exist so far, on
 sparrowcad.app. This note keeps the open source app ready for the rest.
 
 ## Boundary
@@ -21,8 +21,9 @@ sparrowcad.app. This note keeps the open source app ready for the rest.
 - Co-editing talks to a relay by address (`packages/relay`, self-hosted, opt-in).
   A hosted relay would be one more address, never a requirement.
 
-- The copy at sparrowcad.app links to the account page (`apps/app/src/account.ts`).
-  Every other copy hides the link, and the app itself never signs anyone in.
+- The copy at sparrowcad.app has an account button (`apps/app/src/account.ts`). Signed-in
+  people can save builds to their account through `/api/builds` (`apps/app/src/builds.ts`).
+  Nothing is sent until someone saves a build there. Every other copy hides the button.
 
 ## Before launch
 
