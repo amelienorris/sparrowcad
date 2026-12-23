@@ -1175,9 +1175,12 @@ json Kernel::bulge(const json& req) {
   Names names = carryNames(
       *op, result, {{src.shape, src.faces}, {cap, capNames}}, [](const auto&, auto&) {},
       name + "/top");
-  bool made = false;
-  for (const auto& nm : names) made = made || nm == name + "/top";
-  if (!made || !BRepCheck_Analyzer(result).IsValid() ||
+  // One more curved face than before: the same feature may have bulged others.
+  auto tops = [&](const Names& list) {
+    return std::count_if(list.begin(), list.end(),
+                         [&](const std::string& n) { return baseName(n) == name + "/top"; });
+  };
+  if (tops(names) <= tops(src.faces) || !BRepCheck_Analyzer(result).IsValid() ||
       subShapes(result, TopAbs_SOLID).Extent() != subShapes(src.shape, TopAbs_SOLID).Extent())
     throw ServiceError("CONSTRUCTION_FAILED", "bulge failed: the new face runs into the part");
   return {{"shape", keep(result, std::move(names))}};

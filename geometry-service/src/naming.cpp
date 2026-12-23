@@ -126,12 +126,10 @@ Names edgeNames(const TopoDS_Shape& shape, const Names& faces) {
   return dedupe(edges, false, std::move(names));
 }
 
-namespace {
 std::string baseName(const std::string& s) {
   static const std::regex piece("#\\d+");
   return std::regex_replace(s, piece, "");
 }
-}  // namespace
 
 Resolved resolveEdges(const Names& all, const std::vector<std::string>& wanted) {
   std::set<int> positions;

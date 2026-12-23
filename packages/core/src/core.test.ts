@@ -891,7 +891,7 @@ describe('rebuild', () => {
     expect(r.status.get(p.id)).toMatchObject({ message: 'Copy 4: The hole misses the body.' });
 
     // Four round the origin, on a circle small enough to stay inside the 40 x 20 box.
-    const near = addPoint({ geometry: [], constraints: [] }, 8, 0).sketch;
+    const near = addPoint({ geometry: [], constraints: [] }, 7, 0).sketch;
     bus.execute({ type: 'sketch.set', id: pts.id, sketch: near });
     bus.execute({
       type: 'feature.update',

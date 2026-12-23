@@ -37,6 +37,9 @@ Names dedupe(const TopTools_IndexedMapOfShape& subs, bool faces, Names names);
 /// One name per edge, in subShapes(shape, TopAbs_EDGE) order.
 Names edgeNames(const TopoDS_Shape& shape, const Names& faces);
 
+/// A name without its #n piece numbers.
+std::string baseName(const std::string& name);
+
 struct Resolved {
   std::vector<int> positions;  // 0-based
   std::vector<std::string> missing;

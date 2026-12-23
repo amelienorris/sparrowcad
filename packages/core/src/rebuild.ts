@@ -216,6 +216,8 @@ export class Rebuilder {
         const next = await this.feature(doc, f, body, status);
         if ((f.type === 'extrude' || f.type === 'cut') && body && next)
           await this.checkThin(f, body, next);
+        if ((f.type === 'pattern' || f.type === 'mirror') && body && next)
+          await this.noteThin(f, body, next);
         body = stamp(next, body, f.id);
         const note = this.notes.get(f.id);
         status.set(f.id, note ? { state: 'ok', note } : { state: 'ok' });
@@ -525,7 +527,7 @@ export class Rebuilder {
         const run = (b: Body) => {
           const key = `shell:${b.key}|${JSON.stringify([f.id, f.thickness, f.faces])}`;
           return this.cached(key, () =>
-            this.geometry.request({
+            this.whole(key, {
               op: 'shell',
               shape: b.shape,
               thickness: f.thickness,
@@ -556,18 +558,22 @@ export class Rebuilder {
         if (!f.faces.length)
           throw new FriendlyError('Pick the round faces to thread.', 'Use Pick faces.');
         let out: Body = body;
-        for (const face of f.faces) {
+        for (const face of await this.pieces(body, f.faces)) {
           const prev: Body = out;
           const key = `thread:${prev.key}|${JSON.stringify([f.id, f.pitch, face])}${f.leadIn ? '|lead' : ''}`;
           const shape = await this.cached(key, () =>
-            this.geometry.request({
-              op: 'thread',
-              shape: prev.shape,
-              face,
-              pitch: f.pitch,
-              ...(f.leadIn ? { leadIn: true } : {}),
-              name: f.id,
-            }),
+            this.checkRemoval(
+              prev.shape,
+              this.whole(key, {
+                op: 'thread',
+                shape: prev.shape,
+                face,
+                pitch: f.pitch,
+                ...(f.leadIn ? { leadIn: true } : {}),
+                name: f.id,
+              }),
+              THREAD_SAYS,
+            ),
           );
           out = { shape, key };
         }
@@ -592,7 +598,7 @@ export class Rebuilder {
         if (!f.faces.length) throw new FriendlyError('Pick the faces to move.', 'Use Pick faces.');
         const key = `offset:${body.key}|${JSON.stringify([f.id, f.distance, f.faces])}`;
         const shape = await this.cached(key, () =>
-          this.geometry.request({
+          this.whole(key, {
             op: 'offset',
             shape: body.shape,
             faces: f.faces,
@@ -643,7 +649,7 @@ export class Rebuilder {
         if (!f.faces.length)
           throw new FriendlyError('Pick the flat faces to bulge.', 'Use Pick faces.');
         let out: Body = body;
-        for (const face of f.faces) {
+        for (const face of await this.pieces(body, f.faces)) {
           const prev: Body = out;
           const key = `bulge:${prev.key}|${JSON.stringify([f.id, f.height, face])}`;
           const shape = await this.cached(key, () =>
@@ -665,7 +671,7 @@ export class Rebuilder {
         if (!f.faces.length) throw new FriendlyError('Pick the faces to tilt.', 'Use Pick faces.');
         const key = `draft:${body.key}|${JSON.stringify([f.id, f.angle, f.plane, f.offset, f.faces])}`;
         const shape = await this.cached(key, () =>
-          this.geometry.request({
+          this.whole(key, {
             op: 'draft',
             shape: body.shape,
             faces: f.faces,
@@ -941,6 +947,13 @@ export class Rebuilder {
     );
   }
 
+  /** Notes copies that only touch along an edge. They still build, as they always have. */
+  private async noteThin(f: PatternFeature | MirrorFeature, before: Body, after: Body) {
+    const [a, b] = await Promise.all([this.measureOf(before), this.measureOf(after)]);
+    if ((b.thinEdges ?? 0) > (a.thinEdges ?? 0))
+      this.notes.set(f.id, 'Leaves edges with no thickness. Move the copies a little.');
+  }
+
   private measureOf(b: Body): Promise<MeasureResult> {
     return this.measure(b.shape);
   }
@@ -1155,6 +1168,40 @@ export class Rebuilder {
     return shape;
   }
 
+  /** The faces picked, each split one as the pieces it has on this body. */
+  private async pieces(body: Body, faces: readonly string[]): Promise<string[]> {
+    const names = (await this.mesh(body)).faceNames;
+    return faces.flatMap((name) => {
+      if (names.includes(name)) return [name];
+      const base = baseName(name);
+      const found = names.filter((n) => baseName(n) === base);
+      return found.length ? found : [name];
+    });
+  }
+
+  /**
+   * Runs an operation that moves faces, and fails when they ran through other
+   * faces. The kernel can call such a shape fine, but its faces no longer
+   * close round its volume, so it draws with holes and prints wrong.
+   */
+  private async whole(key: string, req: GeometryRequest): Promise<{ shape: ShapeId }> {
+    const result = (await this.geometry.request(req)) as { shape: ShapeId };
+    const [mesh, measure] = await Promise.all([
+      this.geometry.request({ op: 'tessellate', shape: result.shape }),
+      this.measure(result.shape),
+    ]);
+    if (!closesRound(mesh, measure.volume)) {
+      await this.release([result.shape]);
+      throw new GeometryServiceError(
+        'CONSTRUCTION_FAILED',
+        `${req.op} failed: faces run through each other`,
+        req.op,
+      );
+    }
+    this.meshCache.set(key, { mesh, measure });
+    return result;
+  }
+
   /**
    * Releases the least recently used shapes beyond the cache size. Shapes the
    * latest rebuild used are kept on top of it: a long part would otherwise
@@ -1178,8 +1225,14 @@ export class Rebuilder {
   private async builds(req: GeometryRequest): Promise<boolean> {
     try {
       const r = (await this.geometry.request(req)) as { shape: ShapeId };
+      const ok =
+        req.op !== 'shell' ||
+        closesRound(
+          await this.geometry.request({ op: 'tessellate', shape: r.shape }),
+          (await this.measure(r.shape)).volume,
+        );
       await this.release([r.shape]);
-      return true;
+      return ok;
     } catch {
       return false;
     }
@@ -1677,6 +1730,29 @@ export function holeCenters(sketch: SketchFeature): HoleCenter[] {
     .map((p) => ({ at: [p.x, p.y], tag: p.id }));
 }
 
+/**
+ * True when a mesh holds the volume it should. Flat facets on round faces miss
+ * a little of it: at most the mesh tolerance over the whole surface.
+ */
+export function closesRound(mesh: MeshData, volume: number): boolean {
+  const { positions: p, indices } = mesh;
+  let held = 0;
+  let area = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = [indices[i]! * 3, indices[i + 1]! * 3, indices[i + 2]! * 3];
+    const [ax, ay, az] = [p[a]!, p[a + 1]!, p[a + 2]!];
+    const [ux, uy, uz] = [p[b]! - ax, p[b + 1]! - ay, p[b + 2]! - az];
+    const [vx, vy, vz] = [p[c]! - ax, p[c + 1]! - ay, p[c + 2]! - az];
+    const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    held += (ax * nx + ay * ny + az * nz) / 6;
+    area += Math.hypot(nx, ny, nz) / 2;
+  }
+  return Math.abs(held - volume) <= MESH_TOLERANCE * area;
+}
+
+/** mm the services keep a mesh within by default. */
+const MESH_TOLERANCE = 0.05;
+
 type Says = { all: [string, string]; none: [string, string] };
 const CUT_SAYS: Says = {
   all: ['The cut removes the whole body.', 'Make the sketch smaller.'],
@@ -1685,6 +1761,11 @@ const CUT_SAYS: Says = {
 const HOLE_SAYS: Says = {
   all: ['The holes remove the whole body.', 'Make them smaller.'],
   none: ['The hole misses the body.', 'Move the points over the body, or flip it.'],
+};
+
+const THREAD_SAYS: Says = {
+  all: ['The thread removes the whole body.', 'Try a finer pitch.'],
+  none: ['The thread cuts nothing here.', 'Pick a round face that goes all the way round.'],
 };
 
 /** Trials of one edge at a time stop past this many edges. */
