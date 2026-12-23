@@ -107,7 +107,7 @@ export function MobileViewer({
           onClick={onOpen}
           style={{ height: 44 }}
         >
-          <Icon name="open" />
+          <Icon name="open" size={22} />
           Open
         </button>
         {account && (
@@ -119,7 +119,7 @@ export function MobileViewer({
             onClick={account.onBuilds}
             style={{ width: 44, height: 44 }}
           >
-            <Icon name="account" />
+            <Icon name="account" size={24} />
           </button>
         )}
       </header>

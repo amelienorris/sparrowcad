@@ -2734,7 +2734,7 @@ export function Workspace({
             title="Open (Ctrl+O)"
             aria-label="Open"
           >
-            <Icon name="open" /> <span className="hdr-label">Open</span>
+            <Icon name="open" size={18} /> <span className="hdr-label">Open</span>
           </button>
           <button
             className="btn ghost"

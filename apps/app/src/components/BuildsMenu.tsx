@@ -288,7 +288,7 @@ export function BuildsMenu({
         aria-expanded={open}
         onClick={() => onToggle(!open)}
       >
-        <Icon name="account" />
+        <Icon name="account" size={20} />
       </button>
       {open && (
         <div role="dialog" aria-label="Saved builds" data-ui-id="builds" className="pop builds">
