@@ -11,7 +11,6 @@ const PATHS = {
   shell: 'M4 7l8-4 8 4v10l-8 4-8-4zM8 9l4-2 4 2v6l-4 2-4-2z',
   chamfer: 'M5 19v-8l6-6h8',
   thread: 'M8 3h8v18H8zM8 7l8-2M8 11l8-2M8 15l8-2M8 19l8-2',
-  account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6',
   people:
     'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a6 6 0 0 1 4 6',
   bulge: 'M3 20V13h18v7zM3 13q9-10 18 0',
@@ -41,7 +40,6 @@ const PATHS = {
   plugin: 'M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
-  open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   save: 'M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v6h8V3M7 21v-7h10v7',
   download: 'M12 4v12M7 11l5 5 5-5M5 20h14',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
@@ -76,9 +74,44 @@ const PATHS = {
   expert: 'M4 7h16M4 12h10M4 17h6M17 14l3 3-3 3',
 } as const;
 
-export type IconName = keyof typeof PATHS;
+/**
+ * The house style, taken from the logo: sharp drafted corners, thinner lines
+ * and one solid dot, like the origin the sparrow's axes meet at.
+ */
+const DRAFTED = {
+  /** The person's place: the sparrow itself. */
+  account: {
+    d: 'M3.5 21L6.5 14V9.5a5.5 5.5 0 0 1 10.7-1.8L21.5 9.8l-4.2 2v2.7L20.5 21zM6.5 14l7 7',
+    dot: [12.8, 9, 1.3],
+  },
+  /** Opening a build: an egg hatching. */
+  open: {
+    d: 'M4.5 12.5l3.8 2.5 2.5-2.7 2.7 2.7 2.5-2.7 3.5 1.7c-.5 4.2-3.5 7-7.3 7-4.3 0-7.7-3.5-7.7-8.5zM6.3 8.5C7.3 5 9.5 2.5 12.2 2.5s4.9 2.5 6 6',
+    dot: [12.2, 8.5, 1.7],
+  },
+} as const satisfies Record<string, { d: string; dot: readonly [number, number, number] }>;
+
+export type IconName = keyof typeof PATHS | keyof typeof DRAFTED;
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+  if (name in DRAFTED) {
+    const { d, dot } = DRAFTED[name as keyof typeof DRAFTED];
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.5}
+        aria-hidden="true"
+        style={{ flex: 'none' }}
+      >
+        <path d={d} />
+        <circle cx={dot[0]} cy={dot[1]} r={dot[2]} fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
   return (
     <svg
       width={size}
@@ -92,7 +125,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
       aria-hidden="true"
       style={{ flex: 'none' }}
     >
-      <path d={PATHS[name]} />
+      <path d={PATHS[name as keyof typeof PATHS]} />
     </svg>
   );
 }

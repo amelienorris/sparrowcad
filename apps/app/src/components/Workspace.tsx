@@ -125,9 +125,9 @@ import { FeatureTree } from './FeatureTree';
 import { Bodies } from './Bodies';
 import { Icon, type IconName } from './Icon';
 import { Properties } from './Properties';
-import { hasAccounts } from '../account';
+import { SIGN_IN_AND_RETURN, hasAccounts, signInResult } from '../account';
 import { BuildSync, buildsApi, type BuildLink } from '../builds';
-import { BuildsMenu } from './BuildsMenu';
+import { BuildsMenu, BuildsSheet, type BuildsProps } from './BuildsMenu';
 import { Logo, ThemeToggle } from './ThemeToggle';
 import { Viewport } from './Viewport';
 import { CommandPalette } from './CommandPalette';
@@ -308,14 +308,24 @@ export function Workspace({
   const [savedDoc, setSavedDoc] = useState(doc);
   const inAccount = !!synced.link && synced.savedDoc === doc;
   const unsaved = savedDoc !== doc && !inAccount;
+  /** Set when leaving for sign-in, after the part is kept for the way back. */
+  const leaving = useRef(false);
   // Only a part that has been saved or opened has a file to be in step with.
   const [onDisk, setOnDisk] = useState(false);
   useEffect(() => {
     if (!unsaved) return;
     // The browser shows its own "Leave site?" prompt; the text can't be customized.
-    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!leaving.current) e.preventDefault();
+    };
+    // Coming back with the browser's Back button shows this same page again.
+    const onShow = () => (leaving.current = false);
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pageshow', onShow);
+    };
   }, [unsaved]);
   const [exportOpen, setExportOpen] = useState(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
@@ -1146,6 +1156,23 @@ export function Workspace({
     document.addEventListener('visibilitychange', onHide);
     return () => document.removeEventListener('visibilitychange', onHide);
   }, [sync]);
+  const closeBuilds = useCallback(() => setBuildsOpen(false), []);
+  const [signInProblem, setSignInProblem] = useState<string | null>(null);
+  // Back from signing in on a phone: show how it went, with saved builds at hand.
+  useEffect(() => {
+    const result = signInResult(location.search);
+    if (!accounts || !result) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    setSignInProblem(result.problem);
+    setBuildsOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** Signs in from this tab, keeping the open part in this browser to come back to. */
+  const signInHere = async () => {
+    await writeAutosave(doc, bus.history, synced.link);
+    leaving.current = true;
+    location.href = SIGN_IN_AND_RETURN;
+  };
   const saveBuild = async () => {
     await sync.saveNew(doc);
     setNotice(`Saved ${doc.name} to your account`);
@@ -2527,33 +2554,74 @@ export function Workspace({
     </>
   );
 
+  const accountStatus = !synced.link
+    ? null
+    : synced.problem
+      ? 'Not saved to account'
+      : inAccount
+        ? 'Saved to account'
+        : 'Saving to account…';
+  const builds: BuildsProps = {
+    doc,
+    sync: synced,
+    disabledReason: editingIn
+      ? 'Finish editing the part first'
+      : doc.part.features.length || doc.assembly?.components.length
+        ? undefined
+        : 'Add a feature first',
+    onSave: saveBuild,
+    onOpen: openBuild,
+    onDeleted: (id) => {
+      if (synced.link?.id === id) sync.detach();
+    },
+    onSignOut: async () => {
+      // Keep the last edits before the account can't be reached.
+      await sync.flush();
+      await buildsApi.signOut();
+      sync.detach();
+    },
+  };
+
   if (phone && !fullEditor && !doc.assembly)
     return (
-      <MobileViewer
-        doc={doc}
-        logo={<Logo theme={prefs.theme} size={28} />}
-        viewport={
-          <Viewport
-            mesh={result?.body?.mesh ?? null}
-            profiles={[]}
-            theme={prefs.theme}
-            skin={skinKey(prefs)}
-            mouse={prefs.mouse}
-            fitKey={fitKey}
-            stale={building}
+      <>
+        {accounts && buildsOpen && (
+          <BuildsSheet
+            {...builds}
+            onClose={closeBuilds}
+            onSignIn={signInHere}
+            problem={signInProblem}
           />
-        }
-        measure={result?.body?.measure ?? null}
-        status={result?.status ?? null}
-        building={building}
-        exporting={exporting}
-        onOpen={() => void openFile()}
-        onExport={(f) => void exportAs(f)}
-        onRun={(commands, label) => run(commands, label)}
-        onFit={() => setFitKey((k) => k + 1)}
-        onEditor={() => setFullEditor(true)}
-        message={error ? { text: error, bad: true } : notice ? { text: notice, bad: false } : null}
-      />
+        )}
+        <MobileViewer
+          account={accounts ? { onBuilds: () => setBuildsOpen(true), status: accountStatus } : null}
+          doc={doc}
+          logo={<Logo theme={prefs.theme} size={28} />}
+          viewport={
+            <Viewport
+              mesh={result?.body?.mesh ?? null}
+              profiles={[]}
+              theme={prefs.theme}
+              skin={skinKey(prefs)}
+              mouse={prefs.mouse}
+              fitKey={fitKey}
+              stale={building}
+            />
+          }
+          measure={result?.body?.measure ?? null}
+          status={result?.status ?? null}
+          building={building}
+          exporting={exporting}
+          onOpen={() => void openFile()}
+          onExport={(f) => void exportAs(f)}
+          onRun={(commands, label) => run(commands, label)}
+          onFit={() => setFitKey((k) => k + 1)}
+          onEditor={() => setFullEditor(true)}
+          message={
+            error ? { text: error, bad: true } : notice ? { text: notice, bad: false } : null
+          }
+        />
+      </>
     );
 
   return (
@@ -2613,17 +2681,7 @@ export function Workspace({
           <DocName
             name={doc.name}
             onRename={(name) => run({ type: 'document.rename', name })}
-            status={
-              synced.link
-                ? synced.problem
-                  ? 'Not saved to account'
-                  : inAccount
-                    ? 'Saved to account'
-                    : 'Saving to account…'
-                : onDisk && !unsaved
-                  ? 'Saved'
-                  : 'Not saved'
-            }
+            status={accountStatus ?? (onDisk && !unsaved ? 'Saved' : 'Not saved')}
           />
         )}
         {!doc.assembly && !editingIn && (doc.branches || !isLearner(prefs.experience)) && (
@@ -2676,7 +2734,7 @@ export function Workspace({
             title="Open (Ctrl+O)"
             aria-label="Open"
           >
-            <Icon name="open" /> <span className="hdr-label">Open</span>
+            <Icon name="open" size={18} /> <span className="hdr-label">Open</span>
           </button>
           <button
             className="btn ghost"
@@ -2911,26 +2969,7 @@ export function Workspace({
           >
             <Icon name="settings" />
           </button>
-          {accounts && (
-            <BuildsMenu
-              doc={doc}
-              sync={synced}
-              open={buildsOpen}
-              onToggle={setBuildsOpen}
-              disabledReason={
-                editingIn
-                  ? 'Finish editing the part first'
-                  : doc.part.features.length || doc.assembly?.components.length
-                    ? undefined
-                    : 'Add a feature first'
-              }
-              onSave={saveBuild}
-              onOpen={openBuild}
-              onDeleted={(id) => {
-                if (synced.link?.id === id) sync.detach();
-              }}
-            />
-          )}
+          {accounts && <BuildsMenu {...builds} open={buildsOpen} onToggle={setBuildsOpen} />}
           <AppearanceMenu prefs={prefs} onPrefs={onPrefs} />
           <ThemeToggle theme={prefs.theme} onChange={(theme) => onPrefs({ theme })} />
         </div>

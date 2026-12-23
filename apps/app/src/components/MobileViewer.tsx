@@ -32,6 +32,7 @@ export function MobileViewer({
   onFit,
   onEditor,
   message,
+  account,
 }: {
   doc: SparrowDocument;
   logo: ReactNode;
@@ -48,6 +49,8 @@ export function MobileViewer({
   onEditor: () => void;
   /** The latest notice or error, shown over the model. */
   message: { text: string; bad: boolean } | null;
+  /** On the hosted copy: opens saved builds, and says if this one is saved there. */
+  account: { onBuilds: () => void; status: string | null } | null;
 }) {
   const [open, setOpen] = useState(false);
   const part = doc.part;
@@ -80,14 +83,45 @@ export function MobileViewer({
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
             fontSize: 'var(--text-lg)',
+            lineHeight: 1.2,
           }}
         >
           {doc.name}
+          {account?.status && (
+            <small
+              data-ui-id="mobile.saved"
+              style={{
+                display: 'block',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 400,
+                color: 'var(--muted)',
+              }}
+            >
+              {account.status}
+            </small>
+          )}
         </strong>
-        <button className="btn ghost" data-ui-id="mobile.open" onClick={onOpen}>
-          <Icon name="open" />
+        <button
+          className="btn ghost"
+          data-ui-id="mobile.open"
+          onClick={onOpen}
+          style={{ height: 44 }}
+        >
+          <Icon name="open" size={22} />
           Open
         </button>
+        {account && (
+          <button
+            className="btn ghost icon"
+            data-ui-id="mobile.account"
+            aria-label="Account and saved builds"
+            aria-haspopup="dialog"
+            onClick={account.onBuilds}
+            style={{ width: 44, height: 44 }}
+          >
+            <Icon name="account" size={24} />
+          </button>
+        )}
       </header>
       <main style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         {viewport}
@@ -129,17 +163,31 @@ export function MobileViewer({
           </div>
         )}
         {!measure && !building && (
-          <p
+          <div
             style={{
               position: 'absolute',
               inset: '40% 24px auto',
+              display: 'grid',
+              justifyItems: 'center',
+              gap: 12,
               textAlign: 'center',
               color: 'var(--muted)',
-              margin: 0,
             }}
           >
-            Open a .spcad file to look at it here.
-          </p>
+            {account
+              ? 'Open a saved build or a .spcad file.'
+              : 'Open a .spcad file to look at it here.'}
+            {account && (
+              <button
+                className="btn cta"
+                data-ui-id="mobile.builds"
+                onClick={account.onBuilds}
+                style={{ height: 44 }}
+              >
+                Your builds
+              </button>
+            )}
+          </div>
         )}
       </main>
       <section
