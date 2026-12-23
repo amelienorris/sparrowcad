@@ -34,6 +34,12 @@ Shell hollows the part to a wall thickness. When a round above it is tighter
 than the wall, Shell leaves that round out and says so ("Left out 4 rounds
 thinner than the wall") instead of failing.
 
+### Holes from a sketch
+
+A hole starts at the face its sketch is drawn on, so a counterbore on a low
+flange sits in the flange and leaves anything above it alone. A sketch that is
+not on a face drills from the top of the part, or from the bottom with Flip.
+
 ### Holes on points
 
 Hole on points drills holes at corners and edge middles picked straight on

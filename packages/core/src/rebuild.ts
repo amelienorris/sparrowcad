@@ -20,6 +20,7 @@ import {
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
 import { pointOnBody } from './points.js';
+import { centersOnFace } from './seat.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
@@ -358,7 +359,12 @@ export class Rebuilder {
           return this.removeFromParts(
             body,
             (p) => `cut:${p.key}|${tools.map((t) => t.key).join('|')}`,
-            (p) => ({ op: 'cut', shape: p.shape, tools: tools.map((t) => t.solid) }),
+            (p) =>
+              this.geometry.request({
+                op: 'cut',
+                shape: p.shape,
+                tools: tools.map((t) => t.solid),
+              }),
             CUT_SAYS,
             !!f.keep,
           );
@@ -426,6 +432,8 @@ export class Rebuilder {
         let centers: HoleCenter[];
         // Picked points start the holes where they lie, not at the top of the body.
         let from: number | null = null;
+        // A sketch drawn on a face starts its holes there.
+        let drawnAt: number | null = null;
         if (f.at) {
           if (!f.at.points.length)
             throw new FriendlyError('Pick the points to drill.', 'Use Pick points.');
@@ -455,6 +463,7 @@ export class Rebuilder {
               `${sketch.name} has no points.`,
               'Add a point to the sketch for each hole.',
             );
+          drawnAt = sketch.offset ?? 0;
         }
         const m = await this.measure(body.shape);
         const n = PLANE_FRAMES[plane].normal;
@@ -480,27 +489,49 @@ export class Rebuilder {
             `The ${f.kind} goes deeper than the body.`,
             `Make the ${f.kind} smaller.`,
           );
-        const req = {
-          op: 'hole' as const,
-          shape: body.shape,
-          plane,
-          start: from ?? (f.flip ? lo : hi),
-          flip: f.flip,
-          centers,
-          hole: spec,
-          name: f.id,
+        const start = from ?? (f.flip ? lo : hi);
+        const widest = Math.max(
+          f.diameter,
+          spec.counterbore?.diameter ?? 0,
+          spec.countersink?.diameter ?? 0,
+        );
+        const onFace =
+          drawnAt === null
+            ? centers.map(() => false)
+            : await this.onFace(body, plane, drawnAt, f.flip, centers, widest / 2, start);
+        const reqs = [
+          { start: drawnAt ?? start, centers: centers.filter((_, i) => onFace[i]) },
+          { start, centers: centers.filter((_, i) => !onFace[i]) },
+        ]
+          .filter((g) => g.centers.length)
+          .map((g) => ({
+            op: 'hole' as const,
+            plane,
+            ...g,
+            flip: f.flip,
+            hole: spec,
+            name: f.id,
+          }));
+        const drill = async (from: ShapeId) => {
+          let shape = from;
+          for (const req of reqs) {
+            const next = await this.geometry.request({ ...req, shape });
+            if (shape !== from) await this.release([shape]);
+            shape = next.shape;
+          }
+          return { shape };
         };
-        const spec2 = JSON.stringify({ ...req, shape: undefined });
+        const spec2 = JSON.stringify(reqs);
         if (body.parts)
           return this.removeFromParts(
             body,
             (p) => `hole:${p.key}|${spec2}`,
-            (p) => ({ ...req, shape: p.shape }),
+            (p) => drill(p.shape),
             HOLE_SAYS,
           );
         const key = `hole:${body.key}|${spec2}`;
         const shape = await this.cached(key, () =>
-          this.checkRemoval(body.shape, this.geometry.request(req), HOLE_SAYS),
+          this.checkRemoval(body.shape, drill(body.shape), HOLE_SAYS),
         );
         return { shape, key };
       }
@@ -1012,7 +1043,7 @@ export class Rebuilder {
   private async removeFromParts(
     body: Body,
     keyOf: (p: Body) => string,
-    run: (p: Body) => GeometryRequest,
+    run: (p: Body) => Promise<{ shape: ShapeId }>,
     say: Says,
     keep = false,
   ): Promise<Body> {
@@ -1020,10 +1051,7 @@ export class Rebuilder {
     let changed = false;
     for (const p of body.parts!) {
       const key = keyOf(p);
-      const shape = await this.cached(
-        key,
-        () => this.geometry.request(run(p)) as Promise<{ shape: ShapeId }>,
-      );
+      const shape = await this.cached(key, () => run(p));
       const before = (await this.measureOf(p)).volume;
       const after = await this.measureOf({ shape, key }).catch(() => null);
       if (!after || after.volume < 1e-9) {
@@ -1105,6 +1133,31 @@ export class Rebuilder {
 
   private cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
     return this.checkRemoval(shape, this.geometry.request({ op: 'cut', shape, tools }), CUT_SAYS);
+  }
+
+  /**
+   * Which hole centers sit on a face in their sketch's plane. The rest start
+   * at `start`, the body's near side, so when the plane is there or outside
+   * the body the answer makes no difference and the mesh is not needed.
+   */
+  private async onFace(
+    body: Body,
+    plane: PlaneId,
+    offset: number,
+    flip: boolean,
+    centers: readonly HoleCenter[],
+    radius: number,
+    start: number,
+  ): Promise<boolean[]> {
+    if ((flip ? offset - start : start - offset) < 1e-6) return centers.map(() => false);
+    const at = centers.map((c) => c.at);
+    const key = `onface:${body.key}|${JSON.stringify([plane, offset, flip, at, radius])}`;
+    return this.probe(key, async () => {
+      const mesh =
+        this.meshCache.get(body.key)?.mesh ??
+        (await this.geometry.request({ op: 'tessellate', shape: body.shape }));
+      return centersOnFace(mesh, plane, offset, flip, at, radius);
+    });
   }
 
   /** Fails when an operation that removes material removed none, or all of it. */
