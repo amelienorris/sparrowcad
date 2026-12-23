@@ -77,6 +77,7 @@ export const buildsApi = {
   create: (doc: SparrowDocument) => call<BuildLink>('/api/builds', 'POST', contents(doc)),
   update: (link: BuildLink, doc: SparrowDocument) =>
     call<BuildLink>(at(link.id), 'PUT', { ...contents(doc), rev: link.rev }),
+  signOut: () => call<unknown>('/api/auth/signout', 'POST'),
   remove: (id: string) => call<unknown>(at(id), 'DELETE'),
 };
 
