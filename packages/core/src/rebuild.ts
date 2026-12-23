@@ -1130,40 +1130,6 @@ export class Rebuilder {
     return this.checkRemoval(shape, this.geometry.request({ op: 'cut', shape, tools }), CUT_SAYS);
   }
 
-  /** The faces picked, each split one as the pieces it has on this body. */
-  private async pieces(body: Body, faces: readonly string[]): Promise<string[]> {
-    const names = (await this.mesh(body)).faceNames;
-    return faces.flatMap((name) => {
-      if (names.includes(name)) return [name];
-      const base = baseName(name);
-      const found = names.filter((n) => baseName(n) === base);
-      return found.length ? found : [name];
-    });
-  }
-
-  /**
-   * Runs an operation that moves faces, and fails when they ran through other
-   * faces. The kernel can call such a shape fine, but its faces no longer
-   * close round its volume, so it draws with holes and prints wrong.
-   */
-  private async whole(key: string, req: GeometryRequest): Promise<{ shape: ShapeId }> {
-    const result = (await this.geometry.request(req)) as { shape: ShapeId };
-    const [mesh, measure] = await Promise.all([
-      this.geometry.request({ op: 'tessellate', shape: result.shape }),
-      this.measure(result.shape),
-    ]);
-    if (!closesRound(mesh, measure.volume)) {
-      await this.release([result.shape]);
-      throw new GeometryServiceError(
-        'CONSTRUCTION_FAILED',
-        `${req.op} failed: faces run through each other`,
-        req.op,
-      );
-    }
-    this.meshCache.set(key, { mesh, measure });
-    return result;
-  }
-
   /** Fails when an operation that removes material removed none, or all of it. */
   private async checkRemoval(
     shape: ShapeId,
@@ -1200,6 +1166,40 @@ export class Rebuilder {
     this.shapeCache.set(key, shape);
     this.live.add(key);
     return shape;
+  }
+
+  /** The faces picked, each split one as the pieces it has on this body. */
+  private async pieces(body: Body, faces: readonly string[]): Promise<string[]> {
+    const names = (await this.mesh(body)).faceNames;
+    return faces.flatMap((name) => {
+      if (names.includes(name)) return [name];
+      const base = baseName(name);
+      const found = names.filter((n) => baseName(n) === base);
+      return found.length ? found : [name];
+    });
+  }
+
+  /**
+   * Runs an operation that moves faces, and fails when they ran through other
+   * faces. The kernel can call such a shape fine, but its faces no longer
+   * close round its volume, so it draws with holes and prints wrong.
+   */
+  private async whole(key: string, req: GeometryRequest): Promise<{ shape: ShapeId }> {
+    const result = (await this.geometry.request(req)) as { shape: ShapeId };
+    const [mesh, measure] = await Promise.all([
+      this.geometry.request({ op: 'tessellate', shape: result.shape }),
+      this.measure(result.shape),
+    ]);
+    if (!closesRound(mesh, measure.volume)) {
+      await this.release([result.shape]);
+      throw new GeometryServiceError(
+        'CONSTRUCTION_FAILED',
+        `${req.op} failed: faces run through each other`,
+        req.op,
+      );
+    }
+    this.meshCache.set(key, { mesh, measure });
+    return result;
   }
 
   /**
