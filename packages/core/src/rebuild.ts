@@ -19,7 +19,7 @@ import {
   type GeometryOp,
 } from '@sparrowcad/protocol';
 import { sketchPath, sketchRegions } from './sketch/profile.js';
-import { pointOnBody } from './points.js';
+import { baseName, pointOnBody } from './points.js';
 import { SheetError, sheetProfile } from './sheetmetal.js';
 import { ORIGIN, curvePoints, pointOf, type Sketch, type SketchPoint } from './sketch/model.js';
 import {
@@ -583,12 +583,7 @@ export class Rebuilder {
             name: f.id,
           }),
         );
-        if (!body) return { shape: solid, key };
-        const fusedKey = `fuse:${body.key}|${key}`;
-        const fused = await this.cached(fusedKey, () =>
-          this.geometry.request({ op: 'fuse', shapes: [body.shape, solid] }),
-        );
-        return { shape: fused, key: fusedKey };
+        return this.join(body, { shape: solid, key }, true);
       }
       case 'offset': {
         if (!body)
@@ -879,15 +874,16 @@ export class Rebuilder {
     const names = new Map(doc.part.features.map((f) => [f.id, f.name]));
     const parts = body.parts ?? [body];
     const ids = bodyIds(parts);
+    const faces = await this.partNames(body, 'faceNames');
     const out: BodyInfo[] = [];
     for (const [i, p] of parts.entries()) {
-      const [mesh, measure] = await Promise.all([this.mesh(p), this.measureOf(p)]);
+      const measure = await this.measureOf(p);
       const [from, n] = ids[i]!.split('#') as [string, string | undefined];
       const name = names.get(from) ?? 'Body';
       out.push({
         id: ids[i]!,
         name: n ? `${name} (${n})` : name,
-        faces: mesh.faceNames,
+        faces: faces[i]!.map((n) => n.shown),
         volume: measure.volume,
       });
     }
@@ -1060,47 +1056,60 @@ export class Rebuilder {
     body: Body,
     status: Map<Id, FeatureStatus>,
   ): Promise<Body> {
-    const out: Body[] = [];
-    const found = new Set<string>();
-    for (const p of body.parts!) {
-      const mesh = await this.mesh(p);
-      let mine: Feature = f;
-      if (usesEdges(f) && f.edges.kind === 'names') {
-        const has = new Set(mesh.edgeNames);
-        const names = f.edges.names.filter((n) => has.has(n));
-        names.forEach((n) => found.add(n));
-        mine = { ...f, edges: { kind: 'names', names } };
-        if (!names.length) {
-          out.push(p);
-          continue;
-        }
-      } else if (usesFaces(f)) {
-        const has = new Set(mesh.faceNames);
-        const faces = f.faces.filter((n) => has.has(n));
-        faces.forEach((n) => found.add(n));
-        mine = { ...f, faces };
-        if (!faces.length) {
-          out.push(p);
-          continue;
-        }
-      }
-      out.push({ ...(await this.feature(doc, mine, p, status))!, from: p.from });
-    }
+    const edges = usesEdges(f);
     const picked = usesEdges(f)
       ? f.edges.kind === 'names'
         ? f.edges.names
-        : []
+        : null
       : usesFaces(f)
         ? f.faces
         : [];
-    const missing = picked.filter((n) => !found.has(n));
+    const names = picked && (await this.partNames(body, edges ? 'edgeNames' : 'faceNames'));
+    const { mine, missing } = names ? sortPicks(names, picked) : { mine: null, missing: [] };
     if (missing.length)
       throw new GeometryServiceError(
         'NOT_FOUND',
-        `missing ${usesEdges(f) ? 'edges' : 'faces'}: ${missing.join(', ')}`,
+        `missing ${edges ? 'edges' : 'faces'}: ${missing.join(', ')}`,
         f.type as GeometryOp,
       );
+    if (f.type === 'align' && f.reference === 'face' && mine!.filter((m) => m.length).length > 1)
+      throw new FriendlyError(
+        'These faces are on different bodies.',
+        'Pick two faces of one body, or line it up with a plane or axis.',
+      );
+    const out: Body[] = [];
+    for (const [i, p] of body.parts!.entries()) {
+      const on = mine?.[i];
+      if (on && !on.length) {
+        out.push(p);
+        continue;
+      }
+      const own = !on
+        ? f
+        : usesEdges(f)
+          ? { ...f, edges: { kind: 'names' as const, names: on } }
+          : ({ ...f, faces: on } as Feature);
+      out.push({ ...(await this.feature(doc, own, p, status))!, from: p.from });
+    }
     return this.bodies(out);
+  }
+
+  /**
+   * Each body's face or edge names, as the whole part shows them and as the
+   * body itself has them. They differ where two bodies share a name, such as
+   * a box and the lid cut from it: the part then numbers them apart.
+   */
+  private async partNames(body: Body, of: 'faceNames' | 'edgeNames'): Promise<PartName[][]> {
+    const shown = (await this.mesh(body))[of];
+    const out: PartName[][] = [];
+    let at = 0;
+    for (const p of body.parts ?? [body]) {
+      const own = (await this.mesh(p))[of];
+      // The part lists its bodies' names one body after the other.
+      out.push(own.map((n, i) => ({ own: n, shown: shown[at + i] ?? n })));
+      at += own.length;
+    }
+    return out;
   }
 
   private cut(shape: ShapeId, tools: ShapeId[]): Promise<{ shape: ShapeId }> {
@@ -1258,6 +1267,13 @@ export class Rebuilder {
     body: Body,
   ): Promise<FeatureStatus> {
     if (f.type === 'shell') {
+      const { solids = 1 } = await this.measure(body.shape);
+      if (solids > 1)
+        return {
+          state: 'error',
+          message: `This body is in ${solids} separate pieces.`,
+          hint: `Put ${f.name} before the feature that splits it.`,
+        };
       const safe = await this.largestThatBuilds(
         `shell:${body.key}|${JSON.stringify(f.faces)}`,
         f.thickness,
@@ -1522,6 +1538,33 @@ export class Rebuilder {
       hint: e instanceof Error ? e.message : String(e),
     };
   }
+}
+
+interface PartName {
+  own: string;
+  shown: string;
+}
+
+/**
+ * Which body each picked name is on, as that body names it. A name the part
+ * shows is on one body. Any other matches every body that has it, or pieces
+ * of it: a pick from before a second body took the same name.
+ */
+function sortPicks(bodies: PartName[][], picked: readonly string[]) {
+  const mine = bodies.map(() => new Set<string>());
+  const missing: string[] = [];
+  for (const name of picked) {
+    const base = baseName(name);
+    const tests: ((n: PartName) => boolean)[] = [
+      (n) => n.shown === name,
+      (n) => n.own === name,
+      (n) => baseName(n.own) === base,
+    ];
+    const test = tests.find((t) => bodies.some((b) => b.some(t)));
+    if (!test) missing.push(name);
+    else bodies.forEach((b, i) => b.filter(test).forEach((n) => mine[i]!.add(n.own)));
+  }
+  return { mine: mine.map((m) => [...m]), missing };
 }
 
 /** What a face-picking feature still needs, or null when it has its faces. */

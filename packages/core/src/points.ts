@@ -16,9 +16,24 @@ export function parsePointKey(key: string): PointRef | null {
   return { edge: key.slice(0, i), at };
 }
 
+/**
+ * Where a picked face or edge sits in a mesh's list of names: its exact name,
+ * or else the first piece of it (`name#1`), as when a body made later has a
+ * face of the same name. -1 when it is gone.
+ */
+export function namedAt(names: readonly string[], name: string): number {
+  const at = names.indexOf(name);
+  if (at >= 0) return at;
+  const base = baseName(name);
+  return names.findIndex((n) => baseName(n) === base);
+}
+
+/** A name without its `#n` piece numbers. */
+export const baseName = (name: string) => name.replace(/#\d+/g, '');
+
 /** An edge's polyline from the mesh, or null when the mesh has no such edge. */
 function polyline(mesh: MeshData, edge: string): Vec3[] | null {
-  const i = mesh.edgeNames.indexOf(edge);
+  const i = namedAt(mesh.edgeNames, edge);
   if (i < 0) return null;
   const first = mesh.edgeRanges[i * 2]!;
   const count = mesh.edgeRanges[i * 2 + 1]!;

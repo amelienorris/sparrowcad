@@ -59,6 +59,7 @@ double round4(double v) { return std::floor(v * 1e4 + 0.5) / 1e4; }
 Names dedupe(const TopTools_IndexedMapOfShape& subs, bool faces, Names names) {
   std::map<std::string, std::vector<int>> groups;
   std::vector<std::string> order;
+  std::set<std::string> taken(names.begin(), names.end());
   for (int i = 0; i < static_cast<int>(names.size()); ++i) {
     auto& g = groups[names[i]];
     if (g.empty()) order.push_back(names[i]);
@@ -86,8 +87,14 @@ Names dedupe(const TopTools_IndexedMapOfShape& subs, bool faces, Names names) {
       if (a.c[1] != b.c[1]) return a.c[1] < b.c[1];
       return a.c[2] < b.c[2];
     });
-    for (std::size_t n = 0; n < keyed.size(); ++n)
-      names[keyed[n].i] = name + "#" + std::to_string(n + 1);
+    // Numbers another piece already has are passed over.
+    int n = 0;
+    for (const auto& k : keyed) {
+      std::string piece;
+      do piece = name + "#" + std::to_string(++n);
+      while (!taken.insert(piece).second);
+      names[k.i] = std::move(piece);
+    }
   }
   return names;
 }

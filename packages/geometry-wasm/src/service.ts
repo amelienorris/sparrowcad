@@ -1456,7 +1456,7 @@ export class OcctGeometryService {
     }
     const out = this.k.makeCompound(moved);
     for (const h of moved) this.k.release(h);
-    return this.keep(out, names);
+    return this.keep(out, dedupe(this.k, out, 'face', names));
   }
 
   /** A STEP file's solids, turned so the chosen axis points up, faces named in file order. */

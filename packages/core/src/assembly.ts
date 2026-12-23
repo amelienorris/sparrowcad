@@ -1,6 +1,7 @@
 import type { MeshData } from '@sparrowcad/protocol';
 import type { Id, Part } from './model.js';
 import type { HardwareSpec } from './hardware.js';
+import { namedAt } from './points.js';
 
 /**
  * Assemblies: parts placed together and held by mates. An assembly keeps its
@@ -164,7 +165,7 @@ export type FaceFrame =
  * Null when the mesh has no face of that name.
  */
 export function faceFrame(mesh: MeshData, name: string): FaceFrame | null {
-  const at = mesh.faceNames.indexOf(name);
+  const at = namedAt(mesh.faceNames, name);
   if (at < 0) return null;
   const first = mesh.faceRanges[at * 2]!;
   const count = mesh.faceRanges[at * 2 + 1]!;
