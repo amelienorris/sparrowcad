@@ -11,6 +11,7 @@ import {
 } from 'occt-wasm';
 import {
   HASH_BOUND,
+  baseName,
   carryNames,
   dedupe,
   edgeNames,
@@ -1260,8 +1261,10 @@ export class OcctGeometryService {
       }
       const names = carryNames(this.k, ev, [body, tool], () => {}, `${name}/top`);
       const solids = (x: ShapeHandle) => this.k.subShapeCount(x, 'solid');
+      // One more curved face than before: the same feature may have bulged others.
+      const tops = (list: string[]) => list.filter((n) => baseName(n) === `${name}/top`).length;
       if (
-        !names.includes(`${name}/top`) ||
+        tops(names) <= tops(srcNames) ||
         !this.k.isValid(ev.result) ||
         solids(ev.result) !== solids(src)
       ) {

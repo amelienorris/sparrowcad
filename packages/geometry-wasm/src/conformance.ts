@@ -1239,6 +1239,16 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(down.volume).toBeGreaterThan(4000 - 0.6 * 400 * 3);
         expect(down.bbox.max[2]).toBeCloseTo(10, 3);
         expect([...(await mesh(dip.shape)).faceNames]).toContain('bulge/top');
+        // A second face of the same body, as one feature with two picks asks for.
+        const both = await client.request({
+          op: 'bulge',
+          shape: dip.shape,
+          face: 'e1/start:b',
+          height: -2,
+        });
+        expect(
+          (await mesh(both.shape)).faceNames.filter((n) => /^bulge\/top#[12]$/.test(n)),
+        ).toHaveLength(2);
 
         const tool = await client.request({
           op: 'extrude',
