@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the code map counts every commit
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -30,6 +32,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter "@sparrowcad/app..." build
+      # After the build, so the app's offline cache doesn't include it.
+      - name: Code map data
+        run: python3 .github/scripts/export-city.py . apps/app/dist/city.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/app/dist
