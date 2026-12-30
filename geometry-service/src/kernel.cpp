@@ -1401,6 +1401,7 @@ json Kernel::compose(const json& req) {
     const std::string prefix = p.value("prefix", "");
     for (const auto& n : k.faces) names.push_back(prefix + n);
   }
+  names = dedupe(subShapes(out, TopAbs_FACE), true, std::move(names));
   return {{"shape", keep(out, std::move(names))}};
 }
 

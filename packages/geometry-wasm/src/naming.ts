@@ -70,7 +70,10 @@ export function carryNames(
   );
 }
 
-/** Splits pieces that share a name into `name#1`, `name#2`, ordered by position in space. */
+/**
+ * Splits pieces that share a name into `name#1`, `name#2`, ordered by position
+ * in space. Numbers another piece already has are passed over.
+ */
 export function dedupe(
   k: OcctKernel,
   shape: ShapeHandle,
@@ -80,6 +83,7 @@ export function dedupe(
   const groups = new Map<string, number[]>();
   names.forEach((n, i) => groups.set(n, [...(groups.get(n) ?? []), i]));
   if ([...groups.values()].every((g) => g.length === 1)) return names;
+  const taken = new Set(names);
   const subs = k.getSubShapes(shape, type);
   try {
     const out = [...names];
@@ -91,7 +95,13 @@ export function dedupe(
         return { i, c: [c.x, c.y, c.z].map((v) => Math.round(v * 1e4) / 1e4) };
       });
       keyed.sort((a, b) => a.c[0]! - b.c[0]! || a.c[1]! - b.c[1]! || a.c[2]! - b.c[2]!);
-      keyed.forEach(({ i }, n) => (out[i] = `${name}#${n + 1}`));
+      let n = 0;
+      for (const { i } of keyed) {
+        do n++;
+        while (taken.has(`${name}#${n}`));
+        out[i] = `${name}#${n}`;
+        taken.add(out[i]!);
+      }
     }
     return out;
   } finally {

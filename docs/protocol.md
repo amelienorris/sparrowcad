@@ -172,7 +172,8 @@ two inputs merge into one face, the first input's name wins.
 An edge is named by its two faces, sorted and joined with `|`
 (`e1/end:b|e1/side:r`). An edge on one face only is `<face>|seam`. Inside a
 round's face name, `|` becomes `&`. When several pieces share a name, they get
-`#1`, `#2`, … in order of position (x, then y, then z).
+`#1`, `#2`, … in order of position (x, then y, then z), passing over numbers
+already in use. Bodies put side by side by `compose` are numbered the same way.
 
 `{ kind: 'names' }` selectors match an edge by exact name, or every piece of it
 when a later change split it (names compared without `#n`). Names that match

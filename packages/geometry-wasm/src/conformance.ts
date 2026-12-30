@@ -392,6 +392,15 @@ export function geometryConformance(label: string, start: () => Promise<Geometry
         expect(mesh.faceNames.filter((n) => n.startsWith('b:'))).toHaveLength(6);
         expect(m.solids).toBe(2);
         expect((await client.request({ op: 'measure', shape })).solids).toBe(1);
+
+        // Without prefixes, faces that share a name are numbered apart.
+        const twins = await client.request({
+          op: 'compose',
+          parts: [0, 100].map((x) => ({ shape, position: [x, 0, 0], rotation: [0, 0, 0, 1] })),
+        });
+        const names = (await client.request({ op: 'tessellate', shape: twins.shape })).faceNames;
+        expect(new Set(names).size).toBe(12);
+        expect(names.every((n) => /#[12]$/.test(n))).toBe(true);
       });
 
       it('projects visible and hidden lines for drawings', async () => {

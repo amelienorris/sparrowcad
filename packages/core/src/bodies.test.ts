@@ -4,6 +4,7 @@ import { createNodeGeometryClient } from '@sparrowcad/geometry-wasm';
 import {
   CommandBus,
   Rebuilder,
+  alignFace,
   createDocument,
   bodyAsPart,
   cut,
@@ -11,7 +12,10 @@ import {
   extrude,
   fillet,
   hideFaces,
+  importStep,
+  pattern,
   rectangleSketch,
+  shell,
 } from './index.js';
 
 /** A 40 × 20 × 10 block. */
@@ -198,5 +202,115 @@ describe('multi-body parts', () => {
     expect(shown.edgeNames.every((n) => n.startsWith(`${ex.id}/`))).toBe(true);
     expect(shown.indices.length).toBeLessThan(mesh.indices.length);
     expect(hideFaces(mesh, new Set())).toBe(mesh);
+  });
+
+  /** The block with its top 3 mm cut off as a lid of its own. */
+  function boxAndLid() {
+    const bus = block();
+    const top = { ...rectangleSketch(bus.doc, 'XY', 50, 30), offset: 10 };
+    bus.execute({ type: 'feature.add', feature: top });
+    const lid = { ...cut(bus.doc, top, 3), direction: 'reverse' as const, keep: true };
+    bus.execute({ type: 'feature.add', feature: lid });
+    return bus;
+  }
+
+  it('tells the faces of a box and the lid cut from it apart', async () => {
+    const bus = boxAndLid();
+    const rb = new Rebuilder(geometry);
+    const r = await rb.rebuild(bus.doc);
+    const mesh = r.body!.mesh;
+    expect(new Set(mesh.faceNames).size).toBe(12);
+    expect(new Set(mesh.edgeNames).size).toBe(24);
+    expect(r.bodies.flatMap((b) => b.faces).sort()).toEqual([...mesh.faceNames].sort());
+    // Hiding one body leaves the other whole.
+    for (const b of r.bodies) {
+      const shown = hideFaces(mesh, new Set(b.faces));
+      expect(shown.faceNames).toHaveLength(6);
+      expect(shown.edgeNames).toHaveLength(12);
+    }
+  });
+
+  it('works on the picked body only when two bodies share a face name', async () => {
+    const bus = boxAndLid();
+    const rb = new Rebuilder(geometry);
+    const r = await rb.rebuild(bus.doc);
+    // A side of the block: the box and the lid each have a piece of it.
+    const side = r.bodies.map((b) => b.faces.find((n) => /\/side:.*#\d+$/.test(n))!);
+    expect(side[0]).not.toBe(side[1]);
+    const volumes = [];
+    for (const face of side) {
+      bus.execute({ type: 'feature.add', feature: { ...shell(bus.doc, 1), faces: [face] } });
+      const after = await rb.rebuild(bus.doc);
+      expect(after.failed).toBeNull();
+      volumes.push(after.bodies.map((b) => Math.round(b.volume)));
+      bus.undo();
+    }
+    const whole = r.bodies.map((b) => Math.round(b.volume));
+    expect(volumes[0]![0]).toBeLessThan(whole[0]!);
+    expect(volumes[0]![1]).toBe(whole[1]);
+    expect(volumes[1]![0]).toBe(whole[0]);
+    expect(volumes[1]![1]).toBeLessThan(whole[1]!);
+
+    // A pick saved before names were told apart still builds, on both.
+    const old = side[0]!.replace(/#\d+$/, '');
+    bus.execute({ type: 'feature.add', feature: { ...shell(bus.doc, 1), faces: [old] } });
+    const both = await rb.rebuild(bus.doc);
+    expect(both.failed).toBeNull();
+    both.bodies.forEach((b, i) => expect(b.volume).toBeLessThan(whole[i]!));
+  });
+
+  it('joins an import only to the bodies it touches', async () => {
+    const file = block();
+    const rb = new Rebuilder(geometry);
+    const { data } = await rb.export((await rb.rebuild(file.doc)).body!.shape, 'step');
+
+    const bus = block();
+    const far = rectangleSketch(bus.doc, 'XY', 10, 10);
+    const moved = far.sketch.geometry.map((g) => (g.kind === 'point' ? { ...g, x: g.x + 60 } : g));
+    const post = { ...far, sketch: { ...far.sketch, geometry: moved } };
+    bus.execute({ type: 'feature.add', feature: post });
+    bus.execute({
+      type: 'feature.add',
+      feature: { ...extrude(bus.doc, post, 30), merge: false },
+    });
+    const step = new TextDecoder().decode(data);
+    bus.execute({ type: 'feature.add', feature: importStep(bus.doc, 'block.step', step) });
+    const r = await rb.rebuild(bus.doc);
+    expect(r.failed).toBeNull();
+    expect(r.bodies.map((b) => Math.round(b.volume)).sort()).toEqual([3000, 8000]);
+  });
+
+  it('says when faces to line up are on different bodies', async () => {
+    const bus = boxAndLid();
+    const rb = new Rebuilder(geometry);
+    const r = await rb.rebuild(bus.doc);
+    const f = { ...alignFace(bus.doc), faces: r.bodies.map((b) => b.faces[0]!) };
+    bus.execute({ type: 'feature.add', feature: f });
+    expect((await rb.rebuild(bus.doc)).status.get(f.id)).toMatchObject({
+      state: 'error',
+      message: 'These faces are on different bodies.',
+    });
+  });
+
+  it('says why a body in separate pieces can\u2019t be hollowed', async () => {
+    const bus = block();
+    const slot = rectangleSketch(bus.doc, 'XY', 4, 30);
+    bus.execute({ type: 'feature.add', feature: slot });
+    const c = cut(bus.doc, slot, 10);
+    bus.execute({ type: 'feature.add', feature: c });
+    bus.execute({
+      type: 'feature.add',
+      feature: { ...pattern(bus.doc, [c]), count: 2, spacing: 10 },
+    });
+    const rb = new Rebuilder(geometry);
+    const r = await rb.rebuild(bus.doc);
+    const f = {
+      ...shell(bus.doc, 1),
+      faces: [r.body!.mesh.faceNames.find((n) => /end:/.test(n))!],
+    };
+    bus.execute({ type: 'feature.add', feature: f });
+    expect((await rb.rebuild(bus.doc)).status.get(f.id)).toMatchObject({
+      message: 'This body is in 3 separate pieces.',
+    });
   });
 });

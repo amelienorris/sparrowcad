@@ -1,4 +1,5 @@
 import type { MeshData, Vec3 } from '@sparrowcad/protocol';
+import { namedAt } from './names.js';
 
 /** A point on the body by generated names: the start, middle or end of an edge. */
 export interface PointRef {
@@ -18,7 +19,7 @@ export function parsePointKey(key: string): PointRef | null {
 
 /** An edge's polyline from the mesh, or null when the mesh has no such edge. */
 function polyline(mesh: MeshData, edge: string): Vec3[] | null {
-  const i = mesh.edgeNames.indexOf(edge);
+  const i = namedAt(mesh.edgeNames, edge);
   if (i < 0) return null;
   const first = mesh.edgeRanges[i * 2]!;
   const count = mesh.edgeRanges[i * 2 + 1]!;
