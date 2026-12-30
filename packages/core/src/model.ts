@@ -261,9 +261,9 @@ export interface ImportFeature extends FeatureBase {
 export type HoleKind = 'simple' | 'counterbore' | 'countersink';
 
 /**
- * Round holes square to a sketch, one at each lone point in it. A hole starts
- * where the drill meets the body, coming from the sketch's front, or from its
- * back when flipped.
+ * Round holes square to a sketch, one at each lone point in it. A hole drawn
+ * on a face starts at that face. Drawn anywhere else, it starts at the part's
+ * near side, coming from the sketch's front, or from its back when flipped.
  */
 export interface HoleFeature extends FeatureBase {
   type: 'hole';
